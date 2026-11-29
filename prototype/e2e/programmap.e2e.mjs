@@ -1,6 +1,6 @@
 // 내 프로그램 — 기록 › 자세히 맨 위에 지금 과정(이름 · 하는 일 · 주마다 칸 · 이번 주 · 다음), 내 정보 › 프로그램에 짧게.
 //   몇 주째 늘지 않는 메인 종목이 있으면 오늘 › 자세히에 처방 하나 — "10% 내려 다시 쌓기"를 누르면 그 종목이 가벼워진다.
-import { check, onboard, tab, todayDetail } from './lib.mjs';
+import { check, onboard, tab, todayDetail, freshStorage } from './lib.mjs';
 
 const KEY = 'volume-coach.proto.state';
 
@@ -100,7 +100,7 @@ export default async function ({ page, url, shot }) {
   check(saved && saved[stalledId] && saved[stalledId].kind === 'reset', '처방이 저장되지 않았습니다: ' + JSON.stringify(saved));
 
   // 처음 하는 사람 — 6주 쌓고 한 주 가볍게(7칸), 첫 주는 자세를 익히는 주. 360px에서도 칸이 넘치지 않는다
-  await page.evaluate(() => localStorage.clear());
+  await freshStorage(page, url);
   await page.goto(url);
   await onboard(page, { level: '초보', days: 3 });
   await page.setViewportSize({ width: 360, height: 640 });

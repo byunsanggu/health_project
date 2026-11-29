@@ -80,6 +80,7 @@ for (const name of files) {
     failed += 1;
     await page.screenshot({ path: join(OUT, `${label}-FAILED.png`) }).catch(() => {});
     console.log(`FAIL ${label}: ${err.message.split('\n')[0]}`);
+    if (process.env.E2E_VERBOSE) console.log(String(err.stack || err.message).split('\n').slice(0, 12).join('\n'));
   }
   await context.close();
 }

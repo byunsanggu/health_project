@@ -14,6 +14,8 @@ export default async function ({ page, url, shot }) {
   check(await choice.locator('button[aria-pressed="true"]').textContent() === '근력 + 짧은 서킷', '기본이 근력 + 짧은 서킷이 아닙니다');
   await choice.locator('button', { hasText: '서킷 위주' }).click();
   check((await page.locator('.circuit-style-hint').textContent()).includes('1~2번'), '서킷 위주 설명이 없습니다');
+  // 서킷 운동이 무엇인지 한 줄 — 크로스핏은 괄호 안의 견줌으로만
+  check((await page.locator('.ob-circuit-style .circuit-explain').textContent()).includes('근력 · 유산소 동작을 이어서 하는 운동입니다 (크로스핏 수업과 비슷한 방식)'), '서킷 설명 한 줄이 없습니다');
   await page.evaluate(() => document.querySelector('.ob-circuit-style').scrollIntoView({ block: 'center' }));
   await shot('1-goal-style');
   await onboard(page, { days: 3 });

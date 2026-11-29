@@ -4,7 +4,7 @@
 //   · 거부해도 식단 기록 · 운동 기록이 그대로이고, 목표는 체중으로, 다시 묻지 않는다
 //   · 내 정보에서 다시 열어 동의하면 키 · 나이 · 활동량을 바로 적고 목표가 바뀐다
 //   · 처음 물을 때 바로 동의하는 길도
-import { check, finishWizard, tab } from './lib.mjs';
+import { check, finishWizard, tab, freshStorage } from './lib.mjs';
 
 const KEY = 'volume-coach.proto.state';
 const OLD = '2026-11-01';
@@ -33,7 +33,7 @@ async function makeOld(page) {
 }
 
 async function setUp(page, url, { diet }) {
-  await page.evaluate(() => localStorage.clear());
+  await freshStorage(page, url);
   await page.goto(url);
   await finishWizard(page, { goal: 'cut', weight: 70 });
   if (diet) {

@@ -64,12 +64,15 @@ const UNITS: Record<string, { native: boolean; whole: number; space: boolean }> 
   에서: { native: false, whole: 50, space: false },
   킬로: { native: false, whole: 0, space: true },
   파운드: { native: false, whole: 0, space: true },
+  // 서킷의 유산소 분량 — "로잉 250미터" · "자전거 12칼로리". 킬로처럼 숫자 조각 + 단위 조각으로 잇는다
+  미터: { native: false, whole: 0, space: true },
+  칼로리: { native: false, whole: 0, space: true },
 };
 
 /** 통째로 만들어 두는 한자어 수의 끝 — 이보다 크면 백 단위와 나머지로 나눈다 */
 const SINO_WHOLE = 400;
 
-const NUMBER = /(\d+(?:\.\d+)?)\s*(킬로|파운드|개|세트|초|분|주|번|회|종목|에서)?/g;
+const NUMBER = /(\d+(?:\.\d+)?)\s*(킬로|파운드|칼로리|미터|개|세트|초|분|주|번|회|종목|에서)?/g;
 
 /** 정수 부분을 조각으로 — 400까지는 하나, 넘으면 "오백" + "이십삼" */
 function integerPieces(value: number): string[] {

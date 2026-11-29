@@ -107,6 +107,8 @@ function readSet(raw: unknown): SetLog | null {
   const set: SetLog = { exerciseId: raw.exerciseId, weightKg: raw.weightKg, reps: Math.round(raw.reps), rir: raw.rir };
   if (raw.warmup === true) set.warmup = true;
   if (raw.top === true) set.top = true;
+  // 서킷 근력 파트의 세트 — 되살려도 그날이 근력 운동 날로 바뀌지 않게
+  if (raw.circuit === true) set.circuit = true;
   if (isText(raw.machine, 80)) set.machine = raw.machine;
   return set;
 }

@@ -30,7 +30,7 @@ import { forSpeech } from './coach.ts';
 import { CARDIO } from './cardio.ts';
 import { seasonDayLine } from './season.ts';
 import { fiveMinuteAskLine } from './shortSession.ts';
-import { CIRCUIT_MOVE_IDS, circuitNextLine, circuitSpeechSamples } from './circuit.ts';
+import { CIRCUIT_MOVE_IDS, circuitCardioSpeechSamples, circuitNextLine, circuitSpeechSamples, circuitStrengthIntroLine } from './circuit.ts';
 import { exerciseById } from './exercises.ts';
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
@@ -242,6 +242,9 @@ export function coachTexts(style: CoachStyle): string[] {
       say(circuitNextLine(style, { name: exercise.name, amount, unit: 'seconds' }));
     }
   }
+  // 서킷 유산소(로잉 250미터 · 자전거 12칼로리 · 꾸준한 유산소 10분) · 근력 파트 시작(첫 동작 이름 · 횟수)
+  say(circuitCardioSpeechSamples(style));
+  for (const reps of [5, 6, 8, 10]) say(circuitStrengthIntroLine(style, { name: one, amount: reps, unit: 'reps' }));
 
   say(APP_SAYINGS);
   return out;

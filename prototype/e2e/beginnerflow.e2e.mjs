@@ -2,7 +2,7 @@
 //   오늘 화면(제목 한 줄 · 첫 운동 큰 카드 · 작은 그림 칸 · 운동 시작), 질문 하나짜리 시작 창("오늘 몸 어때요?"),
 //   첫 운동 날 안내 셋(무게 숫자 · 세트 완료 · 쉬는 화면 — 한 번씩, 아무 곳이나 누르면 닫힘, 가리키는 것을 가리지 않음, 기기에 기억).
 //   360×640 · 390×844 둘 다 가로로 밀리지 않는다. 혼자 · PT 둘 다.
-import { begin, check, choosePt, focusPhase, ptGo, runUntil, skipPrep, skipWarm } from './lib.mjs';
+import { begin, check, choosePt, focusPhase, ptGo, runUntil, skipPrep, skipWarm, freshStorage } from './lib.mjs';
 
 const SMALL = { width: 360, height: 640 };
 const BIG = { width: 390, height: 844 };
@@ -172,8 +172,8 @@ export default async function ({ page, url, shot }) {
 
   // 5) PT도 같은 안내 — 새 사람(저장소를 비우고)으로
   await page.setViewportSize(SMALL);
-  await page.evaluate(() => localStorage.clear());
-  await page.reload();
+  await freshStorage(page, url);
+  await page.goto(url);
   await page.waitForSelector('.onboarding-head[data-step="goal"]');
   await page.locator('.wizard-nav .primary').click();
   await page.locator('.ob-level .segmented button', { hasText: '처음입니다' }).click();

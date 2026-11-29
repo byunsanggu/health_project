@@ -3,7 +3,7 @@
 //   그대로 두고 넘어갈 수 있고, 직접 고르는 것은 경력 · 성별 둘뿐이다. 동의가 체중보다 먼저다.
 //   필수 동의는 줄마다 따로 보이고 따로 펼쳐 읽는다 — 건강정보(민감정보)도 자기 줄이 있다. 선택은 기본으로 꺼져 있다.
 //   초기 설정 다시 하기는 같은 장을 쓰고 기록을 지우지 않는다.
-import { agreeConsent, check, gymTab } from './lib.mjs';
+import { agreeConsent, check, gymTab, freshStorage } from './lib.mjs';
 
 const SIZES = [{ width: 360, height: 740 }, { width: 390, height: 844 }];
 
@@ -78,7 +78,7 @@ export default async function ({ page, url, shot }) {
 
   // 2) 처음부터 1세트까지 — 탭 수를 센다(두 화면 크기)
   for (const size of SIZES) {
-    await page.evaluate(() => localStorage.clear());
+    await freshStorage(page, url);
     await page.setViewportSize(size);
     await page.goto(url);
     await page.waitForSelector('.onboarding-head[data-step="goal"]');

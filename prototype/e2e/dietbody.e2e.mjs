@@ -2,7 +2,7 @@
 //   · 처음 설정 체중 장: 안 적으면 링크 하나뿐이고 아무것도 남지 않는다 / 적으려면 식단 기록 동의가 먼저
 //   · 적으면 목표가 키 · 나이 · 성별 · 활동량으로 바뀌고 자세히가 정한 법을 한 줄로 말한다
 //   · 내 정보에서 고치면 바로 바뀌고, 칸을 비우면 지운다 · 동의 철회 · 전부 삭제에 같이 지워진다
-import { check, finishWizard, tab, walkWizard } from './lib.mjs';
+import { check, finishWizard, tab, walkWizard, freshStorage } from './lib.mjs';
 
 const KEY = 'volume-coach.proto.state';
 const saved = (page) => page.evaluate((key) => {
@@ -26,7 +26,7 @@ export default async function ({ page, url, shot }) {
   check(store.settings.consentRecord.version === '2026-11-28', '동의 판: ' + store.settings.consentRecord.version);
 
   // ── 2. 적는 사람 — 링크 → 식단 기록 동의 한 줄 → 칸 셋
-  await page.evaluate(() => localStorage.clear());
+  await freshStorage(page, url);
   await page.goto(url);
   await walkWizard(page, { goal: 'cut', until: 'weight' });
   await page.locator('#bw').fill('70');

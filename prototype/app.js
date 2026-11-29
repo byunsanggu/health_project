@@ -443,6 +443,8 @@
         circuitToday: circuitTodayList(),
         circuitRun: state.circuitRun,
         circuitQuiet: state.circuitQuiet,
+        circuitLength: state.circuitLength,
+        circuitSets: state.circuitSets,
         mistakeFlags: state.mistakeFlags,
         askEffort: state.askEffort,
         diet: state.diet,
@@ -716,6 +718,10 @@
       state.circuitToday = Array.isArray(settings.circuitToday) ? settings.circuitToday.filter(E.isCircuitResult) : [];
       state.circuitRun = settings.circuitRun && settings.circuitRun.session ? settings.circuitRun : null;
       state.circuitQuiet = Boolean(settings.circuitQuiet);
+      state.circuitLength = settings.circuitLength && settings.circuitLength.length ? settings.circuitLength : null;
+      // 서킷 근력 파트 세트 — 오늘 것만(날이 바뀌었으면 이미 저장소의 그날 기록에 있다)
+      state.circuitSets = sameDay && Array.isArray(settings.circuitSets)
+        ? settings.circuitSets.filter(function (set) { return set && typeof set.exerciseId === 'string' && set.circuit; }) : [];
       state.mistakeFlags = settings.mistakeFlags || {};
       /*
        * 예전 inputMode는 읽지 않는다. 그때는 남은 힘을 꼭 물었고(기본이 묻기),
@@ -761,6 +767,13 @@
 
   /** 오늘 적은 세트를 오늘 종목에 다시 붙인다 — 앱을 껐다 켰을 때, 백업을 불러왔을 때. */
   function reviveTodaySets(todaySets) {
+    // 서킷 근력 파트의 세트는 따로 — 그 세트가 있다고 오늘 근력 운동을 시작한 것이 아니다
+    var fromCircuit = todaySets.filter(function (set) { return set && set.circuit; });
+    if (fromCircuit.length) {
+      todaySets = todaySets.filter(function (set) { return !(set && set.circuit); });
+      if (!state.circuitSets.length) state.circuitSets = fromCircuit;
+      if (todaySets.length === 0) return;
+    }
     state.todaySets = todaySets;
 
     // 오늘 어느 기계로 했는지는 세트에 적혀 있다. 거기서 거꾸로 읽는다.
@@ -1148,6 +1161,10 @@
     circuitToday: [],
     circuitRun: null,
     circuitQuiet: false,
+    // 서킷 길이(30 · 45 · 60분) — 고른 날짜와 같이. 서킷 위주의 서킷 날은 마지막에 고른 길이를 쓴다(기억한다)
+    circuitLength: null,
+    // 서킷 근력 파트에서 오늘 한 세트 — 진짜 세트(circuit: true)로 오늘 기록에 같이 남는다. 근력 운동을 시작한 것은 아니다
+    circuitSets: [],
     circuitBuilt: null,
     circuitTrack: null,
     gymQuery: '',
@@ -1497,6 +1514,8 @@
     stopRest();
     if (newDay) {
       state.todaySets = [];
+      // 서킷 근력 파트 세트도 그날 것 — 이미 저장소의 그날 기록에 들어 있다
+      state.circuitSets = [];
       state.machinePick = {};
       state.machineSame = {};
       state.coachSaid = {};
@@ -2313,10 +2332,12 @@
      * 오늘 것은 아직 history에 없다. 여기서 붙일 때 유산소도 같이 붙여야
      * 한다 — 안 그러면 주간 요약에서 오늘 한 유산소만 조용히 빠진다.
      */
-    if (state.todaySets.length > 0 || state.cardioToday.length > 0) {
+    // 서킷 근력 파트의 세트도 진짜 세트 — 이번 주 볼륨에 오늘부터 들어간다(서킷 시간 운동 · 유산소는 세트가 아니다)
+    var circuitSets = state.circuitSets || [];
+    if (state.todaySets.length > 0 || state.cardioToday.length > 0 || circuitSets.length > 0) {
       sessions = sessions.concat([{
         date: state.todayDate,
-        sets: state.todaySets,
+        sets: circuitSets.length ? state.todaySets.concat(circuitSets) : state.todaySets,
         gymId: activeGymId(),
         cardio: state.cardioToday,
       }]);
@@ -5178,14 +5199,16 @@
   function recordTodaySession() {
     // 유산소만 한 날도, 서킷만 한 날도 운동한 날이다.
     var circuits = circuitTodayList();
-    if (state.todaySets.length === 0 && state.cardioToday.length === 0 && circuits.length === 0) return;
+    var circuitSets = state.circuitSets || [];
+    if (state.todaySets.length === 0 && state.cardioToday.length === 0 && circuits.length === 0 && circuitSets.length === 0) return;
     var existing = storage.load().sessions.filter(function (item) {
       return item.date === state.todayDate;
     })[0];
     storage.putSession({
       id: (existing && existing.id) || 'session-' + state.todayDate,
       date: state.todayDate,
-      sets: state.todaySets.slice(),
+      // 서킷 근력 파트의 세트도 진짜 세트로 — 다음 무게 처방(지난 세트) · 볼륨이 그대로 읽는다
+      sets: state.todaySets.concat(circuitSets),
       gymId: activeGymId(),
       /*
        * 유산소와 와드를 같은 기록에 담는다. 따로 두면 동기화도 두 번
@@ -15524,7 +15547,7 @@
   function circuitStrengthIndex() {
     var days = {};
     state.history.forEach(function (item) {
-      if (item.date < state.todayDate && (item.sets || []).some(function (set) { return !set.warmup && set.reps > 0; })) days[item.date] = true;
+      if (item.date < state.todayDate && (item.sets || []).some(function (set) { return !set.warmup && !set.circuit && set.reps > 0; })) days[item.date] = true;
     });
     return Object.keys(days).length % state.program.templates.length;
   }
@@ -15534,8 +15557,24 @@
     if (!circuitFocusOn() || !state.lifter) return null;
     var plan = E.circuitWeekPlan({
       daysPerWeek: trainingDays().length, level: state.lifter.level, weekIndex: circuitWeekIndex(), style: 'circuit',
+      length: circuitPlanLength(),
     });
     return plan.days[weekSessionsDone()] || null;
+  }
+
+  /** 서킷 위주의 서킷 날 길이 — 마지막에 고른 길이(기억한다), 고른 적 없으면 오늘 운동 시간, 그것도 없으면 45분 */
+  function circuitPlanLength() {
+    var pick = state.circuitLength;
+    if (pick && pick.length) return E.circuitLengthOf(pick.length);
+    return E.circuitLengthOf(budgetMinutes() || 45);
+  }
+
+  /** 오늘 서킷 길이 — 오늘 운동 대신(swap)이면 오늘 고른 길이, 아니면 오늘 운동 시간(정한 것 · 오늘 운동 예상 길이) */
+  function circuitLengthToday(day) {
+    if (!day || day.kind !== 'swap') return circuitPlanLength();
+    var pick = state.circuitLength;
+    if (pick && pick.length && pick.date === state.todayDate) return E.circuitLengthOf(pick.length);
+    return E.circuitLengthOf(budgetMinutes() || swapMinutes());
   }
 
   function circuitTodayList() {
@@ -15590,16 +15629,18 @@
     var pain = activePain();
     var turn = state.circuitTurn && state.circuitTurn.date === state.todayDate ? state.circuitTurn.turn : 0;
     var plan = day.kind === 'plan' ? day.day : null;
-    var minutes = day.kind === 'swap' ? swapMinutes() : (state.timeBudget || E.DEFAULT_CIRCUIT_MINUTES[state.lifter.level]);
-    var key = [state.todayDate, day.kind, turn, plan ? [plan.benchmark, plan.format, plan.shape, plan.focus].join(',') : '',
+    var length = circuitLengthToday(day);
+    var key = [state.todayDate, day.kind, turn, plan ? [plan.benchmark, plan.format, plan.shape, plan.focus, plan.longChipper, plan.strengthTurn].join(',') : '',
       gym ? gym.id + ':' + gym.equipmentIds.length : '', pain.map(function (p) { return p.joint + p.score; }).join(','),
-      state.lifter.level, minutes, day.kind === 'swap' ? todayFocusMuscles().slice(0, 4).join(',') : ''].join('|');
+      state.lifter.level, length, day.kind === 'swap' ? todayFocusMuscles().slice(0, 4).join(',') : ''].join('|');
     if (state.circuitBuilt && state.circuitBuilt.key === key) return state.circuitBuilt.session;
     var input = {
       level: state.lifter.level, date: state.todayDate,
       equipmentIds: gym ? gym.equipmentIds : undefined, pain: pain,
-      minutes: minutes, weekIndex: circuitWeekIndex(), seed: dateSeed(state.todayDate || todayISO()),
+      length: length, minutes: length, weekIndex: circuitWeekIndex(), seed: dateSeed(state.todayDate || todayISO()),
+      longChipper: Boolean(plan && plan.longChipper && !turn),
     };
+    if (plan && plan.strengthTurn !== undefined) input.strengthTurn = plan.strengthTurn;
     var session;
     if (day.kind === 'swap') {
       session = E.swapCircuit(Object.assign(input, { focusMuscles: todayFocusMuscles().slice(0, 6), turn: turn }));
@@ -15623,14 +15664,64 @@
     return out.concat(circuitTodayList());
   }
 
-  /** "시간 안에 최대한 12분" — 사다리 · 긴 목록이면 그 이름 */
+  /** 동작 한 줄 — 그림 · 이름 · 분량. 유산소 동작(로잉 · 자전거 …)은 기구 그림 */
   function circuitMoveRow(move, extraNote) {
-    var exercise = index.get(move.exerciseId);
-    return el('div', { class: 'circuit-move' }, [
-      exercise ? liftThumb(exercise, true) : null,
+    var cardio = move.cardio ? E.circuitCardioById(move.cardio) : null;
+    var exercise = cardio ? null : index.get(move.exerciseId);
+    return el('div', { class: 'circuit-move' + (cardio ? ' circuit-cardio' : '') }, [
+      cardio ? circuitCardioThumb(cardio) : exercise ? liftThumb(exercise, true) : null,
       el('span', { class: 'circuit-move-name', text: move.name }),
       el('span', { class: 'circuit-move-amount', text: move.display + (move.note ? ' · ' + move.note : '') + (extraNote || '') }),
     ]);
+  }
+
+  /** 유산소 동작의 작은 그림 — 우리 선 그림 위에 기구 3D 그림(있으면) */
+  function circuitCardioThumb(cardio, size) {
+    var art = window.FitEquipmentArt;
+    var box = el('span', { class: 'lift-thumb cardio-thumb', 'aria-hidden': 'true' }, []);
+    var svg = art && art.hasCardio(cardio.art) ? art.renderCardio(cardio.art, '') : null;
+    if (svg) { svg.setAttribute('class', 'thumb-art'); box.appendChild(svg); }
+    if (cardio.thumb) thumbInto(box, 'eq', cardio.thumb, size || 46, '');
+    return box;
+  }
+
+  /** 근력 파트 한 줄 — 그림 · 이름 · "4세트 × 8회" */
+  function circuitLiftRow(lift) {
+    var exercise = index.get(lift.exerciseId);
+    return el('div', { class: 'circuit-move circuit-lift' }, [
+      exercise ? liftThumb(exercise, true) : null,
+      el('span', { class: 'circuit-move-name', text: lift.name }),
+      el('span', { class: 'circuit-move-amount', text: lift.sets + '세트 × ' + lift.repRange.max + '회' + (lift.note ? ' · ' + lift.note : '') }),
+    ]);
+  }
+
+  /** 30분 · 45분 · 60분 — 서킷 카드에서 시작 전에 고른다. 고른 길이는 기억한다 */
+  function circuitLengthChoice(current) {
+    return el('div', { class: 'circuit-length', role: 'group', 'aria-label': '서킷 길이' }, [
+      segmented(E.CIRCUIT_LENGTHS.map(function (length) {
+        return {
+          label: length + '분', active: current === length,
+          onSelect: function () {
+            if (current === length) return;
+            state.circuitLength = { length: length, date: state.todayDate };
+            state.circuitBuilt = null;
+            pushLog('서킷', '서킷 길이 — <b>' + length + '분</b>');
+            persist();
+            render();
+          },
+        };
+      })),
+    ]);
+  }
+
+  /** 결과 · 기록의 블록 줄 — 근력 파트(동작마다) · 본 운동 · 두 번째 */
+  function circuitBlockList(result) {
+    return el('div', { class: 'circuit-blocks' }, E.circuitBlockLines(result).map(function (line) {
+      return el('div', { class: 'circuit-block-row' }, [
+        el('span', { class: 'circuit-block-label', text: line.label }),
+        el('span', { class: 'circuit-block-text', text: line.text }),
+      ]);
+    }));
   }
 
   /** 오늘 › "오늘은 서킷으로 하기" — 시작 버튼 아래 조용한 둘째 길 */
@@ -15677,14 +15768,29 @@
         el('b', { text: E.circuitResultText(last) }),
       ]));
     }
-    body.push(el('p', { class: 'hint-line circuit-how', text: main.how }));
-    var count = main.format === 'emom' ? '1분씩 차례로' : main.format === 'intervals' ? main.workSeconds + '초씩 차례로' : main.shape === 'chipper' ? '위에서부터 한 번에' : '한 바퀴';
-    body.push(el('div', { class: 'list-label', text: count }));
-    body.push(el('div', { class: 'circuit-moves' }, main.movements.map(function (item) { return circuitMoveRow(item.scales.base); })));
+    // 무엇인지 한 줄(크로스핏은 괄호 안의 견줌으로만) · 길이 고르기(시작 전에만)
+    body.push(el('p', { class: 'hint-line circuit-explain', text: E.CIRCUIT_EXPLAIN_KO }));
+    if (!running && !last) body.push(circuitLengthChoice(session.length || circuitLengthToday(day)));
     body.push(el('p', { class: 'hint-line circuit-flow', text:
-      '몸 풀기 ' + session.warmupMinutes + '분 → 본 운동 ' + main.minutes + '분' +
+      '몸 풀기 ' + session.warmupMinutes + '분' +
+      (session.strength ? ' → 근력 파트 ' + session.strength.minutes + '분' : '') +
+      ' → 본 운동 ' + main.minutes + '분' +
       (session.extra ? ' → ' + session.extra.title + ' ' + session.extra.minutes + '분' : '') +
       ' → 스트레칭 ' + session.cooldownMinutes + '분' }));
+    var blocks = Boolean(session.strength || (session.extra && session.extra.kind !== 'core'));
+    if (session.strength) {
+      body.push(el('div', { class: 'list-label circuit-strength-label', text: '근력 파트 · ' + session.strength.minutes + '분' }));
+      body.push(el('div', { class: 'circuit-moves circuit-lifts' }, session.strength.lifts.map(circuitLiftRow)));
+      body.push(el('p', { class: 'hint-line circuit-strength-how', text: session.strength.how }));
+    }
+    var count = main.format === 'emom' ? '1분씩 차례로' : main.format === 'intervals' ? main.workSeconds + '초씩 차례로' : main.shape === 'chipper' ? '위에서부터 한 번에' : '한 바퀴';
+    body.push(el('div', { class: 'list-label circuit-main-label', text: blocks ? '본 운동 · ' + main.minutes + '분 · ' + count : count }));
+    body.push(el('p', { class: 'hint-line circuit-how', text: main.how }));
+    body.push(el('div', { class: 'circuit-moves' }, main.movements.map(function (item) { return circuitMoveRow(item.scales.base); })));
+    if (session.extra && session.extra.kind !== 'core') {
+      body.push(el('div', { class: 'list-label circuit-extra-label', text: session.extra.title + ' · ' + session.extra.minutes + '분' }));
+      body.push(el('div', { class: 'circuit-moves circuit-extra-moves' }, session.extra.moves.map(function (move) { return circuitMoveRow(move); })));
+    }
     if (session.benchmark) {
       var past = E.benchmarkHistory(circuitHistory().filter(function (item) { return item.signature === session.signature; }), session.benchmark)
         .filter(function (item) { return item.date < state.todayDate; })[0];
@@ -15786,6 +15892,15 @@
   function circuitPiece(run) {
     if (run.phase === 'extra' && run.session.extra) {
       var extra = run.session.extra;
+      // 꾸준한 유산소 — 한 가지를 정한 분 동안. 시계는 남은 시간만 센다(절반 · 1분 · 30초 · 10초)
+      if (extra.kind === 'cardio') {
+        var steady = extra.moves[0];
+        return {
+          format: 'amrap', shape: 'rounds', minutes: extra.minutes, steady: true,
+          movements: [{ slot: 'engine', scales: { easy: steady, base: steady, hard: steady } }],
+          title: extra.title, how: '',
+        };
+      }
       return {
         format: 'intervals', shape: 'rounds', minutes: extra.minutes,
         workSeconds: extra.workSeconds, restSeconds: extra.restSeconds,
@@ -15868,11 +15983,173 @@
     if (run.stepIndex >= steps.length) {
       if (run.phase === 'warm') {
         if (!quiet) circuitSay(E.mobilityDoneLine(state.coach.style));
-        circuitReady(quiet);
+        circuitAfterWarm(quiet);
       } else circuitDone();
       return;
     }
     if (!quiet) circuitSayStep();
+  }
+
+  /** 몸 풀기 다음 — 근력 파트가 있으면 근력 파트(45 · 60분), 없으면 본 운동 앞 10초 */
+  function circuitAfterWarm(quiet) {
+    var run = state.circuitRun;
+    if (run.session.strength && !(run.strength && run.strength.finished)) circuitStartStrength(quiet);
+    else circuitReady(quiet);
+  }
+
+  /* ── 서킷 근력 파트 ─────────────────────────────
+     쉬면서 하는 보통 세트 — 두세 동작을 번갈아 한 세트씩. 무게는 근력 엔진이 정한다(지난 세트 → 다음 무게,
+     처음이면 체중 · 단계로 짐작). "세트 끝"을 누르면 진짜 세트(circuit: true)로 오늘 기록에 남고 1분 쉰다. */
+
+  /** 이 동작의 오늘 무게 — 지난 세트로 처방(prescribeLoad), 처음이면 짐작(suggestStartingLoad). 맨몸은 0 */
+  function circuitLiftLoad(lift) {
+    var exercise = index.get(lift.exerciseId);
+    if (!exercise) return 0;
+    var rule = { repRange: lift.repRange, targetRir: lift.targetRir, rirOffset: rirOptions().rirOffset };
+    var prescription = E.prescribeLoad(exercise, lastSetsFor(exercise.id), rule);
+    if (E.isUnloaded(exercise)) return Math.max(0, prescription.weightKg || 0);
+    var loading = E.loadingFor(exercise, state.gym);
+    var weight = prescription.weightKg;
+    if (weight === null || weight === undefined) {
+      var start = E.suggestStartingLoad({
+        exercise: exercise, history: state.history, index: index, repRange: lift.repRange, targetRir: lift.targetRir,
+        loading: loading, profile: state.lifter,
+      });
+      weight = start.weightKg !== null ? start.weightKg : exercise.equipment === 'dumbbell' ? 8 : 20;
+    }
+    if (loading) weight = E.nearestLoadable(weight, loading, 'down');
+    return Math.max(0, weight);
+  }
+
+  /** 무게 한 칸 올리기 · 내리기 — 그 헬스장 기구 칸에 맞춘다 */
+  function circuitWeightStep(lift, weight, dir) {
+    var exercise = index.get(lift.exerciseId);
+    var step = (exercise && exercise.increment) || 2;
+    var loading = exercise ? E.loadingFor(exercise, state.gym) : null;
+    var aim = Math.max(0, weight + dir * step);
+    var next = loading ? E.nearestLoadable(aim, loading, dir > 0 ? 'up' : 'down') : aim;
+    // 칸 때문에 그대로면 한 번 더
+    if (loading && next === weight) next = E.nearestLoadable(Math.max(0, aim + dir * step), loading, dir > 0 ? 'up' : 'down');
+    return Math.max(0, Math.round(next * 100) / 100);
+  }
+
+  function circuitWeightText(lift, weight) {
+    return weight > 0 ? E.weightLabelIn(weight, inPounds(lift.exerciseId)) : '맨몸';
+  }
+
+  function circuitStartStrength(quiet) {
+    var run = state.circuitRun;
+    var strength = run.session.strength;
+    run.phase = 'strength';
+    if (!run.strength) {
+      run.strength = {
+        at: 0, resting: false, restEndsAt: null, beeped: 99, finished: false, log: [],
+        weights: strength.lifts.map(circuitLiftLoad),
+        reps: strength.lifts.map(function (lift) { return lift.repRange.max; }),
+      };
+    }
+    var st = run.strength;
+    var first = strength.order[Math.min(st.at, strength.order.length - 1)];
+    var lift = strength.lifts[first[0]];
+    pushLog('서킷', '근력 파트 — ' + strength.lifts.map(function (item) { return item.name; }).join(' · '));
+    if (!quiet) setTimeout(function () {
+      if (state.circuitRun === run && run.phase === 'strength' && !run.paused) {
+        circuitSay(E.circuitStrengthIntroLine(state.coach.style, { name: lift.name, amount: st.reps[first[0]], unit: 'reps' }));
+      }
+    }, 1600);
+    persist();
+  }
+
+  /** 세트 끝 — 진짜 세트로 오늘 기록에 남기고, 다음 세트까지 쉰다. 마지막 세트였으면 본 운동으로 */
+  function circuitStrengthSetDone() {
+    var run = state.circuitRun;
+    var st = run.strength;
+    var strength = run.session.strength;
+    var pair = strength.order[st.at];
+    if (!pair) { circuitStrengthFinish(); return; }
+    var lift = strength.lifts[pair[0]];
+    var logged = { exerciseId: lift.exerciseId, weightKg: st.weights[pair[0]], reps: st.reps[pair[0]], rir: lift.targetRir, circuit: true };
+    state.circuitSets = (state.circuitSets || []).concat([logged]);
+    st.log.push({ lift: pair[0], set: pair[1], weightKg: logged.weightKg, reps: logged.reps, ref: state.circuitSets.length - 1 });
+    recordTodaySession();
+    pushLog('서킷', '근력 파트 <b>' + lift.name + '</b> ' + circuitWeightText(lift, logged.weightKg) + ' × ' + logged.reps + '회');
+    if (st.at + 1 >= strength.order.length) { circuitStrengthFinish(); return; }
+    st.at += 1;
+    var next = strength.order[st.at];
+    st.resting = true;
+    st.restEndsAt = Date.now() + strength.restSeconds * 1000;
+    st.beeped = 99;
+    circuitSay(E.restAnnounceLine(state.coach.style, { seconds: strength.restSeconds, nextSet: next[1] + 1, nextName: strength.lifts[next[0]].name }));
+    persist();
+    render();
+  }
+
+  /** 쉬기 끝(또는 "바로 다음 세트") — 삑, 시작 */
+  function circuitStrengthGo() {
+    var run = state.circuitRun;
+    var st = run && run.strength;
+    if (!st) return;
+    st.resting = false;
+    st.restEndsAt = null;
+    st.beeped = 99;
+    stopSpeech();
+    circuitBeep(true);
+    circuitSay('시작');
+    persist();
+    render();
+  }
+
+  /** 방금 세트가 어땠는가 — 남긴 힘(RIR)을 고친다. 다음 무게 처방이 이걸 본다 */
+  function circuitStrengthFeel(feel) {
+    var run = state.circuitRun;
+    var st = run && run.strength;
+    var last = st && st.log[st.log.length - 1];
+    if (!last) return;
+    var lift = run.session.strength.lifts[last.lift];
+    var rir = feel === 'easy' ? lift.targetRir + 2 : feel === 'hard' ? Math.max(0, lift.targetRir - 2) : lift.targetRir;
+    last.feel = feel;
+    var set = state.circuitSets[last.ref];
+    if (set) set.rir = rir;
+    recordTodaySession();
+    persist();
+    render();
+  }
+
+  /** 근력 파트 끝(또는 건너뛰기) — 본 운동 앞 10초로 */
+  function circuitStrengthFinish() {
+    var run = state.circuitRun;
+    if (run.strength) {
+      run.strength.resting = false;
+      run.strength.restEndsAt = null;
+      run.strength.finished = true;
+    }
+    stopSpeech();
+    if (run.paused) { run.paused = false; run.pausedAt = null; }
+    circuitReady();
+    render();
+  }
+
+  /** 결과에 남길 근력 파트 세트 — 동작마다 */
+  function circuitStrengthLogs(run) {
+    var strength = run.session.strength;
+    if (!strength || !run.strength) return [];
+    return strength.lifts.map(function (lift, at) {
+      return {
+        exerciseId: lift.exerciseId, name: lift.name,
+        sets: run.strength.log.filter(function (entry) { return entry.lift === at; }).map(function (entry) {
+          return { weightKg: entry.weightKg, reps: entry.reps };
+        }),
+      };
+    }).filter(function (lift) { return lift.sets.length > 0; });
+  }
+
+  /** 서킷의 유산소 분을 한 주 유산소 기록에 — 그 블록을 마쳤을 때(건너뛴 블록은 빼고) */
+  function circuitLogCardio(run, block) {
+    var logs = (run.session.cardioLogs || []).filter(function (log) { return log.block === block; });
+    if (!logs.length) return;
+    state.cardioToday = state.cardioToday.concat(logs.map(function (log) {
+      return { exerciseId: log.exerciseId, minutes: log.minutes, zone: log.zone, before: false, circuit: true };
+    }));
   }
 
   /** 본 운동 앞 10초 — 무엇을 하는지 소개하고 3 · 2 · 1 삑 */
@@ -15904,6 +16181,7 @@
     // 첫 신호(시작)는 여기서 — 몸통 마무리는 첫 동작 이름으로
     run.cueAt = 1;
     if (phase === 'main') circuitSay(E.finisherCueLine(state.coach.style, 'start'));
+    else if (piece.steady) circuitSay(E.circuitCardioIntroLine(state.coach.style, circuitMove(run, piece, 0)));
     else circuitSay(E.circuitNextLine(state.coach.style, circuitMove(run, piece, 0)));
     void cues;
     state.circuitTrack = null;
@@ -15932,6 +16210,18 @@
       if (left <= 0) { circuitNextStep(); render(); return; }
       var stepNode = document.getElementById('circuit-step-left');
       if (stepNode) stepNode.textContent = prepClock(Math.ceil(left));
+      return;
+    }
+    if (run.phase === 'strength') {
+      var st = run.strength;
+      if (st && st.resting && st.restEndsAt) {
+        var restLeft = (st.restEndsAt - now) / 1000;
+        var restWhole = Math.ceil(restLeft);
+        if (restWhole <= 3 && restWhole >= 1 && restWhole < st.beeped) { st.beeped = restWhole; circuitBeep(false); }
+        if (restLeft <= 0) { circuitStrengthGo(); return; }
+        var restNode = document.getElementById('circuit-badge-num');
+        if (restNode) restNode.textContent = String(Math.max(0, restWhole));
+      }
       return;
     }
     if (run.phase === 'ready') {
@@ -15999,6 +16289,7 @@
     if (main) main.textContent = circuitClockText(piece, clock);
     var badge = document.getElementById('circuit-badge-num');
     if (badge && (piece.format === 'emom' || piece.format === 'intervals')) badge.textContent = String(Math.ceil(clock.segmentLeft));
+    if (badge && piece.steady) badge.textContent = String(Math.max(1, Math.ceil(clock.left / 60)));
   }
 
   function circuitClockText(piece, clock) {
@@ -16018,8 +16309,11 @@
       full.stoppedAtSecond = Math.round(elapsed);
       full.completed = false;
     }
-    var result = E.recordCircuit(run.session, full, run.scales, 'circuit-' + state.todayDate + '-' + Date.now().toString(36));
+    var result = E.recordCircuit(run.session, full, run.scales, 'circuit-' + state.todayDate + '-' + Date.now().toString(36), {
+      strength: circuitStrengthLogs(run),
+    });
     run.result = result;
+    circuitLogCardio(run, 'main');
     saveCircuitResult(result);
     if (!full.stopped) {
       circuitBeep(true);
@@ -16042,7 +16336,15 @@
     render();
   }
 
+  /** 두 번째 블록(몸통 마무리 · 두 번째 짧은 서킷 · 꾸준한 유산소)을 끝까지 했다 — 결과에 적고 유산소 분을 더한다 */
   function circuitEndExtra() {
+    var run = state.circuitRun;
+    if (run && run.result && run.result.extra && !run.result.extra.done) {
+      run.result = Object.assign({}, run.result, { extra: Object.assign({}, run.result.extra, { done: true }) });
+      state.circuitToday = circuitTodayList().map(function (item) { return item.id === run.result.id ? run.result : item; });
+      circuitLogCardio(run, 'extra');
+      recordTodaySession();
+    }
     circuitStartCool();
   }
 
@@ -16099,6 +16401,7 @@
     if (run.pieceStartedAt) run.pieceStartedAt += gap;
     if (run.stepStartedAt) run.stepStartedAt += gap;
     if (run.readyEndsAt) run.readyEndsAt += gap;
+    if (run.strength && run.strength.restEndsAt) run.strength.restEndsAt += gap;
     if (run.phase === 'breath') {
       // 숨 고르던 중에 멈췄으면 바로 다음으로
       if (run.session.extra) circuitBeginPiece('extra');
@@ -16155,12 +16458,15 @@
     var inMain = run.phase === 'main';
     var recorded = Boolean(run.result);
     var wasPaused = run.paused;
+    // 근력 파트 세트는 이미 진짜 세트로 남았다 — 본 운동 전에 그만두면 "근력 파트만" 한 날로 기록한다
+    var strengthDone = !recorded && !inMain && run.strength ? run.strength.log.length : 0;
     if (!wasPaused) circuitPause();
     openModal('그만하기', run.session.name, [
       el('p', { class: 'asset-note', text: inMain
         ? '여기까지 한 것을 기록하고 끝냅니다. 한 주 약속에는 운동한 날로 셉니다.'
         : recorded ? '본 운동은 기록했습니다. 남은 것을 건너뛰고 결과를 봅니다.'
-          : '아직 본 운동 전입니다. 기록 없이 오늘 화면으로 돌아갑니다.' }),
+          : strengthDone ? '근력 파트 ' + strengthDone + '세트는 기록했습니다. 본 운동 없이 끝냅니다.'
+            : '아직 본 운동 전입니다. 기록 없이 오늘 화면으로 돌아갑니다.' }),
       el('div', { class: 'chip-row' }, [
         el('button', { type: 'button', class: 'finish', text: '계속하기', onclick: function () {
           modal.close();
@@ -16170,6 +16476,15 @@
           modal.close();
           if (inMain) { run.paused = false; circuitEndMain({ stopped: true }); return; }
           if (recorded) { circuitDone(); return; }
+          if (strengthDone) {
+            run.paused = false;
+            run.result = E.recordCircuit(run.session, {}, run.scales, 'circuit-' + state.todayDate + '-' + Date.now().toString(36), {
+              strength: circuitStrengthLogs(run), strengthOnly: true,
+            });
+            saveCircuitResult(run.result);
+            circuitDone();
+            return;
+          }
           circuitStopTimer();
           stopSpeech();
           state.circuitRun = null;
@@ -16266,6 +16581,57 @@
     draw();
   }
 
+  /**
+   * 유산소 동작의 큰 그림 — 우리 rig의 몸 풀기 시연(로잉 · 자전거 · 러닝머신 · 계단)이 있으면 그것이 돌고,
+   * 없으면(줄넘기 · 제자리 동작) 선 그림 한 장. 시연을 새로 지어내지 않는다.
+   */
+  function circuitCardioPic(cardio, live) {
+    if (live && cardio.motion) {
+      var moving = stretchMotion({ id: cardio.motion, name: cardio.name, seconds: 0, muscles: [] }, 0, 0);
+      if (moving) return moving;
+    }
+    var still = circuitCardioThumb(cardio, 420);
+    still.classList.add('focus-still', 'circuit-cardio-still');
+    return still;
+  }
+
+  /** 근력 파트 — 무게 · 횟수 − + (세트 끝을 누르기 전에 고친다). 맨몸이면 횟수만 */
+  function circuitLiftAdjust(run, lift, at) {
+    var st = run.strength;
+    var exercise = index.get(lift.exerciseId);
+    var loaded = exercise && !E.isUnloaded(exercise);
+    var change = function (key, delta) {
+      if (key === 'weight') st.weights[at] = circuitWeightStep(lift, st.weights[at], delta);
+      else st.reps[at] = Math.max(1, Math.min(30, st.reps[at] + delta));
+      persist();
+      render();
+    };
+    var row = function (key, label, value) {
+      return el('div', { class: 'circuit-reps circuit-adjust circuit-adjust-' + key }, [
+        el('span', { class: 'circuit-reps-label', text: label }),
+        el('button', { type: 'button', class: 'nudge circuit-' + key + '-less', text: '−', 'aria-label': label + ' 줄이기', onclick: function () { change(key, -1); } }),
+        el('b', { class: 'circuit-reps-num circuit-' + key + '-num', text: value }),
+        el('button', { type: 'button', class: 'nudge circuit-' + key + '-more', text: '+', 'aria-label': label + ' 늘리기', onclick: function () { change(key, 1); } }),
+      ]);
+    };
+    return el('div', { class: 'circuit-adjust-rows' }, [
+      loaded ? row('weight', '무게', circuitWeightText(lift, st.weights[at])) : null,
+      row('lift-reps', '한 횟수', st.reps[at] + '회'),
+    ]);
+  }
+
+  /** 쉬는 동안 — 방금 세트가 어땠는지 한 번 누른다(안 누르면 적당했어요). 다음 무게가 이걸 본다 */
+  function circuitFeelChips(lastSet) {
+    var now = lastSet.feel || 'ok';
+    var options = [['easy', '쉬웠어요'], ['ok', '적당했어요'], ['hard', '힘들었어요']];
+    return el('div', { class: 'circuit-scale circuit-feel', role: 'group', 'aria-label': '방금 세트 어땠나요' }, options.map(function (option) {
+      return el('button', {
+        type: 'button', class: 'circuit-scale-btn circuit-feel-btn', 'aria-pressed': String(now === option[0]), 'data-feel': option[0],
+        onclick: function () { if (now !== option[0]) circuitStrengthFeel(option[0]); },
+      }, [el('b', { text: option[1] })]);
+    }));
+  }
+
   /** 못 채운 바퀴의 횟수 − 0 + — 본 운동이 끝난 뒤면 남긴 기록도 같이 고친다 */
   function circuitRepsRow(run, label) {
     var change = function (delta) {
@@ -16323,29 +16689,75 @@
       view.badge = focusBadge(el('b', { class: 'focus-num', id: 'circuit-step-left', text: prepClock(left) }), paused ? '멈춤' : left >= 60 ? '' : '초', paused);
       view.line = el('div', { class: 'focus-what cue' }, [el('span', { text: step.cue + (step.sides ? ' · 반쯤에서 반대쪽' : '') })]);
       var nextStep = steps[run.stepIndex + 1];
-      view.next = nextStep ? '다음 · ' + nextStep.name : run.phase === 'warm' ? '다음 · 본 운동 ' + session.main.title : '다음 · 결과 보기';
+      var toStrength = run.phase === 'warm' && session.strength && !(run.strength && run.strength.finished);
+      view.next = nextStep ? '다음 · ' + nextStep.name : run.phase === 'warm' ? (toStrength ? '다음 · 근력 파트' : '다음 · 본 운동 ' + session.main.title) : '다음 · 결과 보기';
       view.go = paused ? resume : {
-        text: nextStep ? '다음 동작' : run.phase === 'warm' ? '본 운동으로' : '끝내기', cls: 'circuit-step-next',
+        text: nextStep ? '다음 동작' : run.phase === 'warm' ? (toStrength ? '근력 파트로' : '본 운동으로') : '끝내기', cls: 'circuit-step-next',
         run: function () { stopSpeech(); circuitNextStep(); render(); },
       };
       if (run.phase === 'warm') {
-        view.skip = { main: '건너뛰기', sub: '본 운동', aria: '몸 풀기 건너뛰고 본 운동으로', run: function () {
+        view.skip = { main: '건너뛰기', sub: toStrength ? '근력 파트' : '본 운동', aria: toStrength ? '몸 풀기 건너뛰고 근력 파트로' : '몸 풀기 건너뛰고 본 운동으로', run: function () {
           stopSpeech();
           if (paused) { run.paused = false; run.pausedAt = null; }
-          circuitReady();
+          circuitAfterWarm();
           render();
         } };
       } else {
         view.skip = { main: '결과 보기', sub: '스트레칭 건너뛰기', aria: '스트레칭 건너뛰고 결과 보기', run: function () { run.paused = false; circuitDone(); } };
       }
+    } else if (run.phase === 'strength') {
+      // 근력 파트 — 세트 하는 중(무게 × 횟수 · 고치기 · 세트 끝) / 쉬는 중(남은 초 · 방금 세트 어땠는지 · 바로 다음 세트)
+      var st = run.strength;
+      var strength = session.strength;
+      var at = Math.min(st.at, strength.order.length - 1);
+      var pair = strength.order[at];
+      var lift = strength.lifts[pair[0]];
+      var liftEx = index.get(lift.exerciseId);
+      var weight = st.weights[pair[0]];
+      var reps = st.reps[pair[0]];
+      var amount = circuitWeightText(lift, weight) + ' × ' + reps + '회';
+      view.name = lift.name;
+      view.zoom = liftEx || null;
+      view.clock = null;
+      if (st.resting) {
+        var restLeft = Math.max(0, Math.ceil(((st.restEndsAt || 0) - (paused ? run.pausedAt : Date.now())) / 1000));
+        var lastSet = st.log[st.log.length - 1];
+        var lastLift = lastSet ? strength.lifts[lastSet.lift] : null;
+        view.kicker = '쉬는 중 · 다음 ' + (at + 1) + ' / ' + strength.order.length;
+        view.pic = liftEx ? focusPic(liftEx, false, '') : null;
+        view.badge = focusBadge(badgeNum(String(restLeft)), paused ? '멈춤' : '쉬기', paused, true);
+        view.line = el('div', { class: 'focus-what circuit-amount' }, [
+          el('b', { class: 'circuit-amount-num', text: amount }),
+          el('span', { class: 'focus-what-tail', text: (pair[1] + 1) + '세트째' + (lift.note ? ' · ' + lift.note : '') }),
+        ]);
+        if (lastSet && !paused) view.chips = circuitFeelChips(lastSet);
+        view.next = lastLift ? '방금 · ' + lastLift.name + ' ' + circuitWeightText(lastLift, lastSet.weightKg) + ' × ' + lastSet.reps + '회' : '';
+        view.go = paused ? resume : { text: '바로 다음 세트', cls: 'circuit-rest-skip', run: circuitStrengthGo };
+      } else {
+        var nextPair = strength.order[at + 1];
+        var nextLift = nextPair ? strength.lifts[nextPair[0]] : null;
+        view.kicker = '근력 파트 · ' + (at + 1) + ' / ' + strength.order.length;
+        view.pic = liftEx ? focusPic(liftEx, !paused, 'set-motion') : null;
+        view.badge = focusBadge(badgeNum((pair[1] + 1) + '/' + lift.sets, 'wide'), paused ? '멈춤' : '세트', paused, true);
+        view.line = el('div', { class: 'focus-what circuit-amount' }, [
+          el('b', { class: 'circuit-amount-num', text: amount }),
+          lift.note ? el('span', { class: 'focus-what-tail', text: lift.note }) : null,
+        ]);
+        if (!paused) view.extraRow = circuitLiftAdjust(run, lift, pair[0]);
+        view.next = nextLift ? '다음 · ' + nextLift.name + ' ' + circuitWeightText(nextLift, st.weights[nextPair[0]]) + ' × ' + st.reps[nextPair[0]] + '회'
+          : '다음 · 본 운동 ' + session.main.title;
+        view.go = paused ? resume : { text: '세트 끝', cls: 'circuit-set-done', aria: '세트 끝 — ' + lift.name + ' ' + amount + '로 기록합니다', run: circuitStrengthSetDone };
+      }
+      if (!paused) view.skip = { main: '본 운동으로 ›', sub: '근력 파트 건너뛰기', aria: '근력 파트 건너뛰고 본 운동으로', run: circuitStrengthFinish };
     } else if (run.phase === 'ready') {
       var wait = paused ? (run.readyEndsAt - run.pausedAt) / 1000 : (run.readyEndsAt - Date.now()) / 1000;
       var first = circuitMove(run, session.main, 0);
       var firstItem = session.main.movements[0];
+      var firstCardio = first && first.cardio ? E.circuitCardioById(first.cardio) : null;
       view.kicker = '곧 시작';
       view.name = first ? first.name : session.main.title;
-      view.zoom = first ? index.get(first.exerciseId) : null;
-      view.pic = view.zoom ? focusPic(view.zoom, true, 'set-motion') : null;
+      view.zoom = first && !firstCardio ? index.get(first.exerciseId) : null;
+      view.pic = firstCardio ? circuitCardioPic(firstCardio, true) : view.zoom ? focusPic(view.zoom, true, 'set-motion') : null;
       view.badge = focusBadge(badgeNum(String(Math.max(0, Math.ceil(wait)))), paused ? '멈춤' : '준비', paused, true);
       view.clock = { text: session.main.title, cap: '본 운동' };
       view.line = el('div', { class: 'focus-what cue' }, [el('span', { text: session.main.how })]);
@@ -16355,11 +16767,13 @@
     } else if (run.phase === 'breath') {
       // 본 운동 끝 — 결과 한 줄, 다음에 할 것의 그림, 숨 고르는 초
       var breathLeft = Math.max(0, Math.ceil(((paused ? run.pausedAt : Date.now()) - run.breathEndsAt) / -1000));
-      var after = session.extra ? index.get(session.extra.moves[0].exerciseId) : null;
+      var afterMove = session.extra ? session.extra.moves[0] : null;
+      var afterCardio = afterMove && afterMove.cardio ? E.circuitCardioById(afterMove.cardio) : null;
+      var after = afterMove && !afterCardio ? index.get(afterMove.exerciseId) : null;
       var coolFirst = !session.extra ? session.cooldown[0] : null;
       view.kicker = '본 운동 끝';
       view.name = run.result ? E.circuitResultText(run.result) : '';
-      view.pic = after ? focusPic(after, false, '') : coolFirst ? focusStretchPic(coolFirst, coolFirst.seconds) : null;
+      view.pic = afterCardio ? circuitCardioPic(afterCardio, false) : after ? focusPic(after, false, '') : coolFirst ? focusStretchPic(coolFirst, coolFirst.seconds) : null;
       view.badge = focusBadge(badgeNum(String(breathLeft)), paused ? '멈춤' : '숨 고르기', paused);
       view.line = el('div', { class: 'focus-what cue' }, [el('span', { text: session.extra
         ? '숨을 고르고 ' + withParticleJs(session.extra.title, '으로/로') + ' 갑니다 · ' + session.extra.minutes + '분'
@@ -16383,13 +16797,16 @@
       var resting = format === 'intervals' && !clock.working;
       view.kicker = run.phase === 'extra' ? piece.title : resting ? '쉬고 다음' : (index0 + 1) + ' / ' + piece.movements.length;
       view.name = move ? move.name : '';
-      view.zoom = move ? index.get(move.exerciseId) : null;
-      view.pic = view.zoom ? focusPic(view.zoom, !paused && !resting, 'set-motion') : null;
+      // 유산소 동작(로잉 · 자전거 …)은 그 기계의 시연(있으면) — 종목 목록에는 없다
+      var moveCardio = move && move.cardio ? E.circuitCardioById(move.cardio) : null;
+      view.zoom = move && !moveCardio ? index.get(move.exerciseId) : null;
+      view.pic = moveCardio ? circuitCardioPic(moveCardio, !paused && !resting) : view.zoom ? focusPic(view.zoom, !paused && !resting, 'set-motion') : null;
       view.clock = {
         text: circuitClockText(piece, clock),
         cap: format === 'forTime' ? '지난 시간 · 제한 ' + clockDigits(piece.minutes * 60) : '남은 시간',
       };
-      if (format === 'amrap') view.badge = focusBadge(badgeNum(String(run.rounds)), paused ? '멈춤' : '바퀴', paused, true);
+      if (piece.steady) view.badge = focusBadge(badgeNum(String(Math.max(1, Math.ceil(clock.left / 60)))), paused ? '멈춤' : '분 남음', paused, true);
+      else if (format === 'amrap') view.badge = focusBadge(badgeNum(String(run.rounds)), paused ? '멈춤' : '바퀴', paused, true);
       else if (format === 'forTime') view.badge = focusBadge(badgeNum(Math.min(run.rounds + 1, piece.rounds || 1) + '/' + (piece.rounds || 1), 'wide'), paused ? '멈춤' : '바퀴', paused, true);
       else if (format === 'emom') view.badge = focusBadge(badgeNum(String(Math.ceil(clock.segmentLeft))), paused ? '멈춤' : '이번 1분', paused, true);
       else view.badge = focusBadge(badgeNum(String(Math.ceil(clock.segmentLeft))), paused ? '멈춤' : resting ? '쉬기' : '운동', paused, true);
@@ -16416,13 +16833,13 @@
       if (!paused && run.phase === 'main' && (format === 'amrap' || format === 'forTime') && piece.movements.length > 1) {
         view.skip = { main: '다음 동작 ›', sub: nextIndex === 0 ? '한 바퀴 끝' : nextMove.name, aria: '다음 동작으로', run: circuitNextMove };
       }
-      if (run.phase === 'extra') view.skip = { main: '건너뛰기', sub: '스트레칭', aria: '몸통 마무리 건너뛰고 스트레칭으로', run: function () { run.paused = false; circuitStartCool(); } };
+      if (run.phase === 'extra') view.skip = { main: '건너뛰기', sub: '스트레칭', aria: piece.title + ' 건너뛰고 스트레칭으로', run: function () { run.paused = false; circuitStartCool(); } };
     }
 
     // 1. 위 한 줄 — 이름 · 지금 어디 · ⋯
     focusHost.appendChild(el('div', { class: 'stage-top focus-top circuit-top' }, [
       el('span', { class: 'circuit-top-name', text: session.name }),
-      el('span', { class: 'circuit-top-format', text: run.phase === 'warm' ? '몸 풀기' : run.phase === 'cool' ? '스트레칭' : run.phase === 'extra' ? piece.title : session.main.title }),
+      el('span', { class: 'circuit-top-format', text: run.phase === 'warm' ? '몸 풀기' : run.phase === 'cool' ? '스트레칭' : run.phase === 'strength' ? '근력 파트' : run.phase === 'extra' ? piece.title : session.main.title }),
       el('button', {
         type: 'button', class: 'demo-open lift-more stage-more focus-menu circuit-menu', text: '⋯',
         'aria-label': '더 보기 — 강도 · 소리 · 화면 켜 두기 · 그만하기', onclick: openCircuitMenu,
@@ -16497,12 +16914,14 @@
     var minutes = run ? Math.max(1, Math.round((Date.now() - run.startedAt) / 60000)) : 0;
     var body = [];
     body.push(el('div', { class: 'summary-hero circuit-result-hero' }, [
-      el('p', { class: 'summary-hero-title', text: result.stoppedAtSecond !== undefined && result.completed !== true ? '여기까지 잘했습니다' : '오늘 서킷 끝!' }),
+      el('p', { class: 'summary-hero-title', text: result.strengthOnly || (result.stoppedAtSecond !== undefined && result.completed !== true) ? '여기까지 잘했습니다' : '오늘 서킷 끝!' }),
       el('p', { class: 'summary-hero-meta' }, [
         el('b', { class: 'circuit-result-score', text: E.circuitResultText(result) }),
-        el('span', { text: ' · ' + (E.CIRCUIT_FORMAT_NAMES_KO[result.format] || '') + ' ' + result.minutes + '분' + (minutes ? ' · 운동 ' + minutes + '분' : '') }),
+        el('span', { text: ' · ' + (result.length ? result.length + '분 서킷' : (E.CIRCUIT_FORMAT_NAMES_KO[result.format] || '') + ' ' + result.minutes + '분') + (minutes ? ' · 운동 ' + minutes + '분' : '') }),
       ]),
     ]));
+    // 블록마다 한 줄 — 근력 파트(동작마다 세트) · 본 운동 결과 · 두 번째 블록
+    if (result.strength || result.extra || result.length) body.push(circuitBlockList(result));
     if (comparison.previous) {
       body.push(el('p', { class: 'summary-better circuit-better' }, [
         el('span', { class: 'summary-better-kicker', text: '지난번보다' }),
@@ -16537,10 +16956,11 @@
   /** 다음 운동 한 줄 — 서킷 위주면 다음이 서킷인지 근력인지, 아니면 다음 근력 운동 */
   function circuitNextTeaser() {
     if (circuitFocusOn() && state.lifter) {
-      var plan = E.circuitWeekPlan({ daysPerWeek: trainingDays().length, level: state.lifter.level, weekIndex: circuitWeekIndex(), style: 'circuit' });
+      var plan = E.circuitWeekPlan({ daysPerWeek: trainingDays().length, level: state.lifter.level, weekIndex: circuitWeekIndex(), style: 'circuit', length: circuitPlanLength() });
       var next = plan.days[weekSessionsDone() + 1];
       if (!next) return '이번 주 약속을 다 채웠습니다. 다음 주에 다시 만나요.';
       if (next.kind === 'strength') return '다음 운동은 짧은 근력 운동입니다. 힘을 지키는 날입니다.';
+      if (next.longChipper) return '다음 운동은 서킷 · 긴 목록 한 번에(꾸준한 빠르기로)입니다.';
       return next.benchmark ? '다음 운동은 ' + E.benchmarkName(next.benchmark) + '입니다.' : '다음 운동은 서킷 · ' + E.CIRCUIT_FORMAT_NAMES_KO[next.format] + '입니다.';
     }
     return nextWorkoutLine();
@@ -16571,7 +16991,7 @@
       body.push(el('div', { class: 'summary-list' }, recent.map(function (item) {
         return el('div', { class: 'record' }, [
           el('span', { text: dateText(item.date) }),
-          el('span', { class: 'detail', text: (E.CIRCUIT_FORMAT_NAMES_KO[item.format] || '') + ' ' + item.minutes + '분 · ' + E.circuitResultText(item) }),
+          el('span', { class: 'detail', text: (item.length ? item.length + '분 · ' : '') + (E.CIRCUIT_FORMAT_NAMES_KO[item.format] || '') + ' ' + item.minutes + '분 · ' + E.circuitResultText(item) }),
         ]);
       })));
     }
@@ -16591,6 +17011,8 @@
         return { label: E.CIRCUIT_STYLE_LABELS_KO[style], active: now === style, onSelect: function () { onPick(style); } };
       })),
       el('p', { class: 'hint-line circuit-style-hint', text: E.CIRCUIT_STYLE_HINTS_KO[now] }),
+      // 서킷이 무엇인지 한 줄 — 크로스핏은 괄호 안의 견줌으로만
+      el('p', { class: 'hint-line circuit-explain', text: '서킷 운동: ' + E.CIRCUIT_EXPLAIN_KO }),
     ]);
   }
 
@@ -20351,14 +20773,17 @@
       .slice()
       .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
     var circuitsToday = circuitTodayList();
-    var rows = (state.todaySets.length || circuitsToday.length
-      ? [{ date: state.todayDate, sets: state.todaySets, circuit: circuitsToday, today: true }] : []).concat(past);
+    var todayAll = state.todaySets.concat(state.circuitSets || []);
+    var rows = (todayAll.length || circuitsToday.length
+      ? [{ date: state.todayDate, sets: todayAll, circuit: circuitsToday, today: true }] : []).concat(past);
     if (rows.length === 0) return null;
 
     var shown = rows.slice(0, state.historyMore ? 90 : (limit || 7));
     var body = el('div', { class: 'sheet-body tight history-list' }, []);
     shown.forEach(function (session) {
-      var sets = work(session);
+      // 서킷 근력 파트의 세트는 서킷 한 줄에 같이 센다 — 그날 이름은 근력 운동 종목으로만
+      var sets = work(session).filter(function (set) { return !set.circuit; });
+      var circuitLifts = work(session).length - sets.length;
       var names = sessionNames(sets);
       var lifted = sets.reduce(function (sum, set) { return sum + (set.weightKg || 0) * (set.reps || 0); }, 0);
       // 서킷을 한 날 — "서킷" 딱지와 결과 한 줄(세트가 같이 있으면 세트 수도)
@@ -20374,10 +20799,10 @@
           document.createTextNode(lastCircuit.name),
         ] : [document.createTextNode(names.length
           ? names.slice(0, 2).join(' · ') + (names.length > 2 ? ' 외 ' + (names.length - 2) + '개' : '')
-          : '유산소')]),
+          : circuitLifts ? '서킷 근력 파트' : '유산소')]),
         el('span', { class: 'history-meta', text: lastCircuit && !sets.length
-          ? E.circuitResultText(lastCircuit)
-          : sets.length + '세트' + (lifted > 0 ? ' · ' + tonnageText(lifted) : '') + (lastCircuit ? ' · 서킷' : '') }),
+          ? (lastCircuit.length ? lastCircuit.length + '분 · ' : '') + E.circuitResultText(lastCircuit)
+          : (sets.length || circuitLifts) + '세트' + (lifted > 0 ? ' · ' + tonnageText(lifted) : '') + (lastCircuit ? ' · 서킷' : '') }),
         el('span', { class: 'detail', 'aria-hidden': 'true', text: '›' }),
       ]));
     });
@@ -20400,8 +20825,10 @@
   function openHistoryDay(session) {
     var body = [];
     var groups = [];
+    var circuitDay = (session.circuit || []).some(E.isCircuitResult);
     (session.sets || []).forEach(function (set) {
-      if (set.warmup) return;
+      // 서킷 근력 파트의 세트는 아래 서킷 칸에 근력 파트로 보인다
+      if (set.warmup || (set.circuit && circuitDay)) return;
       var last = groups[groups.length - 1];
       if (!last || last.id !== set.exerciseId) groups.push(last = { id: set.exerciseId, sets: [] });
       last.sets.push(set);
@@ -20427,12 +20854,13 @@
     // 서킷 — 이름 · 방식 · 결과, 한 동작(바꾼 강도 표시)
     (session.circuit || []).filter(E.isCircuitResult).forEach(function (result) {
       body.push(el('div', { class: 'history-lift history-circuit-day' }, [
-        el('b', { text: result.name + ' · ' + (E.CIRCUIT_FORMAT_NAMES_KO[result.format] || '') + ' ' + result.minutes + '분' }),
+        el('b', { text: result.name + ' · ' + (result.length ? result.length + '분 서킷' : (E.CIRCUIT_FORMAT_NAMES_KO[result.format] || '') + ' ' + result.minutes + '분') }),
         el('p', { class: 'circuit-history-score', text: E.circuitResultText(result) }),
+        result.strength || result.extra ? circuitBlockList(result) : null,
         el('p', { class: 'hint-line', text: (result.moves || []).join(' · ') }),
       ]));
     });
-    var workSets = (session.sets || []).filter(function (set) { return !set.warmup; }).length;
+    var workSets = (session.sets || []).filter(function (set) { return !set.warmup && !set.circuit; }).length;
     if (session.today) {
       // 서킷만 한 날은 고칠 세트가 없다
       if (workSets > 0) body.push(el('p', { class: 'hint-line', text: '오늘 기록은 오늘 화면의 "완료 › 보기"에서 고칩니다.' }));

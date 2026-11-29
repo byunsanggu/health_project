@@ -195,6 +195,16 @@ export async function tab(page, label) {
   await page.locator('.tabbar [role="tab"]', { hasText: label }).click();
 }
 
+/**
+ * 저장소를 비운다 — 앱이 떠 있는 채로 비우면 다음 이동 때 앱이 닫히며 자기 상태를 다시 적는다
+ * (그러면 가끔 비운 것이 되살아나 시험이 흔들린다). 그래서 앱이 없는 같은 주소의 파일로 먼저 옮겨
+ * 앱을 닫고(이때 저장이 끝난다) 그다음에 비운다. 부른 뒤에는 page.goto(url)로 앱을 연다.
+ */
+export async function freshStorage(page, url) {
+  await page.goto(new URL('manifest.webmanifest', url).href);
+  await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+}
+
 /** 내 정보 › 헬스장 */
 export async function gymTab(page) {
   await tab(page, '내 정보');
