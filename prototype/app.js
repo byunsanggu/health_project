@@ -16025,7 +16025,7 @@
   }
 
   /* ── 서킷 동작 연습 ─────────────────────────────
-     본 운동 바로 앞(근력 파트가 있으면 그 뒤)에 오늘 동작을 쉽게 한 번씩 — 크로스핏 수업의 "그날 동작 연습".
+     본 운동 바로 앞(근력 파트가 있으면 그 뒤)에 오늘 동작을 그대로 가볍게 한 번씩(무게는 절반쯤) — 크로스핏 수업의 "그날 동작 연습".
      쉬는 시계는 없다. "다음 동작"을 누르면 넘어가고, 안 누르면 정한 초 뒤에 저절로. 건너뛰어도 된다.
      기록에는 했는지 건너뛰었는지만 남는다(세트 · 피로 · 견주기에는 안 들어간다). */
 
@@ -16042,6 +16042,8 @@
     if (!run.practice) run.practice = { at: 0, stepStartedAt: Date.now(), finished: false, done: false };
     else run.practice.stepStartedAt = Date.now();
     var pr = run.practice;
+    // 연습 무게는 시작할 때 한 번 정해 둔다(화면을 다시 그려도 바뀌지 않게)
+    if (!pr.loads) pr.loads = practice.steps.map(function (step) { return circuitPracticeLoad(run, step); });
     pushLog('서킷', '동작 연습 — ' + practice.steps.map(function (step) { return step.move.name; }).join(' · '));
     if (!quiet) setTimeout(function () {
       if (state.circuitRun === run && run.phase === 'practice' && !run.paused && pr.at === 0) {
@@ -16049,6 +16051,29 @@
       }
     }, 1600);
     persist();
+  }
+
+  /**
+   * 연습 무게 — 오늘 그 동작을 할 무게의 절반쯤(엔진이 정한 loadShare)을 그 헬스장에서 만들 수 있는 무게로 내려 맞춘다
+   * (그보다 가벼운 것이 없으면 가장 가벼운 것). 오늘 무게는 근력 파트에 같은 동작이 있으면 그 무게, 아니면 근력 엔진이
+   * 본 운동 횟수(workReps)와 지난 기록으로 짐작한 무게(근력 파트와 같은 길). 맨몸 · 유산소는 null
+   */
+  function circuitPracticeLoad(run, step) {
+    if (!step.loadShare || step.move.cardio) return null;
+    var exercise = index.get(step.move.exerciseId);
+    if (!exercise || E.isUnloaded(exercise)) return null;
+    var loading = E.loadingFor(exercise, state.gym);
+    if (!loading) return null;
+    var work = null;
+    var strength = run.session.strength;
+    if (strength && run.strength) {
+      strength.lifts.forEach(function (lift, at) { if (work === null && lift.exerciseId === exercise.id) work = run.strength.weights[at]; });
+    }
+    if (work === null) {
+      var reps = step.workReps || 10;
+      work = circuitLiftLoad({ exerciseId: exercise.id, repRange: { min: Math.max(1, reps - 2), max: reps }, targetRir: 3 });
+    }
+    return Math.max(0, E.nearestLoadable(work * step.loadShare, loading, 'down'));
   }
 
   /** 다음 동작 — 마지막이었으면 연습 끝(본 운동 앞 10초로). quiet면 말없이(화면이 꺼져 있다 돌아왔을 때) */
@@ -16893,9 +16918,12 @@
       view.zoom = prCardio ? null : index.get(prMove.exerciseId) || null;
       view.pic = prCardio ? circuitCardioPic(prCardio, !paused) : view.zoom ? focusPic(view.zoom, !paused, 'set-motion') : null;
       view.badge = focusBadge(badgeNum(String(Math.min(prStep.seconds, prLeft))), paused ? '멈춤' : '다음까지', paused, true);
+      // 무게가 있는 동작은 연습 무게(오늘 무게의 절반쯤)까지 — "5회 · 8kg · 가벼운 무게로"
+      var prLoad = pr.loads ? pr.loads[prAt] : null;
+      var prTail = (prLoad ? circuitWeightText(prMove, prLoad) + (prMove.note ? ' · ' : '') : '') + (prMove.note || '');
       view.line = el('div', { class: 'focus-what circuit-amount' }, [
         el('b', { class: 'circuit-amount-num', text: prMove.display }),
-        prMove.note ? el('span', { class: 'focus-what-tail', text: prMove.note }) : null,
+        prTail ? el('span', { class: 'focus-what-tail circuit-practice-load', text: prTail }) : null,
       ]);
       if (prStep.cue) view.extraRow = el('p', { class: 'focus-what cue circuit-practice-cue', text: prStep.cue });
       view.next = prNext ? '다음 · ' + prNext.move.name + ' ' + prNext.move.display : '다음 · 본 운동 ' + session.main.title;

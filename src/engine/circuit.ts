@@ -492,18 +492,24 @@ export interface CircuitStrength {
 }
 
 /**
- * 동작 연습 한 칸 — 본 운동의 한 동작을 쉽게 강도로 가볍게 한 번. 쉬는 시계는 없고, 스스로 "다음 동작"을
- * 누르거나 seconds가 지나면 넘어간다.
+ * 동작 연습 한 칸 — 본 운동의 그 동작을 가볍게 한 번(무게는 절반쯤 · 맨몸은 천천히). 쉬는 시계는 없고, 스스로
+ * "다음 동작"을 누르거나 seconds가 지나면 넘어간다.
  */
 export interface CircuitPracticeStep {
   /** 본 운동의 그 동작(기본 강도) id — 강도 바꾸기 · 본 운동 동작과 같은 열쇠 */
   key: string;
-  /** 연습할 동작 · 분량 — "맨몸 스쿼트 4회 · 천천히" · "로잉 20초 · 천천히" */
+  /** 연습할 동작 · 분량 — "케틀벨 스윙 4회 · 가벼운 무게로" · "푸시업 4회 · 천천히" · "로잉 20초 · 천천히" */
   move: CircuitMove;
   /** 자세 한 줄 — 그 동작의 첫 번째 자세 포인트(유산소는 정해 둔 한 줄) */
   cue: string;
   /** 누르지 않으면 이 초 뒤에 다음 동작으로 */
   seconds: number;
+  /**
+   * 무게가 있는 동작만 — 오늘 그 동작을 할 무게(workReps회를 할 무게)의 몇 배로 연습하는가(0.5). 앱이 근력 엔진으로
+   * 오늘 무게를 짐작해 이만큼 곱하고, 그 헬스장에서 만들 수 있는 무게로 내려 맞춘다(없으면 가장 가벼운 것)
+   */
+  loadShare?: number;
+  workReps?: number;
 }
 
 /** 동작 연습 — 몸 풀기(근력 파트가 있으면 근력 파트) 뒤, 본 운동 바로 앞. 2~4분 */
@@ -543,7 +549,7 @@ export interface CircuitSession {
   /** 근력 파트(45 · 60분) — 없으면 null */
   strength: CircuitStrength | null;
   /**
-   * 동작 연습(2~4분) — 본 운동 바로 앞에 오늘 동작을 쉽게 한 번씩. 피로 · 세트로 세지 않고 견주는 열쇠(signature)와도
+   * 동작 연습(2~4분) — 본 운동 바로 앞에 오늘 동작을 그대로 가볍게 한 번씩. 피로 · 세트로 세지 않고 견주는 열쇠(signature)와도
    * 상관없다. 시간이 아주 짧거나 동작이 없으면 null. 예전에 저장된 서킷에는 없다(undefined)
    */
   practice?: CircuitPractice | null;
@@ -1184,27 +1190,35 @@ export function practiceMinutesFor(budget: number): number {
 /** 유산소 연습의 자세 한 줄 — 기계는 기계에 익숙해지기, 맨몸은 가볍게 */
 const PRACTICE_CARDIO_CUE = { machine: '편한 빠르기로 기계에 익숙해집니다', body: '편한 빠르기로 가볍게 해 봅니다' } as const;
 
+/** 연습 무게 — 오늘 그 동작을 할 무게의 절반쯤(앱이 그 헬스장 무게로 맞춘다. 그보다 가벼운 것이 없으면 가장 가벼운 것) */
+export const PRACTICE_LOAD_SHARE = 0.5;
+
 /**
- * 동작 연습을 짠다 — 크로스핏 수업의 "그날 동작 연습"과 같은 자리(본 운동 바로 앞)다.
- *   · 본 운동 동작마다 한 번씩, 쉽게 강도의 동작으로 3~5회(길이에 따라). 무게가 있으면 가벼운 무게로, 맨몸은 천천히.
- *     버티는 동작(플랭크)은 10~15초 편하게.
- *   · 유산소 기계는 본 운동의 그 기계 그대로 15~20초 천천히 — 다른 기계로 바꾸지 않는다. 맨몸 유산소는 쉽게 쪽으로.
+ * 동작 연습을 짠다 — 크로스핏 수업의 "그날 동작 연습"과 같은 자리(본 운동 바로 앞)다. 오늘 할 그 동작을 그대로 연습한다
+ * (케틀벨 스윙이면 케틀벨 스윙). 더 쉬운 동작으로 바꾸지 않는다.
+ *   · 무게가 있는 동작: 3~5회(길이에 따라), 오늘 무게의 절반쯤(loadShare — 앱이 무게를 정한다)
+ *   · 맨몸 동작: 같은 동작을 3~5회 천천히. 버티는 동작(플랭크)은 10~15초 편하게
+ *   · 유산소 기계: 그 기계 그대로 15~20초 천천히
+ *   · 쉽게 쪽으로 바꾸는 것은 뛰는 동작인데 초보이거나 아픈 날, 숨찬 채 어려운 동작인데 초보일 때뿐이다(그런 날은
+ *     원래 그런 동작이 본 운동에 안 나온다 — 안전망이다)
  *   · 쉬는 시계는 없다. 스스로 "다음 동작"을 누르고, 안 누르면 seconds 뒤에 넘어간다(기구를 챙길 시간까지).
  * 길이는 동작 하나에 1분까지만 잡는다(동작이 둘이면 2분) — 남는 시간은 다른 블록이 쓴다.
  */
-function planPractice(movements: readonly CircuitMovement[], target: number): CircuitPractice | null {
+function planPractice(movements: readonly CircuitMovement[], target: number, input: Pick<CircuitInput, 'level' | 'pain'>): CircuitPractice | null {
   if (target <= 0 || movements.length === 0) return null;
   const reps = target >= 4 ? 5 : target >= 3 ? 4 : 3;
   const hold = target >= 3 ? 15 : 10;
   const cardioSeconds = target >= 3 ? 20 : 15;
+  // 초보 · 아픈 날에는 뛰는 · 어려운 동작을 연습하지 않는다 — 그때만 쉽게 쪽으로
+  const careful = !jumpsAllowed(input.level, input.pain ?? []);
   const steps: CircuitPracticeStep[] = [];
   for (const item of movements) {
     const base = item.scales.base;
-    const easy = item.scales.easy;
     const baseCardio = base.cardio ? circuitCardioById(base.cardio) : undefined;
-    const cardio = baseCardio?.equipmentId ? baseCardio : easy.cardio ? circuitCardioById(easy.cardio) : undefined;
-    if (cardio && steps.some((step) => step.move.cardio === cardio.id)) continue;
+    const easyCardio = item.scales.easy.cardio ? circuitCardioById(item.scales.easy.cardio) : undefined;
+    const cardio = baseCardio && careful && baseCardio.impact && easyCardio ? easyCardio : baseCardio;
     if (cardio) {
+      if (steps.some((step) => step.move.cardio === cardio.id)) continue;
       steps.push({
         key: base.exerciseId,
         move: {
@@ -1216,13 +1230,18 @@ function planPractice(movements: readonly CircuitMovement[], target: number): Ci
       });
       continue;
     }
-    const exercise = exerciseById(easy.exerciseId) ?? exerciseById(base.exerciseId);
-    // 쉽게 쪽이 같은 동작으로 모이면(고블릿 스쿼트 · 레그프레스 → 맨몸 스쿼트) 한 번만
+    // 뛰는 동작은 초보 · 아픈 날, 숨찬 채 어려운 동작은 초보만 — 본 운동에 원래 안 나오는 조합이라 거의 일어나지 않는다
+    const tricky = (careful && JUMP_MOVES.has(base.exerciseId)) || (input.level === 'beginner' && HARD_FOR_BEGINNER.has(base.exerciseId));
+    const exercise = (tricky ? exerciseById(item.scales.easy.exerciseId) : undefined) ?? exerciseById(base.exerciseId);
     if (!exercise || steps.some((step) => step.move.exerciseId === exercise.id)) continue;
     const timed = TIMED.has(exercise.id);
-    const light = timed ? '편하게' : isUnloaded(exercise) ? '천천히' : '가벼운 무게로';
+    const loaded = !timed && !isUnloaded(exercise);
+    const light = timed ? '편하게' : loaded ? '가벼운 무게로' : '천천히';
     const move = makeMove(exercise, timed ? hold : reps, light);
-    steps.push({ key: base.exerciseId, move, cue: demoFor(exercise).cues[0] ?? '', seconds: 0 });
+    steps.push({
+      key: base.exerciseId, move, cue: demoFor(exercise).cues[0] ?? '', seconds: 0,
+      ...(loaded ? { loadShare: PRACTICE_LOAD_SHARE, workReps: base.unit === 'reps' && base.amount >= 3 ? base.amount : 10 } : {}),
+    });
   }
   if (steps.length === 0) return null;
   const minutes = Math.min(target, Math.max(2, steps.length));
@@ -1233,7 +1252,7 @@ function planPractice(movements: readonly CircuitMovement[], target: number): Ci
     title: '동작 연습',
     minutes,
     steps,
-    how: '본 운동 전에 오늘 동작을 쉽게 한 번씩 해 봅니다. 쉬는 시간 없이, 다 하면 "다음 동작"을 누릅니다.',
+    how: '본 운동 전에 오늘 동작을 가볍게 한 번씩 해 봅니다. 쉬는 시간 없이, 다 하면 "다음 동작"을 누릅니다.',
   };
 }
 
@@ -1391,7 +1410,7 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   const cooldownMinutes = Math.max(1, Math.round(cooldown.reduce((sum, step) => sum + step.seconds, 0) / 60));
   // 동작 연습 — 남은 자리 안에서(긴 목록은 본 운동이 25분 밑으로 안 내려가 자리가 좁다). 자리가 없으면 뺀다
   const practiceRoom = budget - warmupMinutes - (strength?.minutes ?? 0) - cooldownMinutes - minutes;
-  const practice = practiceRoom >= 1 ? planPractice(movements, Math.min(practicePlan, practiceRoom)) : null;
+  const practice = practiceRoom >= 1 ? planPractice(movements, Math.min(practicePlan, practiceRoom), input) : null;
   const practiceMinutes = practice?.minutes ?? 0;
   const left = practiceRoom - practiceMinutes;
   let extra: CircuitExtra | null = null;
@@ -1685,15 +1704,26 @@ export function paceText(pace: CircuitPace, level: TrainingLevel): string {
   return paceNeedsSafety(pace, level) ? `${PACE_TEXT_KO[pace]}. ${PACE_SAFETY_KO}` : PACE_TEXT_KO[pace];
 }
 
+/** "속도 유지"를 3분의 1 자리에서 얼마나 옮겨도 되는가(초) · 다른 말과 떨어져야 하는 초 */
+export const PACE_REMINDER_SHIFT = 30;
+export const PACE_REMINDER_GAP = 10;
+
 /**
  * "속도 유지" 한마디를 언제 할지(본 운동 시작부터 초) — 힘들지만 쉬지 않고 갈 속도일 때만, 3분의 1쯤에서.
- * 그때 앞뒤 10초 안에 다른 말 · 삑이 이미 있으면 하지 않는다(겹치면 둘 다 안 들린다). 없으면 null.
+ * 그 자리 앞뒤 10초 안에 다른 말 · 삑이 있으면(겹치면 둘 다 안 들린다) 앞뒤 30초 안에서 가장 가까운 빈자리로
+ * 옮긴다(같은 거리면 뒤쪽). 빈자리가 없으면 null — 1분마다처럼 이미 말이 잦으면 하지 않는다.
  */
 export function paceReminderAt(main: CircuitPaceInput & Pick<CircuitMain, 'format'>, scheduled: readonly Pick<CircuitCue, 'at'>[]): number | null {
   if (paceFor(main) !== 'hard-steady') return null;
-  const at = Math.round(circuitSeconds(main) / 3);
-  if (at <= 10) return null;
-  return scheduled.some((cue) => Math.abs(cue.at - at) <= 10) ? null : at;
+  const total = circuitSeconds(main);
+  const target = Math.round(total / 3);
+  const free = (at: number) => at > PACE_REMINDER_GAP && at < total - PACE_REMINDER_GAP &&
+    !scheduled.some((cue) => Math.abs(cue.at - at) <= PACE_REMINDER_GAP);
+  for (let shift = 0; shift <= PACE_REMINDER_SHIFT; shift += 1) {
+    if (free(target + shift)) return target + shift;
+    if (shift > 0 && free(target - shift)) return target - shift;
+  }
+  return null;
 }
 
 export type CircuitCueKind = 'start' | 'beep' | 'go' | 'next' | 'rest' | 'half' | 'oneMinute' | 'thirtySec' | 'last' | 'last10' | 'done' | 'pace';
@@ -1712,7 +1742,8 @@ export interface CircuitCue {
  *   · 1분마다: 바뀌기 3 · 2 · 1초 전 삑, 바뀌는 순간 다음 동작 이름, 마지막 1분에 "마지막"
  *   · 하고 쉬기: 쉬기 시작에 다음 동작 이름, 운동 3 · 2 · 1초 전 삑, 운동 시작, 마지막 구간에 "마지막"
  *   · 시간 안에 최대한 · 빨리 끝내기: 절반 · 1분 남음 · 30초 남음 · 10초
- *   · 본 운동이 "힘들지만 쉬지 않고 갈 속도"면 3분의 1쯤에 "속도 유지" 한마디(앞뒤 10초에 다른 말이 없을 때만).
+ *   · 본 운동이 "힘들지만 쉬지 않고 갈 속도"면 3분의 1쯤에 "속도 유지" 한마디(다른 말과 10초 넘게 떨어진 자리 —
+ *     3분의 1에서 30초 안, 없으면 하지 않는다).
  *     두 번째 블록 · 몸통 마무리에는 없다 — 앱이 { pace: false }로 부른다
  * 짧은 운동에서는 겹치는 말을 뺀다.
  */

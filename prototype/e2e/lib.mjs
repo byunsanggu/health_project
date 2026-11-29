@@ -61,6 +61,52 @@ export async function chromium() {
 }
 
 /**
+ * 앱이 스스로 하는 뒤로 이동을 센다 — window.__historyPending · window.__dialogClosing.
+ *
+ * 앱은 닫을 층(창 · 다른 탭 · 설정 단계)이 없어지면 뒤로가기 가드를 history.back()으로 거둔다(app.js syncBackGuard).
+ * 창을 닫을 때는 두 번 늦게 온다 — dialog.close()의 close 이벤트가 나중에 오고, 그 처리(다시 그리기)에서 history.back()을
+ * 부르고, 그 이동도 나중에 popstate로 끝난다. 그 사이에 시험이 page.goto · reload를 하면 두 이동이 부딪혀 하나가
+ * 취소된다(onetap: 창을 닫자마자 ?go=start로 가다 net::ERR_ABORTED, 화면은 옛 오늘 화면 그대로). 그래서 둘 다 세어 두고,
+ * 시험이 이동하기 전에 끝나기를 기다린다(settleHistory).
+ */
+export const TRACK_HISTORY = () => {
+  window.__historyPending = 0;
+  window.__dialogClosing = 0;
+  const back = History.prototype.back;
+  History.prototype.back = function (...args) {
+    window.__historyPending += 1;
+    return back.apply(this, args);
+  };
+  window.addEventListener('popstate', () => { window.__historyPending = Math.max(0, window.__historyPending - 1); }, true);
+  // 열린 창을 닫을 때만 close 이벤트가 온다. 붙잡는 쪽(capture)이라 앱의 close 처리보다 먼저 줄지만, 기다리는 쪽은
+  // 이벤트 처리가 다 끝난 뒤에야 다시 보므로 그 처리가 부른 history.back()까지 센 다음이다
+  const close = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.close = function (...args) {
+    if (this.open) window.__dialogClosing += 1;
+    return close.apply(this, args);
+  };
+  window.addEventListener('close', (event) => {
+    if (event.target instanceof HTMLDialogElement) window.__dialogClosing = Math.max(0, window.__dialogClosing - 1);
+  }, true);
+  // 뒤로 이동이 걸린 채 떠났다가 bfcache로 돌아오면 그 이동은 이미 없다
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) { window.__historyPending = 0; window.__dialogClosing = 0; }
+  });
+};
+
+/**
+ * 앱이 시작한 뒤로 이동(창 닫기 → history.back)이 다 끝날 때까지 — 시험이 page.goto · reload를 하기 전에(run.mjs가 감싼다).
+ * 기다리는 동안 문서가 바뀌면(앱의 이동이 다른 문서로 갔다) 기다릴 것이 없다.
+ */
+export async function settleHistory(page) {
+  try {
+    await page.waitForFunction(() => !window.__historyPending && !window.__dialogClosing);
+  } catch (err) {
+    if (!/Execution context was destroyed|navigation|Target page, context or browser has been closed/i.test(String(err && err.message))) throw err;
+  }
+}
+
+/**
  * 들은 말을 적는다 — window.__said. 코치 목소리(coachVoice.js)는 이 배열이 있으면 말할 때마다
  * 거기에 적는다. 기기 음성합성도 가짜로 바꿔 둔다(소리를 내지 않고 적기만).
  */

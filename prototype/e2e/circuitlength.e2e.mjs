@@ -94,6 +94,7 @@ export default async function ({ page, url, shot }) {
   check(cardioMain, '본 운동에 유산소 기계 동작(미터 · 칼로리)이 나오지 않습니다');
   const extraMinutes = Number((await text(page, '.circuit-extra-label')).match(/(\d+)분/)[1]);
   const paceCardText = await text(page, '.circuit-card .circuit-pace-text');
+  const mainNames = (await page.locator('.circuit-main-label ~ .circuit-moves').first().locator('.circuit-move-name').allTextContents()).map((name) => name.trim());
   await page.evaluate(() => { window.scrollTo(0, 0); const screen = document.getElementById('screen'); if (screen) screen.scrollTop = 0; });
   await shot('1-length-60');
   // 흐름 줄 · 속도 한 줄이 보이게 내려 찍는다
@@ -177,6 +178,20 @@ export default async function ({ page, url, shot }) {
   check(practiceCount >= 2, '동작 연습 칸이 모자랍니다: ' + await text(page, '.focus-pos'));
   check(/^\d+(회|초)$/.test(await text(page, '#focus .circuit-amount-num')), '연습 분량이 없습니다: ' + await text(page, '#focus .circuit-amount-num'));
   check(/천천히|가벼운 무게로|편하게/.test(await text(page, '#focus .circuit-amount .focus-what-tail')), '가볍게 하라는 말이 없습니다');
+  // 오늘 그 동작 그대로 — 무게가 있으면 연습 무게(오늘 무게의 절반쯤, 그 헬스장 무게)까지
+  const practiceNames = [];
+  let practiceLoads = 0;
+  const checkPracticeStep = async () => {
+    const name = await text(page, '.focus-name-text');
+    practiceNames.push(name);
+    check(mainNames.includes(name), '연습 동작이 본 운동 동작이 아닙니다: ' + name + ' / ' + mainNames.join(', '));
+    const tail = await text(page, '#focus .circuit-practice-load');
+    if (tail.includes('가벼운 무게로')) {
+      check(/^\d+(\.\d+)?(kg|lb) · (한쪽씩 · )?가벼운 무게로$/.test(tail), '연습 무게가 없습니다: ' + tail);
+      practiceLoads += 1;
+    }
+  };
+  await checkPracticeStep();
   check((await text(page, '#focus .circuit-practice-cue')).length > 5, '자세 한 줄이 없습니다');
   check(await page.locator('#focus .focus-hero > *:not(.focus-badge)').count() >= 1, '동작 그림이 없습니다');
   check((await text(page, '.circuit-practice-next')) === '다음 동작', '"다음 동작" 버튼이 없습니다');
@@ -188,6 +203,7 @@ export default async function ({ page, url, shot }) {
   // "다음 동작"을 누르면 다음 칸, 다음 동작 이름을 말한다
   const firstPractice = await text(page, '.focus-name-text');
   await page.locator('.circuit-practice-next').click();
+  await checkPracticeStep();
   check((await text(page, '.focus-pos')) === '연습 2 / ' + practiceCount, '"다음 동작"이 넘기지 않습니다: ' + await text(page, '.focus-pos'));
   check((await text(page, '.focus-name-text')) !== firstPractice || practiceCount === 1, '다음 칸이 같은 동작입니다');
   check(/다음/.test(await said(page)), '다음 동작 말이 없습니다');
@@ -198,7 +214,11 @@ export default async function ({ page, url, shot }) {
   check(practiceCount === 2 ? await phase(page) === 'circuit-ready' : (await text(page, '.focus-pos')) === '연습 3 / ' + practiceCount,
     '정한 초가 지났는데 넘어가지 않습니다: ' + await text(page, '.focus-pos'));
   // 나머지는 "다음 동작" · 마지막은 "본 운동으로" — 끝나면 본 운동 앞 10초
-  for (let guard = 0; guard < 8 && await phase(page) === 'circuit-practice'; guard += 1) await page.locator('.circuit-practice-next').click();
+  for (let guard = 0; guard < 8 && await phase(page) === 'circuit-practice'; guard += 1) {
+    await checkPracticeStep();
+    await page.locator('.circuit-practice-next').click();
+  }
+  check(practiceLoads > 0, '무게가 있는 연습 동작에 연습 무게가 한 번도 안 보였습니다: ' + practiceNames.join(', '));
   await page.waitForSelector('#focus[data-phase="circuit-ready"]');
 
   // 4) 본 운동 — 유산소 기계 동작이 단위와 함께("250m" · "12칼로리"), 기계 화면을 보라는 말

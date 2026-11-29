@@ -34,6 +34,7 @@ import {
   moveForRound,
   PACE_SAFETY_KO,
   PACE_TEXT_KO,
+  PRACTICE_LOAD_SHARE,
   circuitPaceKeepLine,
   circuitPaceLine,
   circuitPracticeIntroLine,
@@ -58,6 +59,7 @@ import { buildStreak, hasWorkout } from '../streak.ts';
 import { readBackup } from '../backup.ts';
 import { cooldownLine, mobilityLine, restAnnounceLine } from '../ptSession.ts';
 import { stretchMotionIds, cardioMotionIds } from '../motionsStretch.ts';
+import { demoFor } from '../demos.ts';
 import type { PainReport, TrainingLevel } from '../types.ts';
 import { existsSync } from 'node:fs';
 
@@ -884,34 +886,48 @@ describe('서킷 — 동작 연습 · 속도', () => {
     }
   });
 
-  it('연습 분량은 쉽게 강도 — 3~5회(무게가 있으면 가벼운 무게로), 유산소 기계는 그 기계 그대로 15~20초', () => {
-    for (const { session, label } of sessions()) {
+  it('연습은 오늘 그 동작 그대로 — 무게는 절반쯤 · 3~5회, 맨몸은 천천히, 유산소 기계는 그 기계로 15~20초', () => {
+    let loadedSteps = 0;
+    for (const { session, level, label } of sessions()) {
       const practice = session.practice!;
       for (const step of practice.steps) {
         const item = session.main.movements.find((movement) => movement.scales.base.exerciseId === step.key);
         assert.ok(item, `${label}: ${step.key}`);
         const move = step.move;
         if (move.cardio) {
-          const cardio = circuitCardioById(move.cardio)!;
           assert.equal(move.unit, 'seconds', label);
           assert.ok(move.amount >= 15 && move.amount <= 20, `${label}: ${move.display}`);
-          // 기계는 본 운동의 그 기계 그대로(다른 기계로 바꾸지 않는다), 맨몸 유산소는 쉽게 쪽
-          if (cardio.equipmentId) assert.equal(move.cardio, item.scales.base.cardio, label);
-          else assert.equal(move.exerciseId, item.scales.easy.exerciseId, label);
+          // 본 운동의 그 유산소 그대로 — 다른 기계 · 쉬운 동작으로 바꾸지 않는다
+          assert.equal(move.cardio, item.scales.base.cardio, label);
+          assert.equal(step.loadShare, undefined, label);
           continue;
         }
-        assert.equal(move.exerciseId, item.scales.easy.exerciseId, `${label}: ${move.name}은 쉽게 강도가 아니다`);
+        // 케틀벨 스윙이면 케틀벨 스윙 — 쉬운 동작으로 바꾸지 않는다(뛰는 · 어려운 동작은 초보 · 아픈 날에 원래 안 나온다)
+        assert.equal(move.exerciseId, item.scales.base.exerciseId, `${label}: ${move.name}은 본 운동 동작이 아니다(${item.scales.base.name})`);
         const exercise = exerciseById(move.exerciseId)!;
+        const loaded = move.unit === 'reps' && exercise.equipment !== 'bodyweight' && exercise.equipment !== 'band';
         if (move.unit === 'seconds') assert.ok(move.amount >= 10 && move.amount <= 15, `${label}: ${move.display}`);
         else assert.ok(move.amount >= 3 && move.amount <= 5, `${label}: ${move.display}`);
-        assert.match(move.note ?? '', move.unit === 'seconds' ? /편하게/ : exercise.equipment === 'bodyweight' || exercise.equipment === 'band' ? /천천히/ : /가벼운 무게로/, `${label}: ${move.name}`);
+        assert.match(move.note ?? '', move.unit === 'seconds' ? /편하게/ : loaded ? /가벼운 무게로/ : /천천히/, `${label}: ${move.name}`);
+        if (loaded) {
+          loadedSteps += 1;
+          assert.equal(step.loadShare, PRACTICE_LOAD_SHARE, `${label}: ${move.name}`);
+          assert.ok(step.workReps! >= 3, `${label}: ${move.name}`);
+        } else assert.equal(step.loadShare, undefined, `${label}: ${move.name}`);
         // 자세 한 줄은 그 동작의 첫 자세 포인트
-        assert.ok(step.cue.length > 5, `${label}: ${move.name} 자세 한 줄이 없다`);
+        assert.equal(step.cue, demoFor(exercise).cues[0], `${label}: ${move.name}`);
+        void level;
       }
-      // 같은 동작을 두 번 연습하지 않는다
       const ids = practice.steps.map((step) => step.move.exerciseId);
       assert.equal(new Set(ids).size, ids.length, `${label}: ${ids}`);
     }
+    assert.ok(loadedSteps > 0, '무게가 있는 연습이 한 번도 없다');
+    assert.equal(PRACTICE_LOAD_SHARE, 0.5);
+    // 케틀벨 스윙은 케틀벨 스윙으로 연습한다(쉽게 강도는 덤벨 힙 쓰러스트지만)
+    const swing = [...sessions()].map(({ session }) => session.practice!.steps.find((step) => step.key === 'kettlebell-swing')).find(Boolean);
+    assert.ok(swing, '케틀벨 스윙이 나오는 서킷이 없다');
+    assert.equal(swing.move.exerciseId, 'kettlebell-swing');
+    assert.match(swing.move.note!, /가벼운 무게로/);
   });
 
   it('동작 연습은 견주기 · 피로 · 세트에 들어가지 않는다 — 했는지 건너뛰었는지만 남는다', () => {
@@ -979,9 +995,9 @@ describe('서킷 — 동작 연습 · 속도', () => {
     assert.equal(PACE_SAFETY_KO, '자세가 무너지면 쉽게로 바꾸세요');
   });
 
-  it('"속도 유지"는 힘들지만 쉬지 않고 갈 속도의 본 운동에만, 3분의 1쯤 — 앞뒤 10초에 다른 말이 있으면 넣지 않는다', () => {
-    let added = 0;
-    let skipped = 0;
+  it('"속도 유지"는 힘들지만 쉬지 않고 갈 속도의 본 운동에만, 3분의 1쯤 — 겹치면 30초 안의 가장 가까운 빈자리, 없으면 뺀다', () => {
+    let exact = 0;
+    let moved = 0;
     for (const { session, label } of sessions()) {
       const main = session.main;
       const cues = circuitCues(main);
@@ -992,32 +1008,33 @@ describe('서킷 — 동작 연습 · 속도', () => {
         continue;
       }
       assert.ok(pace.length <= 1, label);
-      const at = Math.round(circuitSeconds(main) / 3);
-      const crowded = others.some((cue) => Math.abs(cue.at - at) <= 10);
+      const target = Math.round(circuitSeconds(main) / 3);
+      const free = (at: number) => others.every((cue) => Math.abs(cue.at - at) > 10);
       if (pace.length === 0) {
-        assert.ok(crowded, `${label}: 자리가 비었는데 속도 유지가 없다`);
-        skipped += 1;
+        // 앞뒤 30초 어디에도 빈자리가 없을 때만 뺀다
+        for (let at = target - 30; at <= target + 30; at += 1) assert.ok(!free(at), `${label}: ${at}초가 비었는데 속도 유지가 없다`);
         continue;
       }
-      added += 1;
-      assert.equal(pace[0]!.at, at, label);
-      assert.ok(!crowded, `${label}: 속도 유지가 다른 말과 겹친다`);
+      const at = pace[0]!.at;
+      assert.ok(free(at), `${label}: 속도 유지(${at}초)가 다른 말과 10초 안에 겹친다`);
+      assert.ok(Math.abs(at - target) <= 30, `${label}: ${at}초는 3분의 1(${target}초)에서 30초 넘게 떨어졌다`);
+      // 가장 가까운 빈자리다 — 더 가까운 빈자리가 없다
+      for (let shift = 0; shift < Math.abs(at - target); shift += 1) assert.ok(!free(target + shift) && !free(target - shift), `${label}: ${target}±${shift}초가 더 가깝다`);
+      if (at === target) exact += 1; else moved += 1;
       // 두 번째 블록 · 몸통 마무리처럼 부르면(pace: false) 없다
-      assert.equal(circuitCues(main, { pace: false }).filter((cue) => cue.kind === 'pace').length, 0, label);
       assert.deepEqual(circuitCues(main, { pace: false }), others, label);
     }
-    assert.ok(added > 0, '속도 유지가 한 번도 들어가지 않았다');
-    // 시간 안에 최대한 12분 — 4:00에 넣는다(절반 6:00 · 1분 남음 11:00과 멀다)
+    assert.ok(exact > 0 && moved > 0, `제자리 ${exact} · 옮김 ${moved}`);
+    // 시간 안에 최대한 12분 — 4:00 그대로(절반 6:00 · 1분 남음 11:00과 멀다)
     const amrap = { format: 'amrap', shape: 'rounds', minutes: 12, movements: [], title: '', how: '' } as const;
     assert.deepEqual(circuitCues({ ...amrap, movements: [] }).filter((cue) => cue.kind === 'pace').map((cue) => cue.at), [240]);
-    // 1분마다 12분 — 4:00에는 "다음 동작"이 있어 넣지 않는다
-    assert.equal(circuitCues({ ...amrap, format: 'emom', movements: [] }).filter((cue) => cue.kind === 'pace').length, 0);
-    void skipped;
+    // 1분마다 12분 — 4:00에는 "다음 동작"(3:57~3:59 삑)이 있어 가장 가까운 빈자리 4:11로 옮긴다
+    assert.deepEqual(circuitCues({ ...amrap, format: 'emom', movements: [] }).filter((cue) => cue.kind === 'pace').map((cue) => cue.at), [251]);
   });
 
   it('새 말(동작 연습 · 속도) — 빡센 코치만 반말, 나머지는 존댓말, 짧게', () => {
-    const first = { name: '맨몸 스쿼트', amount: 4, unit: 'reps' as const };
-    assert.equal(circuitPracticeIntroLine('gentle', first), '본 운동 전에 오늘 동작을 가볍게 한 번씩 해 봅니다. 첫 동작입니다. 맨몸 스쿼트 4회.');
+    const first = { name: '케틀벨 스윙', amount: 4, unit: 'reps' as const };
+    assert.equal(circuitPracticeIntroLine('gentle', first), '본 운동 전에 오늘 동작을 가볍게 한 번씩 해 봅니다. 첫 동작입니다. 케틀벨 스윙 4회.');
     assert.doesNotMatch(circuitPracticeIntroLine('tough', first) + circuitPaceKeepLine('tough'), POLITE_END);
     for (const pace of ['sprint', 'hard-steady', 'steady'] as const) {
       assert.doesNotMatch(circuitPaceLine('tough', pace, 'beginner'), POLITE_END);

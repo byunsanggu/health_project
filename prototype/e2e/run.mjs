@@ -12,7 +12,7 @@ import { readdir, readFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DIST, FAKE_SPEECH, chromium, serve } from './lib.mjs';
+import { DIST, FAKE_SPEECH, TRACK_HISTORY, chromium, serve, settleHistory } from './lib.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const OUT = process.env.E2E_OUT || join(tmpdir(), 'volume-coach-e2e');
@@ -53,6 +53,7 @@ for (const name of files) {
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'ko-KR', timezoneId: 'Asia/Seoul',
   });
   await context.addInitScript(FAKE_SPEECH);
+  await context.addInitScript(TRACK_HISTORY);
   /*
    * three.js는 앱이 직접 들고 간다(vendor/three.min.js). 테스트는 기본으로 그 파일을 막아 평면 그림으로 돈다 —
    * 소프트웨어 3D는 느려서 오래 도는 PT 테스트가 시간 안에 못 끝난다. E2E_THREE를 주면 3D로 연다.
@@ -61,6 +62,15 @@ for (const name of files) {
     ? route.fulfill({ body: three, contentType: 'text/javascript; charset=utf-8' })
     : route.abort()));
   const page = await context.newPage();
+  // 시험이 이동하기 전에 앱이 걸어 둔 뒤로 이동(창을 닫으며 거두는 뒤로가기 가드)이 끝나기를 기다린다 — 둘이 부딪히면
+  // 시험의 이동이 취소된다(lib.mjs TRACK_HISTORY)
+  for (const method of ['goto', 'reload']) {
+    const original = page[method].bind(page);
+    page[method] = async (...args) => {
+      await settleHistory(page);
+      return original(...args);
+    };
+  }
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   const t = {
