@@ -5,7 +5,7 @@ import { MUSCLE_GROUPS } from './muscles.ts';
 import { cooldownFor, mobilityFor, type CooldownStep, type MobilityStep } from './ptSession.ts';
 import type { CardioMode } from './cardio.ts';
 import type { CoachStyle } from './coach.ts';
-import type { Exercise, MuscleGroup, PainReport, TrainingLevel } from './types.ts';
+import type { Exercise, Joint, MuscleGroup, PainReport, TrainingLevel } from './types.ts';
 
 /**
  * 서킷 운동 — 헬스장 세트가 지루한 사람을 위한, 시계를 보며 도는 하루 운동.
@@ -203,7 +203,7 @@ const JOINT_CEILING: Readonly<Record<TrainingLevel, number>> = { beginner: 0.5, 
 export type CircuitUnit = 'reps' | 'seconds' | 'meters' | 'calories' | 'minutes';
 
 /** 서킷 안의 유산소 — 기계 넷(등록한 것만) · 줄넘기 · 맨몸으로 숨차기 */
-export type CircuitCardioId = 'row' | 'bike' | 'run' | 'stair' | 'rope' | 'rope-step' | 'high-knees' | 'march' | 'run-in-place';
+export type CircuitCardioId = 'row' | 'bike' | 'run' | 'stair' | 'walk-incline' | 'elliptical' | 'rope' | 'rope-step' | 'high-knees' | 'march' | 'run-in-place';
 
 type Tier = 'beginner' | 'intermediate' | 'advanced';
 
@@ -222,6 +222,8 @@ export interface CircuitCardio {
   impact: boolean;
   /** 초보에게 줄 수 있는가 */
   beginner: boolean;
+  /** 이 관절이 아픈 날에는 빼는 기계(계단 · 경사 걷기는 무릎 · 발목을 많이 쓴다) */
+  avoidJoints?: readonly Joint[];
   /** 단계마다 한 번 분량(시간 안에 최대한 · 빨리 끝내기 기준). 0이면 그 단계에는 없다 */
   amount: Readonly<Record<Tier, number>>;
   /** 반올림 단위(50m · 1칼로리 · 5초 · 10회) */
@@ -263,9 +265,23 @@ export const CIRCUIT_CARDIO: readonly CircuitCardio[] = [
     motion: 'treadmill-walk', motionApprox: true, art: 'treadmill-run', thumb: 'treadmill', secondsPer: 0.3,
   },
   {
-    id: 'stair', name: '천국의 계단', equipmentId: 'stair-climber', cardioMode: 'stair', unit: 'seconds', impact: true, beginner: false,
-    amount: { beginner: 0, intermediate: 40, advanced: 45 }, step: 5, note: '손잡이에 기대지 않고',
+    // 러닝머신은 거의 모든 헬스장에 있다 — 달리기가 이른 사람(초보 · 아픈 날)도 경사 걷기는 된다
+    id: 'walk-incline', name: '러닝머신 경사 걷기', equipmentId: 'treadmill', cardioMode: 'treadmill-walk', unit: 'seconds', impact: false, beginner: true,
+    avoidJoints: ['knee', 'ankle'],
+    amount: { beginner: 40, intermediate: 45, advanced: 45 }, step: 5, note: '경사를 높이고 손잡이는 잡지 않고 빠르게',
+    motion: 'treadmill-walk', art: 'treadmill-walk', thumb: 'treadmill', secondsPer: 1,
+  },
+  {
+    // 계단은 뛰지 않는다(발이 늘 붙어 있다) — 초보도 짧게는 된다
+    id: 'stair', name: '천국의 계단', equipmentId: 'stair-climber', cardioMode: 'stair', unit: 'seconds', impact: false, beginner: true,
+    avoidJoints: ['knee', 'ankle', 'hip'],
+    amount: { beginner: 30, intermediate: 40, advanced: 45 }, step: 5, note: '손잡이에 기대지 않고',
     motion: 'stairs-easy', art: 'stair', thumb: 'stair-climber', secondsPer: 1,
+  },
+  {
+    id: 'elliptical', name: '일립티컬', equipmentId: 'elliptical-machine', cardioMode: 'elliptical', unit: 'seconds', impact: false, beginner: true,
+    amount: { beginner: 40, intermediate: 45, advanced: 50 }, step: 5, note: '팔과 다리를 같이 크게',
+    motion: 'elliptical', art: 'elliptical', thumb: 'elliptical-machine', secondsPer: 1,
   },
   {
     id: 'rope', name: '줄넘기', needsRope: true, cardioMode: 'jump-rope', unit: 'reps', impact: true, beginner: false,
@@ -324,6 +340,9 @@ export function unitDisplay(amount: number, unit: CircuitUnit): string {
 /**
  * 오늘 쓸 수 있는 유산소 동작 — 앞에 있을수록 먼저(등록한 기계 → 맨몸).
  *   · 기계는 기구 목록에 있을 때만. 기구 목록을 모르면 흔한 헬스장(러닝머신 · 실내 자전거)으로 본다.
+ *   · 유산소 기계가 하나라도 있으면(헬스장) 맨몸 유산소(줄넘기 · 제자리 뛰기 · 무릎 올리기)는 넣지 않는다 —
+ *     헬스장 바닥에서 줄을 돌리거나 제자리에서 뛰기는 어렵고 눈치가 보인다. 러닝머신 · 계단 · 자전거로 한다.
+ *     기계가 하나도 없을 때(집 · 맨몸)만 맨몸 유산소.
  *   · 줄넘기 줄은 기구 목록에 없다 — 기구 목록을 모를 때만 넣는다.
  *   · 뛰기 · 달리기 · 계단은 뛰는 동작을 넣어도 되는 날만(초보 · 아픈 날은 빠진다).
  *   · 초보는 줄넘기 대신 줄넘기 흉내(제자리 스텝), 무릎 올려 뛰기 대신 걷기. 아픈 날에는 줄넘기 흉내도 뺀다.
@@ -334,9 +353,12 @@ export function circuitCardioOptions(input: Pick<CircuitInput, 'level' | 'equipm
   const sore = pain.some((report) => report.score >= 1);
   const owned = new Set(input.equipmentIds ?? COMMON_EQUIPMENT_IDS);
   const tier = tierOf(input.level);
+  const atGym = CIRCUIT_CARDIO.some((item) => item.equipmentId && owned.has(item.equipmentId));
   return CIRCUIT_CARDIO.filter((item) => {
     if (item.amount[tier] <= 0) return false;
     if (item.equipmentId && !owned.has(item.equipmentId)) return false;
+    if (!item.equipmentId && atGym) return false;
+    if (item.avoidJoints && pain.some((report) => report.score >= 1 && item.avoidJoints!.includes(report.joint))) return false;
     if (item.needsRope && input.equipmentIds) return false;
     if (item.impact && !jumps) return false;
     if (input.level === 'beginner' && !item.beginner) return false;

@@ -50,7 +50,7 @@ import { speechCorpus } from '../speechCorpus.ts';
 import { buildStreak, hasWorkout } from '../streak.ts';
 import { readBackup } from '../backup.ts';
 import { cooldownLine, mobilityLine, restAnnounceLine } from '../ptSession.ts';
-import { stretchMotionIds } from '../motionsStretch.ts';
+import { stretchMotionIds, cardioMotionIds } from '../motionsStretch.ts';
 import type { PainReport, TrainingLevel } from '../types.ts';
 import { existsSync } from 'node:fs';
 
@@ -620,17 +620,37 @@ describe('서킷 — 길이(30 · 45 · 60분) · 근력 파트 · 유산소', (
     assert.ok(rowSeen, '로잉머신이 있는 곳에서 로잉이 한 번도 안 나왔습니다');
     assert.deepEqual(circuitCardioOptions({ level: 'intermediate', equipmentIds: ['floor'] }).map((item) => item.id).filter((id) => ['row', 'bike', 'run', 'stair', 'rope'].includes(id)), []);
     assert.ok(circuitCardioOptions({ level: 'intermediate', equipmentIds: ['rowing-machine'] }).some((item) => item.id === 'row'));
-    assert.ok(circuitCardioOptions({ level: 'intermediate' }).some((item) => item.id === 'rope'), '기구 목록을 모르면 줄넘기도');
+    // 헬스장(유산소 기계가 하나라도 있음)에서는 맨몸 유산소(줄넘기 · 제자리 뛰기)를 넣지 않는다 — 기계로
+    const unknown = circuitCardioOptions({ level: 'intermediate' }).map((item) => item.id);
+    assert.ok(!unknown.some((id) => ['rope', 'rope-step', 'high-knees', 'march', 'run-in-place'].includes(id)), '헬스장인데 맨몸 유산소: ' + unknown.join());
+    assert.ok(unknown.includes('run') && unknown.includes('bike'), unknown.join());
+    // 기계가 하나도 없으면(집) 맨몸 유산소
+    const home = circuitCardioOptions({ level: 'intermediate', equipmentIds: ['dumbbell', 'flat-bench'] }).map((item) => item.id);
+    assert.ok(home.includes('high-knees') || home.includes('run-in-place'), '집인데 맨몸 유산소가 없습니다: ' + home.join());
+    // 로잉머신이 없는 헬스장 — 로잉은 안 나오고 러닝머신 · 계단으로
+    const noRow = circuitCardioOptions({ level: 'beginner', equipmentIds: ['treadmill', 'stair-climber', 'dumbbell'] }).map((item) => item.id);
+    assert.deepEqual(noRow.sort(), ['stair', 'walk-incline'], noRow.join());
   });
 
   it('초보 · 아픈 날에는 뛰는 유산소가 없다 — 초보는 줄넘기 흉내 · 제자리 걷기, 아픈 날은 흉내도 뺀다', () => {
+    // 헬스장 초보 — 뛰지 않는 기계(경사 걷기 · 계단 · 자전거 · 로잉)
     const beginner = circuitCardioOptions({ level: 'beginner', equipmentIds: GYMS.full }).map((item) => item.id);
-    assert.ok(beginner.includes('rope-step') && beginner.includes('march'), beginner.join());
-    assert.ok(!beginner.some((id) => ['rope', 'run', 'stair', 'high-knees', 'run-in-place'].includes(id)), beginner.join());
+    assert.ok(beginner.includes('walk-incline') && beginner.includes('bike'), beginner.join());
+    assert.ok(!beginner.some((id) => ['rope', 'run', 'high-knees', 'run-in-place', 'rope-step', 'march'].includes(id)), beginner.join());
+    // 집 초보 — 줄넘기 흉내 · 제자리 걷기
+    const homeBeginner = circuitCardioOptions({ level: 'beginner', equipmentIds: ['dumbbell'] }).map((item) => item.id);
+    assert.ok(homeBeginner.includes('rope-step') && homeBeginner.includes('march'), homeBeginner.join());
     const sore = circuitCardioOptions({ level: 'advanced', equipmentIds: GYMS.full, pain: [{ joint: 'knee', score: 3 }] }).map((item) => item.id);
-    assert.ok(!sore.some((id) => ['rope', 'rope-step', 'run', 'stair', 'high-knees', 'run-in-place'].includes(id)), sore.join());
+    assert.ok(!sore.some((id) => ['rope', 'rope-step', 'run', 'high-knees', 'run-in-place'].includes(id)), sore.join());
+    assert.ok(!sore.includes('stair') && !sore.includes('walk-incline'), '무릎이 아픈 날 계단 · 경사 걷기: ' + sore.join());
+    const shoulder = circuitCardioOptions({ level: 'advanced', equipmentIds: GYMS.full, pain: [{ joint: 'shoulder', score: 3 }] }).map((item) => item.id);
+    assert.ok(shoulder.includes('stair'), '어깨가 아픈 날에는 계단은 됩니다: ' + shoulder.join());
+    const soreHome = circuitCardioOptions({ level: 'advanced', equipmentIds: ['dumbbell'], pain: [{ joint: 'knee', score: 3 }] }).map((item) => item.id);
+    assert.ok(!soreHome.includes('rope-step'), soreHome.join());
     const fresh = circuitCardioOptions({ level: 'advanced', equipmentIds: GYMS.full }).map((item) => item.id);
-    assert.ok(fresh.includes('run') && fresh.includes('high-knees') && !fresh.includes('march') && !fresh.includes('rope-step'), fresh.join());
+    assert.ok(fresh.includes('run') && !fresh.includes('high-knees') && !fresh.includes('march') && !fresh.includes('rope-step'), fresh.join());
+    const freshHome = circuitCardioOptions({ level: 'advanced', equipmentIds: ['dumbbell'] }).map((item) => item.id);
+    assert.ok(freshHome.includes('high-knees') && !freshHome.includes('march'), freshHome.join());
     for (const { session, level, pain } of everyCircuit()) {
       if (level !== 'beginner' && pain.length === 0) continue;
       for (const id of exerciseMoves(session)) assert.ok(!JUMP_MOVES.has(id), `${level}: ${id}`);
@@ -771,7 +791,7 @@ describe('서킷 — 길이(30 · 45 · 60분) · 근력 파트 · 유산소', (
   it('유산소 동작의 3D 시연은 있는 것만 쓴다 — 없으면 비우고, 썸네일은 기구 그림', () => {
     const ids = stretchMotionIds();
     for (const item of CIRCUIT_CARDIO) {
-      if (item.motion) assert.ok(ids.includes(item.motion), `${item.id}: ${item.motion}`);
+      if (item.motion) assert.ok(ids.includes(item.motion) || cardioMotionIds().includes(item.motion), `${item.id}: ${item.motion}`);
       if (item.thumb) assert.ok(existsSync(new URL(`../../../prototype/thumbs/eq/${item.thumb}.webp`, import.meta.url)), `${item.id}: ${item.thumb}`);
     }
     assert.ok(CIRCUIT_CARDIO.filter((item) => item.equipmentId).every((item) => item.motion), '기계 유산소는 모두 시연이 있다');

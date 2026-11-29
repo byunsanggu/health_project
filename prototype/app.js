@@ -16592,6 +16592,12 @@
    */
   function circuitCardioPic(cardio, live) {
     if (live && cardio.motion) {
+      // 몸 풀기에 없는 기계(일립티컬)는 유산소 기계 시연으로
+      var machineClip = E.cardioMotionFor ? E.cardioMotionFor(cardio.motion) : null;
+      if (machineClip) {
+        var canvas = liveMotion('cardio:' + cardio.motion, machineClip, { label: cardio.name + ' 동작' });
+        if (canvas) return el('div', { class: 'focus-motion stretch-motion' }, [canvas]);
+      }
       var moving = stretchMotion({ id: cardio.motion, name: cardio.name, seconds: 0, muscles: [] }, 0, 0);
       if (moving) return moving;
     }
