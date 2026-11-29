@@ -3169,6 +3169,9 @@ button.focus-progress:active { background: var(--surface-2); }
 .circuit-block-label { font-size: 12px; font-weight: 700; color: var(--accent); white-space: nowrap; }
 .circuit-block-text { min-width: 0; overflow-wrap: anywhere; }
 .circuit-adjust-rows { display: grid; gap: 4px; }
+.circuit-nums { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.circuit-nums .pt-num-input { font-size: 26px; width: 3.2em; color: var(--accent); }
+.circuit-times { font-size: 20px; color: var(--muted); }
 .circuit-cardio-still { width: 100%; height: 100%; }
 .circuit-cardio-still .thumb-art { width: 70%; height: 70%; margin: auto; }
 .circuit-feel .circuit-scale-btn b { font-size: 13px; }
@@ -21137,7 +21140,12 @@ var RestSound = (function () {
   function renderFocusNow() {
     if (!focusHost) return;
     // 서킷 운동 화면도 같은 자리(#focus)에 같은 틀로 — 하는 동안은 그것 하나만
-    if (circuitShown()) { renderCircuitScreen(); return; }
+    if (circuitShown()) {
+      // 근력 파트 숫자를 치는 중이면 다시 그리지 않는다 — 칸을 떠날 때 그린다(PT와 같다)
+      if (ptNumEditing()) { state.focusRenderPending = true; return; }
+      renderCircuitScreen();
+      return;
+    }
     var phase = focusPhase();
     // 숫자 칸을 치는 중이면 다시 그리지 않는다(자판이 닫히고 친 숫자가 사라진다) — 칸을 떠날 때 그린다
     if (phase && ptNumEditing()) { state.focusRenderPending = true; return; }
@@ -25094,29 +25102,42 @@ var RestSound = (function () {
     return still;
   }
 
-  /** 근력 파트 — 무게 · 횟수 − + (세트 끝을 누르기 전에 고친다). 맨몸이면 횟수만 */
-  function circuitLiftAdjust(run, lift, at) {
+  /**
+   * 근력 파트 — 무게 × 횟수 숫자를 눌러 바로 친다(PT와 같은 숫자 칸, − / + 여러 번 누르지 않게).
+   * 무게는 그 기구에서 만들 수 있는 무게로 맞춘다. 맨몸이면 횟수만.
+   */
+  function circuitLiftNums(run, lift, at) {
     var st = run.strength;
     var exercise = index.get(lift.exerciseId);
     var loaded = exercise && !E.isUnloaded(exercise);
-    var change = function (key, delta) {
-      if (key === 'weight') st.weights[at] = circuitWeightStep(lift, st.weights[at], delta);
-      else st.reps[at] = Math.max(1, Math.min(30, st.reps[at] + delta));
-      persist();
-      render();
-    };
-    var row = function (key, label, value) {
-      return el('div', { class: 'circuit-reps circuit-adjust circuit-adjust-' + key }, [
-        el('span', { class: 'circuit-reps-label', text: label }),
-        el('button', { type: 'button', class: 'nudge circuit-' + key + '-less', text: '−', 'aria-label': label + ' 줄이기', onclick: function () { change(key, -1); } }),
-        el('b', { class: 'circuit-reps-num circuit-' + key + '-num', text: value }),
-        el('button', { type: 'button', class: 'nudge circuit-' + key + '-more', text: '+', 'aria-label': label + ' 늘리기', onclick: function () { change(key, 1); } }),
-      ]);
-    };
-    return el('div', { class: 'circuit-adjust-rows' }, [
-      loaded ? row('weight', '무게', circuitWeightText(lift, st.weights[at])) : null,
-      row('lift-reps', '한 횟수', st.reps[at] + '회'),
-    ]);
+    var lb = inPounds(lift.exerciseId);
+    var parts = [];
+    if (loaded) {
+      parts.push(numField({
+        key: 'circuit-kg', cls: 'circuit-kg-input', mode: 'decimal', label: '무게', unit: lb ? 'lb' : 'kg',
+        value: lb ? Math.round(E.kgToLb(st.weights[at]) * 10) / 10 : Math.round(st.weights[at] * 100) / 100,
+        onCommit: function (raw) {
+          var value = parseFloat(String(raw == null ? '' : raw).replace(',', '.'));
+          if (value > 0 && value < 1000) {
+            var kg = lb ? E.lbToKg(value) : value;
+            var loading = E.loadingFor(exercise, state.gym);
+            st.weights[at] = Math.round((loading ? E.nearestLoadable(kg, loading) : kg) * 100) / 100;
+            persist();
+          }
+          render();
+        },
+      }));
+      parts.push(el('span', { class: 'circuit-times', 'aria-hidden': 'true', text: '×' }));
+    }
+    parts.push(numField({
+      key: 'circuit-reps', cls: 'circuit-reps-input', mode: 'numeric', label: '횟수', unit: '회', value: st.reps[at],
+      onCommit: function (raw) {
+        var count = parseInt(String(raw == null ? '' : raw), 10);
+        if (count >= 1 && count <= 50) { st.reps[at] = count; persist(); }
+        render();
+      },
+    }));
+    return el('div', { class: 'focus-what circuit-amount circuit-nums' }, parts);
   }
 
   /** 쉬는 동안 — 방금 세트가 어땠는지 한 번 누른다(안 누르면 적당했어요). 다음 무게가 이걸 본다 */
@@ -25238,11 +25259,11 @@ var RestSound = (function () {
         view.kicker = '근력 파트 · ' + (at + 1) + ' / ' + strength.order.length;
         view.pic = liftEx ? focusPic(liftEx, !paused, 'set-motion') : null;
         view.badge = focusBadge(badgeNum((pair[1] + 1) + '/' + lift.sets, 'wide'), paused ? '멈춤' : '세트', paused, true);
-        view.line = el('div', { class: 'focus-what circuit-amount' }, [
+        view.line = paused ? el('div', { class: 'focus-what circuit-amount' }, [
           el('b', { class: 'circuit-amount-num', text: amount }),
           lift.note ? el('span', { class: 'focus-what-tail', text: lift.note }) : null,
-        ]);
-        if (!paused) view.extraRow = circuitLiftAdjust(run, lift, pair[0]);
+        ]) : circuitLiftNums(run, lift, pair[0]);
+        if (!paused && lift.note) view.extraRow = el('p', { class: 'hint-line circuit-lift-note', text: lift.note });
         view.next = nextLift ? '다음 · ' + nextLift.name + ' ' + circuitWeightText(nextLift, st.weights[nextPair[0]]) + ' × ' + st.reps[nextPair[0]] + '회'
           : '다음 · 본 운동 ' + session.main.title;
         view.go = paused ? resume : { text: '세트 끝', cls: 'circuit-set-done', aria: '세트 끝 — ' + lift.name + ' ' + amount + '로 기록합니다', run: circuitStrengthSetDone };

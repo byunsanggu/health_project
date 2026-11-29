@@ -99,17 +99,29 @@ export default async function ({ page, url, shot }) {
   await page.clock.runFor(2000);
   check(/근력 파트/.test(await said(page)), '근력 파트 소개 말이 없습니다: ' + await said(page));
   check((await text(page, '.circuit-top-format')) === '근력 파트', '위 줄이 근력 파트가 아닙니다');
-  check(/^(\d+(\.\d+)?kg|맨몸) × \d+회$/.test(await text(page, '.circuit-amount-num')), '무게 × 횟수가 없습니다: ' + await text(page, '.circuit-amount-num'));
+  // 무게 × 횟수는 숫자 칸 — 눌러서 바로 친다(− / + 여러 번 누르지 않는다)
+  check(await page.locator('#focus .circuit-reps-input').count() === 1, '횟수 숫자 칸이 없습니다');
+  check(await page.locator('#focus .pt-num-step').count() === 0, '근력 파트에 − / + 버튼이 남아 있습니다');
   const order = Number((await text(page, '.focus-pos')).match(/\/ (\d+)/)[1]);
   check(order >= 4, '근력 파트 세트가 너무 적습니다: ' + order);
-  // 무게 · 횟수 고치기 — 횟수 −1(맨몸이 아니면 무게 +1칸)
-  const repsBefore = await text(page, '.circuit-lift-reps-num');
-  await page.locator('.circuit-lift-reps-less').click();
-  check((await text(page, '.circuit-lift-reps-num')) !== repsBefore, '횟수를 줄였는데 그대로입니다');
-  if (await page.locator('.circuit-weight-more').count()) {
-    const before = await text(page, '.circuit-weight-num');
-    await page.locator('.circuit-weight-more').click();
-    check((await text(page, '.circuit-weight-num')) !== before, '무게를 올렸는데 그대로입니다');
+  // 횟수를 쳐서 바꾼다 — 칸을 떠나면 들어간다
+  const repsInput = page.locator('#focus .circuit-reps-input');
+  const repsBefore = Number(await repsInput.inputValue());
+  await repsInput.click();
+  await repsInput.fill(String(repsBefore - 1));
+  await repsInput.press('Enter');
+  await page.waitForFunction((want) => document.querySelector('#focus .circuit-reps-input')?.value === String(want), repsBefore - 1);
+  // 무게가 있는 종목이면 무게도 쳐서 — 기구에서 만들 수 있는 무게로 맞춘다
+  const kgInput = page.locator('#focus .circuit-kg-input');
+  if (await kgInput.count()) {
+    const before = Number(await kgInput.inputValue());
+    await kgInput.click();
+    await kgInput.fill(String(before + 2.3));
+    await kgInput.press('Enter');
+    await page.waitForFunction((old) => {
+      const v = Number(document.querySelector('#focus .circuit-kg-input')?.value);
+      return v > old;
+    }, before);
   }
   await shot('2-strength');
   await bothSizes(page, '근력 파트', shot, '2-strength');
