@@ -3161,6 +3161,12 @@ button.focus-progress:active { background: var(--surface-2); }
 .circuit-length .segmented { width: 100%; flex-wrap: nowrap; }
 .circuit-length .segmented button { flex: 1; }
 .circuit-explain { color: var(--muted); }
+/* 본 운동 속도 한 줄 — 카드의 본 운동 제목 밑. 앞에 작은 "속도" 딱지 */
+.circuit-pace { margin: 2px 0 0; font-size: 14px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
+.circuit-pace-key { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; line-height: 18px; vertical-align: 1px; }
+/* 동작 연습 — 자세 한 줄(두 줄까지) · 본 운동 시작의 속도 자막 */
+.circuit-practice-cue { min-height: 0; }
+.focus-say.circuit-pace-say { max-height: none; overflow: visible; }
 .circuit-style .circuit-explain { margin: 6px 0 0; }
 .circuit-card .list-label { margin: 6px 0 0; }
 .circuit-move-amount { overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }

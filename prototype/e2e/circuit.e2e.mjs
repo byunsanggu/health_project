@@ -2,6 +2,7 @@
 //   시간 안에 최대한: +1 바퀴 · 더 한 횟수 · 강도 한 번에 바꾸기 · 멈춰도 같은 화면 → 끝나면 결과가 저장되고
 //   기록 탭 최근 운동에 "서킷"으로 뜨며 한 주 약속에 운동한 날로 센다.
 //   1분마다: 분이 바뀌면 화면이 저절로 다음 동작으로 넘어가고 코치가 다음 동작을 말한다.
+//   본 운동 앞에는 동작 연습(오늘 동작을 쉽게 한 번씩) — 건너뛸 수 있다. 카드에 속도 한 줄, 본 운동 시작에 속도 자막.
 //   360×640 · 390×844에서 가로로 밀리지 않는다.
 import { check, onboard, setVisible, tab } from './lib.mjs';
 
@@ -30,13 +31,15 @@ async function pickFormat(page, prefix) {
   throw new Error(prefix + ' 방식이 나오지 않습니다');
 }
 
-/** 몸 풀기를 건너뛰고 본 운동 바로 시작까지 — 45 · 60분이면 근력 파트도 건너뛴다 */
+/** 몸 풀기를 건너뛰고 본 운동 바로 시작까지 — 45 · 60분이면 근력 파트도, 동작 연습도 건너뛴다 */
 async function toMain(page) {
   await page.locator('.circuit-start').click();
   await page.waitForSelector('#focus:not([hidden])[data-phase="circuit-warm"]');
   await page.locator('.circuit-skip').click();
-  await page.waitForSelector('#focus[data-phase="circuit-ready"], #focus[data-phase="circuit-strength"]');
+  await page.waitForSelector('#focus[data-phase="circuit-ready"], #focus[data-phase="circuit-strength"], #focus[data-phase="circuit-practice"]');
   if (await page.evaluate(() => document.getElementById('focus').dataset.phase) === 'circuit-strength') await page.locator('.circuit-skip').click();
+  await page.waitForSelector('#focus[data-phase="circuit-ready"], #focus[data-phase="circuit-practice"]');
+  if (await page.evaluate(() => document.getElementById('focus').dataset.phase) === 'circuit-practice') await page.locator('.circuit-practice-skip').click();
   await page.waitForSelector('#focus[data-phase="circuit-ready"]');
   await page.locator('.circuit-go-now').click();
   await page.waitForSelector('#focus[data-phase="circuit-main"]');
@@ -75,7 +78,14 @@ export default async function ({ page, url, shot }) {
   await page.locator('.circuit-card').waitFor();
   const format = await pickFormat(page, '시간 안에 최대한');
   const minutes = Number(format.match(/(\d+)분/)[1]);
+  // 카드 — 본 운동 제목 밑에 속도 한 줄(8~20분은 힘들지만 쉬지 않고 갈 속도)
+  const paceCard = (await page.locator('.circuit-card .circuit-pace').textContent()).trim();
+  check(paceCard.startsWith('속도') && paceCard.includes('힘들지만 쉬지 않고 계속 갈 수 있는 속도로'), '카드에 속도 한 줄이 없습니다: ' + paceCard);
   await toMain(page);
+  // 본 운동 시작 — 속도 자막(짧은 화면 글)이 펼쳐져 보이고, 코치는 시작 한마디와 함께 속도를 말한다
+  check(await page.locator('#focus .circuit-pace-say').count() === 1, '본 운동 시작에 속도 자막이 없습니다');
+  check((await page.locator('#focus .circuit-pace-say').textContent()).includes('처음 2분에 너무 달리지 마세요'), '속도 자막 글이 다릅니다');
+  check(/초반에/.test(await said(page)), '본 운동 시작에 속도 말이 없습니다: ' + await said(page));
   check(/^\d+:\d\d$/.test((await page.locator('#circuit-clock').textContent()).trim()), '큰 시계가 없습니다');
   check((await page.locator('.circuit-round').textContent()).includes('+1 바퀴'), '+1 바퀴 버튼이 없습니다');
   check((await page.locator('.focus-next').textContent()).startsWith('다음 · '), '다음 동작이 없습니다');

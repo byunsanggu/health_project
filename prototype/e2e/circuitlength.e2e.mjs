@@ -2,6 +2,8 @@
 //   60분: 몸 풀기 → 근력 파트(진짜 세트로 기록 · 무게 고치기 · 방금 세트 어땠는지) → 본 운동(유산소 기계 동작은
 //   "로잉 250m · 기계 화면의 거리를 보세요"처럼 단위와 같이) → 두 번째 블록 → 스트레칭 → 결과(길이 · 블록마다 한 줄).
 //   30분: 근력 파트 없이 몸 풀기 → 본 운동 → 스트레칭. 360×640 · 390×844에서 가로로 밀리지 않는다.
+//   본 운동 바로 앞(근력 파트가 있으면 그 뒤)에 동작 연습 — "다음 동작"으로 넘기고, 안 누르면 저절로, 건너뛸 수 있다.
+//   카드의 본 운동 제목 밑에 속도 한 줄, 본 운동 시작에 속도 자막.
 import { check, onboard, tab } from './lib.mjs';
 
 const DAY = 24 * 3600 * 1000;
@@ -48,8 +50,7 @@ async function pickCardioMain(page) {
     const found = await page.evaluate(() => {
       const format = document.querySelector('.circuit-format').textContent.trim();
       if (!/^(시간 안에 최대한|빨리 끝내기)/.test(format) || /긴 목록/.test(format)) return null;
-      const label = document.querySelector('.circuit-main-label');
-      const list = label && label.nextElementSibling && label.nextElementSibling.nextElementSibling;
+      const list = document.querySelector('.circuit-main-label ~ .circuit-moves');
       const rows = list ? [...list.querySelectorAll('.circuit-cardio')] : [];
       const row = rows.find((node) => /\d+(m|칼로리)/.test(node.querySelector('.circuit-move-amount').textContent));
       return row ? { name: row.querySelector('.circuit-move-name').textContent.trim(), amount: row.querySelector('.circuit-move-amount').textContent.trim(), format } : null;
@@ -83,11 +84,26 @@ export default async function ({ page, url, shot }) {
   check(await page.locator('.circuit-lift').count() >= 2, '근력 파트 동작이 둘보다 적습니다');
   check(await page.locator('.circuit-extra-label').count() === 1, '60분인데 두 번째 블록이 없습니다');
   check(/근력 파트 \d+분/.test(await text(page, '.circuit-flow')), '흐름 줄에 근력 파트가 없습니다');
+  // 흐름 줄 — 근력 파트 다음, 본 운동 바로 앞에 동작 연습(60분은 4분쯤)
+  const flow60 = await text(page, '.circuit-flow');
+  check(/근력 파트 \d+분 → 동작 연습 [2-4]분 → 본 운동 \d+분/.test(flow60), '흐름 줄에 동작 연습이 근력 파트와 본 운동 사이에 없습니다: ' + flow60);
+  // 속도 한 줄 — 본 운동 제목 바로 밑
+  check(await page.evaluate(() => document.querySelector('.circuit-main-label').nextElementSibling.classList.contains('circuit-pace')), '속도 한 줄이 본 운동 제목 밑에 없습니다');
+  check(/^속도(짧으니 처음부터 세게|힘들지만 쉬지 않고|말은 힘들어도)/.test(await text(page, '.circuit-card .circuit-pace')), '속도 한 줄 글이 다릅니다: ' + await text(page, '.circuit-card .circuit-pace'));
   const cardioMain = await pickCardioMain(page);
   check(cardioMain, '본 운동에 유산소 기계 동작(미터 · 칼로리)이 나오지 않습니다');
   const extraMinutes = Number((await text(page, '.circuit-extra-label')).match(/(\d+)분/)[1]);
+  const paceCardText = await text(page, '.circuit-card .circuit-pace-text');
   await page.evaluate(() => { window.scrollTo(0, 0); const screen = document.getElementById('screen'); if (screen) screen.scrollTop = 0; });
   await shot('1-length-60');
+  // 흐름 줄 · 속도 한 줄이 보이게 내려 찍는다
+  await page.evaluate(() => document.querySelector('.circuit-flow').scrollIntoView({ block: 'start' }));
+  await shot('1b-card-flow-pace');
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.evaluate(() => document.querySelector('.circuit-flow').scrollIntoView({ block: 'start' }));
+  await shot('1b-card-flow-pace-360');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => { window.scrollTo(0, 0); const screen = document.getElementById('screen'); if (screen) screen.scrollTop = 0; });
   await bothSizes(page, '60분 카드');
 
   // 3) 시작 → 몸 풀기 건너뛰기 → 근력 파트
@@ -139,10 +155,12 @@ export default async function ({ page, url, shot }) {
   check((await text(page, '.focus-pos')).startsWith('근력 파트 · 2 /'), '다음 세트로 안 넘어갔습니다: ' + await text(page, '.focus-pos'));
   // 나머지 세트 — 세트 끝 · 바로 다음 세트
   for (let set = 2; set <= order; set += 1) {
+    if (set === order) check((await text(page, '.focus-next')) === '다음 · 동작 연습', '마지막 세트 다음이 동작 연습이 아닙니다: ' + await text(page, '.focus-next'));
     await page.locator('.circuit-set-done').click();
     if (set < order) await page.locator('.circuit-rest-skip').click();
   }
-  await page.waitForSelector('#focus[data-phase="circuit-ready"]');
+  // 근력 파트 다음은 동작 연습 — 본 운동 바로 앞
+  await page.waitForSelector('#focus[data-phase="circuit-practice"]');
   check(await storedCircuitSets(page) === order, '근력 파트 세트 수가 맞지 않습니다: ' + await storedCircuitSets(page));
   const rirHard = await page.evaluate(() => {
     const saved = JSON.parse(localStorage.getItem('volume-coach.proto.state'));
@@ -153,9 +171,45 @@ export default async function ({ page, url, shot }) {
   // 근력 파트 세트가 있어도 오늘 화면은 여전히 서킷 날이다
   check(await page.evaluate(() => document.getElementById('focus').hidden) === false, '근력 파트 뒤 서킷 화면이 닫혔습니다');
 
+  // 3b) 동작 연습 — "연습 1 / N" · 큰 그림 · 가벼운 분량 · 자세 한 줄, 쉬는 시계 없이 "다음 동작"
+  check((await text(page, '.circuit-top-format')) === '동작 연습', '위 줄이 동작 연습이 아닙니다');
+  const practiceCount = Number((await text(page, '.focus-pos')).match(/^연습 1 \/ (\d+)$/)?.[1] || 0);
+  check(practiceCount >= 2, '동작 연습 칸이 모자랍니다: ' + await text(page, '.focus-pos'));
+  check(/^\d+(회|초)$/.test(await text(page, '#focus .circuit-amount-num')), '연습 분량이 없습니다: ' + await text(page, '#focus .circuit-amount-num'));
+  check(/천천히|가벼운 무게로|편하게/.test(await text(page, '#focus .circuit-amount .focus-what-tail')), '가볍게 하라는 말이 없습니다');
+  check((await text(page, '#focus .circuit-practice-cue')).length > 5, '자세 한 줄이 없습니다');
+  check(await page.locator('#focus .focus-hero > *:not(.focus-badge)').count() >= 1, '동작 그림이 없습니다');
+  check((await text(page, '.circuit-practice-next')) === '다음 동작', '"다음 동작" 버튼이 없습니다');
+  check(await page.locator('#focus .circuit-clock').count() === 0, '동작 연습에 시계가 떠 있습니다');
+  await page.clock.runFor(2000);
+  check(/오늘 동작을 가볍게 한 번씩/.test(await said(page)), '동작 연습 소개 말이 없습니다: ' + await said(page));
+  await shot('2c-practice');
+  await bothSizes(page, '동작 연습', shot, '2c-practice');
+  // "다음 동작"을 누르면 다음 칸, 다음 동작 이름을 말한다
+  const firstPractice = await text(page, '.focus-name-text');
+  await page.locator('.circuit-practice-next').click();
+  check((await text(page, '.focus-pos')) === '연습 2 / ' + practiceCount, '"다음 동작"이 넘기지 않습니다: ' + await text(page, '.focus-pos'));
+  check((await text(page, '.focus-name-text')) !== firstPractice || practiceCount === 1, '다음 칸이 같은 동작입니다');
+  check(/다음/.test(await said(page)), '다음 동작 말이 없습니다');
+  // 안 누르면 정한 초 뒤에 저절로 넘어간다
+  const autoSeconds = Number(await text(page, '#circuit-badge-num'));
+  check(autoSeconds >= 15 && autoSeconds <= 60, '저절로 넘어가는 초가 이상합니다: ' + autoSeconds);
+  await page.clock.runFor((autoSeconds + 1) * 1000);
+  check(practiceCount === 2 ? await phase(page) === 'circuit-ready' : (await text(page, '.focus-pos')) === '연습 3 / ' + practiceCount,
+    '정한 초가 지났는데 넘어가지 않습니다: ' + await text(page, '.focus-pos'));
+  // 나머지는 "다음 동작" · 마지막은 "본 운동으로" — 끝나면 본 운동 앞 10초
+  for (let guard = 0; guard < 8 && await phase(page) === 'circuit-practice'; guard += 1) await page.locator('.circuit-practice-next').click();
+  await page.waitForSelector('#focus[data-phase="circuit-ready"]');
+
   // 4) 본 운동 — 유산소 기계 동작이 단위와 함께("250m" · "12칼로리"), 기계 화면을 보라는 말
   await page.locator('.circuit-go-now').click();
   await page.waitForSelector('#focus[data-phase="circuit-main"]');
+  // 본 운동 시작 — 속도 자막(카드의 한 줄과 같은 글)이 펼쳐져 보인다
+  const paceSub = await text(page, '#focus .circuit-pace-say');
+  check(paceSub === paceCardText, '본 운동 시작의 속도 자막이 카드의 속도 한 줄과 다릅니다: ' + paceSub + ' / ' + paceCardText);
+  check(/시작|출발/.test(await said(page)), '본 운동 시작 말이 없습니다');
+  await shot('3a-main-pace');
+  await bothSizes(page, '본 운동 시작 속도 자막', shot, '3a-main-pace');
   for (let guard = 0; guard < 8 && (await text(page, '.focus-name-text')) !== cardioMain.name; guard += 1) {
     await page.locator('.circuit-skip').click();
   }
@@ -196,7 +250,10 @@ export default async function ({ page, url, shot }) {
   const blocks = await page.locator('dialog[open] .circuit-block-label').allTextContents();
   check(blocks.filter((label) => label === '근력 파트').length >= 2, '결과에 근력 파트 동작 줄이 없습니다: ' + blocks.join(','));
   check(blocks.includes('본 운동') && blocks.includes(extraTitle), '결과에 본 운동 · 두 번째 블록 줄이 없습니다: ' + blocks.join(','));
+  // 동작 연습은 근력 파트와 본 운동 사이 — 했는지만(끝까지)
+  check(blocks.indexOf('동작 연습') > blocks.lastIndexOf('근력 파트') && blocks.indexOf('동작 연습') < blocks.indexOf('본 운동'), '결과의 동작 연습 줄 자리가 다릅니다: ' + blocks.join(','));
   const blockTexts = await page.locator('dialog[open] .circuit-block-text').allTextContents();
+  check(/^\d분 · 끝까지$/.test(blockTexts[blocks.indexOf('동작 연습')]), '동작 연습을 끝까지 했다고 안 나옵니다: ' + blockTexts.join(' / '));
   check(blockTexts.some((line) => /× [\d · ]+회$/.test(line)), '근력 파트 세트 줄이 없습니다: ' + blockTexts.join(' / '));
   check(blockTexts[blockTexts.length - 1].includes('끝까지'), '두 번째 블록을 끝까지 했다고 안 나옵니다');
   await shot('5-result-60');
@@ -222,6 +279,7 @@ export default async function ({ page, url, shot }) {
   await page.locator('.circuit-length button', { hasText: '30분' }).click();
   check(await page.locator('.circuit-strength-label').count() === 0, '30분인데 근력 파트가 있습니다');
   check(!(await text(page, '.circuit-flow')).includes('근력 파트'), '30분 흐름에 근력 파트가 있습니다');
+  check(/^몸 풀기 \d+분 → 동작 연습 [12]분 → 본 운동 \d+분/.test(await text(page, '.circuit-flow')), '30분 흐름에 동작 연습(2분쯤)이 없습니다: ' + await text(page, '.circuit-flow'));
   const total30 = Number((await text(page, '.today-sub')).match(/(\d+)분/)[1]);
   check(total30 >= 25 && total30 <= 30, '30분인데 약 ' + total30 + '분입니다');
   await page.reload();
@@ -231,7 +289,24 @@ export default async function ({ page, url, shot }) {
   await bothSizes(page, '30분 카드', shot, '6-length-30');
   await page.locator('.circuit-start').click();
   await page.waitForSelector('#focus:not([hidden])[data-phase="circuit-warm"]');
-  check((await text(page, '.circuit-skip .focus-skip-sub')) === '본 운동', '30분인데 몸 풀기 다음이 본 운동이 아닙니다');
+  check((await text(page, '.circuit-skip .focus-skip-sub')) === '동작 연습', '30분인데 몸 풀기 다음이 동작 연습이 아닙니다');
   await page.locator('.circuit-skip').click();
+  await page.waitForSelector('#focus[data-phase="circuit-practice"]');
+  // ⋯에도 연습 건너뛰기가 있다
+  await page.locator('.circuit-menu').click();
+  check(await page.locator('dialog[open] .circuit-menu-practice-skip').count() === 1, '⋯에 연습 건너뛰기가 없습니다');
+  await page.locator('dialog[open] .modal-close').click();
+  // 건너뛰기 — 본 운동 앞 10초로, 결과에는 "건너뜀"
+  check((await text(page, '.circuit-practice-skip .focus-skip-sub')) === '본 운동', '연습 건너뛰기가 본 운동으로 가지 않습니다');
+  await page.locator('.circuit-practice-skip').click();
   await page.waitForSelector('#focus[data-phase="circuit-ready"]');
+  await page.locator('.circuit-go-now').click();
+  await page.waitForSelector('#focus[data-phase="circuit-main"]');
+  check(await page.locator('#focus .circuit-pace-say').count() === 1, '30분 본 운동 시작에 속도 자막이 없습니다');
+  await page.locator('.circuit-menu').click();
+  await page.locator('dialog[open] .circuit-menu-stop').click();
+  await page.locator('dialog[open] .circuit-stop').click();
+  await page.waitForSelector('dialog[open] .circuit-result-score');
+  const skippedLines = await page.locator('dialog[open] .circuit-block-row').allTextContents();
+  check(skippedLines.some((line) => /^동작 연습\d분 · 건너뜀$/.test(line)), '건너뛴 동작 연습이 결과에 "건너뜀"으로 남지 않았습니다: ' + skippedLines.join(' / '));
 }

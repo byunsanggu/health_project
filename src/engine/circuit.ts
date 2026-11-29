@@ -1,4 +1,5 @@
-import { EXERCISES, HEAVY_PULLS, JUMP_MOVES, exerciseById } from './exercises.ts';
+import { EXERCISES, HEAVY_PULLS, JUMP_MOVES, exerciseById, isUnloaded } from './exercises.ts';
+import { demoFor } from './demos.ts';
 import { COMMON_EQUIPMENT_IDS, availableExercises } from './equipment.ts';
 import { screenExercise } from './pain.ts';
 import { MUSCLE_GROUPS } from './muscles.ts';
@@ -490,6 +491,30 @@ export interface CircuitStrength {
   how: string;
 }
 
+/**
+ * 동작 연습 한 칸 — 본 운동의 한 동작을 쉽게 강도로 가볍게 한 번. 쉬는 시계는 없고, 스스로 "다음 동작"을
+ * 누르거나 seconds가 지나면 넘어간다.
+ */
+export interface CircuitPracticeStep {
+  /** 본 운동의 그 동작(기본 강도) id — 강도 바꾸기 · 본 운동 동작과 같은 열쇠 */
+  key: string;
+  /** 연습할 동작 · 분량 — "맨몸 스쿼트 4회 · 천천히" · "로잉 20초 · 천천히" */
+  move: CircuitMove;
+  /** 자세 한 줄 — 그 동작의 첫 번째 자세 포인트(유산소는 정해 둔 한 줄) */
+  cue: string;
+  /** 누르지 않으면 이 초 뒤에 다음 동작으로 */
+  seconds: number;
+}
+
+/** 동작 연습 — 몸 풀기(근력 파트가 있으면 근력 파트) 뒤, 본 운동 바로 앞. 2~4분 */
+export interface CircuitPractice {
+  title: string;
+  minutes: number;
+  steps: CircuitPracticeStep[];
+  /** 처음 보는 사람에게 한 줄 */
+  how: string;
+}
+
 /** 한 주 유산소 분에 더할 몫 — cardio.ts 종목 · 분 · 세기 */
 export interface CircuitCardioLog {
   exerciseId: CardioMode;
@@ -517,6 +542,11 @@ export interface CircuitSession {
   length?: CircuitLength;
   /** 근력 파트(45 · 60분) — 없으면 null */
   strength: CircuitStrength | null;
+  /**
+   * 동작 연습(2~4분) — 본 운동 바로 앞에 오늘 동작을 쉽게 한 번씩. 피로 · 세트로 세지 않고 견주는 열쇠(signature)와도
+   * 상관없다. 시간이 아주 짧거나 동작이 없으면 null. 예전에 저장된 서킷에는 없다(undefined)
+   */
+  practice?: CircuitPractice | null;
   /** 고급의 긴 목록(25~35분) — 본 운동 + 두 번째 대신 */
   longChipper: boolean;
   targetMuscles: MuscleGroup[];
@@ -1138,13 +1168,83 @@ function cardioShare(moves: readonly CircuitMove[], minutes: number): number {
   return moves.length ? (minutes * count) / moves.length : 0;
 }
 
+/* ── 동작 연습 ─────────────────────────────────── */
+
+/**
+ * 동작 연습 길이(분) — 하루 길이에 맞춰 30분 2 · 45분 3 · 60분 4. 20분 밑이면 없다(그럴 시간이 없다).
+ * 다른 블록에서 시간을 떼어 온다 — 전체 길이는 그대로이고, 본 운동을 늘리지 않는다.
+ */
+export function practiceMinutesFor(budget: number): number {
+  if (budget >= 53) return 4;
+  if (budget >= 38) return 3;
+  if (budget >= 20) return 2;
+  return 0;
+}
+
+/** 유산소 연습의 자세 한 줄 — 기계는 기계에 익숙해지기, 맨몸은 가볍게 */
+const PRACTICE_CARDIO_CUE = { machine: '편한 빠르기로 기계에 익숙해집니다', body: '편한 빠르기로 가볍게 해 봅니다' } as const;
+
+/**
+ * 동작 연습을 짠다 — 크로스핏 수업의 "그날 동작 연습"과 같은 자리(본 운동 바로 앞)다.
+ *   · 본 운동 동작마다 한 번씩, 쉽게 강도의 동작으로 3~5회(길이에 따라). 무게가 있으면 가벼운 무게로, 맨몸은 천천히.
+ *     버티는 동작(플랭크)은 10~15초 편하게.
+ *   · 유산소 기계는 본 운동의 그 기계 그대로 15~20초 천천히 — 다른 기계로 바꾸지 않는다. 맨몸 유산소는 쉽게 쪽으로.
+ *   · 쉬는 시계는 없다. 스스로 "다음 동작"을 누르고, 안 누르면 seconds 뒤에 넘어간다(기구를 챙길 시간까지).
+ * 길이는 동작 하나에 1분까지만 잡는다(동작이 둘이면 2분) — 남는 시간은 다른 블록이 쓴다.
+ */
+function planPractice(movements: readonly CircuitMovement[], target: number): CircuitPractice | null {
+  if (target <= 0 || movements.length === 0) return null;
+  const reps = target >= 4 ? 5 : target >= 3 ? 4 : 3;
+  const hold = target >= 3 ? 15 : 10;
+  const cardioSeconds = target >= 3 ? 20 : 15;
+  const steps: CircuitPracticeStep[] = [];
+  for (const item of movements) {
+    const base = item.scales.base;
+    const easy = item.scales.easy;
+    const baseCardio = base.cardio ? circuitCardioById(base.cardio) : undefined;
+    const cardio = baseCardio?.equipmentId ? baseCardio : easy.cardio ? circuitCardioById(easy.cardio) : undefined;
+    if (cardio && steps.some((step) => step.move.cardio === cardio.id)) continue;
+    if (cardio) {
+      steps.push({
+        key: base.exerciseId,
+        move: {
+          exerciseId: CARDIO_PREFIX + cardio.id, name: cardio.name, amount: cardioSeconds, unit: 'seconds',
+          display: unitDisplay(cardioSeconds, 'seconds'), note: '천천히', cardio: cardio.id,
+        },
+        cue: cardio.equipmentId ? PRACTICE_CARDIO_CUE.machine : PRACTICE_CARDIO_CUE.body,
+        seconds: 0,
+      });
+      continue;
+    }
+    const exercise = exerciseById(easy.exerciseId) ?? exerciseById(base.exerciseId);
+    // 쉽게 쪽이 같은 동작으로 모이면(고블릿 스쿼트 · 레그프레스 → 맨몸 스쿼트) 한 번만
+    if (!exercise || steps.some((step) => step.move.exerciseId === exercise.id)) continue;
+    const timed = TIMED.has(exercise.id);
+    const light = timed ? '편하게' : isUnloaded(exercise) ? '천천히' : '가벼운 무게로';
+    const move = makeMove(exercise, timed ? hold : reps, light);
+    steps.push({ key: base.exerciseId, move, cue: demoFor(exercise).cues[0] ?? '', seconds: 0 });
+  }
+  if (steps.length === 0) return null;
+  const minutes = Math.min(target, Math.max(2, steps.length));
+  // 저절로 넘어가는 초 — 길이를 동작 수로 나눠, 너무 짧거나(20초) 길지(60초) 않게
+  const seconds = clamp(Math.round((minutes * 60) / steps.length / 5) * 5, 20, 60);
+  for (const step of steps) step.seconds = seconds;
+  return {
+    title: '동작 연습',
+    minutes,
+    steps,
+    how: '본 운동 전에 오늘 동작을 쉽게 한 번씩 해 봅니다. 쉬는 시간 없이, 다 하면 "다음 동작"을 누릅니다.',
+  };
+}
+
 /**
  * 하루 서킷을 만든다.
  *
  * 시간: 길이를 고르면(length) 그 길이, 아니면 쓸 수 있는 시간(minutes)을 넘지 않게 블록을 놓는다.
- *   · 38분 밑(30분): 몸 풀기(2~5분) + 본 운동(단계마다 8~25분) + 몸통 마무리(남으면 4~6분) + 스트레칭(2~3분)
- *   · 38~52분(45분): 몸 풀기 8 + 근력 파트 12~15 + 본 운동 + (남으면) 몸통 마무리 + 스트레칭 4
- *   · 53분부터(60분): 몸 풀기 10 + 근력 파트 15~20 + 본 운동 12~20 + 두 번째 블록 6~10 + 스트레칭 5
+ *   · 38분 밑(30분): 몸 풀기(2~5분) + 동작 연습 2 + 본 운동(단계마다 8~25분) + 몸통 마무리(남으면 4~6분) + 스트레칭(2~3분)
+ *   · 38~52분(45분): 몸 풀기 8 + 근력 파트 12~15 + 동작 연습 3 + 본 운동 + (남으면) 몸통 마무리 + 스트레칭 4
+ *   · 53분부터(60분): 몸 풀기 10 + 근력 파트 15~20 + 동작 연습 4 + 본 운동 12~20 + 두 번째 블록 6~10 + 스트레칭 5
+ * 동작 연습은 다른 블록에서 시간을 떼어 온다(60분은 두 번째 블록을 먼저 줄인다) — 본 운동을 늘리지 않는다.
  * 본 운동은 단계 상한(초보 15 · 중급 20 · 고급 25분)을 넘지 않는다 — 길게 하는 것은 블록을 더해서다. 쓸 수 있는
  * 시간이 너무 짧으면 본 운동을 단계의 최소 길이로 두고 그렇다고 알린다.
  */
@@ -1192,8 +1292,10 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   // 본 운동 길이 — 기본 서킷은 늘 같은 길이(견줄 수 있게)
   const warmMinutesPlan = Math.ceil(warmBudget / 60);
   const coolMinutesPlan = Math.ceil(coolBudget / 60);
-  const secondPlan = layout === 'long' && !longChipper ? 8 : 0;
-  const rest = budget - (warmCool ?? warmMinutesPlan + coolMinutesPlan) - strengthPlan - secondPlan;
+  // 동작 연습(30분 2 · 45분 3 · 60분 4) — 60분은 두 번째 블록을 8분에서 6분으로 줄여 먼저 내준다
+  const practicePlan = practiceMinutesFor(budget);
+  const secondPlan = layout === 'long' && !longChipper ? (practicePlan > 0 ? 6 : 8) : 0;
+  const rest = budget - (warmCool ?? warmMinutesPlan + coolMinutesPlan) - strengthPlan - secondPlan - practicePlan;
   let minutes = spec
     ? spec.minutes
     : longChipper ? clamp(rest, 25, 35) : clamp(rest, layout === 'long' ? Math.max(mainMin, 12) : mainMin, mainMax);
@@ -1287,7 +1389,11 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   const cooldown = cooldownFor(wide, coolBudget);
   const warmupMinutes = Math.max(1, Math.round(warmup.reduce((sum, step) => sum + step.seconds, 0) / 60));
   const cooldownMinutes = Math.max(1, Math.round(cooldown.reduce((sum, step) => sum + step.seconds, 0) / 60));
-  const left = budget - warmupMinutes - (strength?.minutes ?? 0) - cooldownMinutes - minutes;
+  // 동작 연습 — 남은 자리 안에서(긴 목록은 본 운동이 25분 밑으로 안 내려가 자리가 좁다). 자리가 없으면 뺀다
+  const practiceRoom = budget - warmupMinutes - (strength?.minutes ?? 0) - cooldownMinutes - minutes;
+  const practice = practiceRoom >= 1 ? planPractice(movements, Math.min(practicePlan, practiceRoom)) : null;
+  const practiceMinutes = practice?.minutes ?? 0;
+  const left = practiceRoom - practiceMinutes;
   let extra: CircuitExtra | null = null;
   if (layout === 'long' && !longChipper) {
     if (left >= 6) extra = secondBlock(input, pool, cardio, mainIds, clamp(left, 6, 10), week);
@@ -1299,10 +1405,10 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   const spare = left - (extra?.minutes ?? 0);
   if (strength && layout !== 'short' && spare >= 2) strength = growStrength(strength, layout as 'mid' | 'long', spare);
   // 60분인데 아직 남으면(유산소 기계 · 폼롤러가 없어 몸 풀기가 짧다) 두 번째 블록을 12분까지
-  const used = warmupMinutes + (strength?.minutes ?? 0) + minutes + (extra?.minutes ?? 0) + cooldownMinutes;
+  const used = warmupMinutes + (strength?.minutes ?? 0) + practiceMinutes + minutes + (extra?.minutes ?? 0) + cooldownMinutes;
   if (extra && layout === 'long' && budget - used >= 1 && extra.minutes < 12) extra = lengthenExtra(extra, Math.min(12, extra.minutes + budget - used));
   const strengthMinutes = strength?.minutes ?? 0;
-  const totalMinutes = warmupMinutes + strengthMinutes + minutes + (extra?.minutes ?? 0) + cooldownMinutes;
+  const totalMinutes = warmupMinutes + strengthMinutes + practiceMinutes + minutes + (extra?.minutes ?? 0) + cooldownMinutes;
 
   // 유산소 — 한 주 유산소 분 · 피로에 더할 몫(어림)
   const mainMoves = movements.map((item) => item.scales.base);
@@ -1351,6 +1457,7 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
     totalMinutes,
     ...(length ? { length } : {}),
     strength,
+    practice,
     longChipper,
     targetMuscles,
     // 긴 목록은 너무 숨차지 않게 하는 것이라 분당 피로를 조금 낮게 본다
@@ -1528,7 +1635,68 @@ export function circuitClock(main: CircuitMain, elapsedSeconds: number): Circuit
   return out;
 }
 
-export type CircuitCueKind = 'start' | 'beep' | 'go' | 'next' | 'rest' | 'half' | 'oneMinute' | 'thirtySec' | 'last' | 'last10' | 'done';
+/* ── 속도 ─────────────────────────────────────── */
+
+/**
+ * 본 운동을 어떤 속도로 할지 — 늘 전력이 아니다. 처음 하는 사람은 처음에 달려 나갔다가 멈춰 서기 쉽다.
+ *   · 'sprint'(처음부터 세게): 7분 이하, 또는 20초/10초처럼 짧고 센 하고 쉬기
+ *   · 'hard-steady'(힘들지만 쉬지 않고 갈 속도): 8~20분 — 대부분이 여기다
+ *   · 'steady'(꾸준히): 20분 넘게 — 긴 목록(25~35분), 60분의 꾸준한 유산소
+ */
+export type CircuitPace = 'sprint' | 'hard-steady' | 'steady';
+
+/** 속도를 정하는 데 보는 것 — 본 운동(CircuitMain), 두 번째 블록(CircuitExtra), 앱이 만든 꾸준한 유산소 시계(steady) */
+export interface CircuitPaceInput {
+  minutes: number;
+  format?: CircuitFormat;
+  shape?: CircuitShape;
+  workSeconds?: number;
+  restSeconds?: number;
+  kind?: CircuitExtraKind;
+  steady?: boolean;
+}
+
+export function paceFor(main: CircuitPaceInput): CircuitPace {
+  if (main.steady || main.kind === 'cardio') return 'steady';
+  // 20초/10초 — 한 번이 짧고 세다(길이와 상관없이)
+  if (main.format === 'intervals' && (main.workSeconds ?? 30) <= 20 && (main.restSeconds ?? 30) <= 10) return 'sprint';
+  if (main.minutes > 20) return 'steady';
+  if (main.minutes <= 7) return 'sprint';
+  return 'hard-steady';
+}
+
+/** 화면에 쓰는 속도 한 줄 — 서킷 카드의 본 운동 제목 밑 · 본 운동 시작 자막 */
+export const PACE_TEXT_KO: Readonly<Record<CircuitPace, string>> = {
+  sprint: '짧으니 처음부터 세게 — 끝까지 버팁니다',
+  'hard-steady': '힘들지만 쉬지 않고 계속 갈 수 있는 속도로. 처음 2분에 너무 달리지 마세요',
+  steady: '말은 힘들어도 숨이 넘어가지 않는 꾸준한 속도로',
+};
+
+/** 초보의 힘든 두 갈래(처음부터 세게 · 힘들지만 쉬지 않고)에 붙는 안전 한 줄 */
+export const PACE_SAFETY_KO = '자세가 무너지면 쉽게로 바꾸세요';
+
+/** 안전 한 줄을 붙이는가 — 초보이고 꾸준히가 아닐 때 */
+export function paceNeedsSafety(pace: CircuitPace, level: TrainingLevel): boolean {
+  return level === 'beginner' && pace !== 'steady';
+}
+
+/** 화면 한 줄 — 초보면 안전 한 줄까지 */
+export function paceText(pace: CircuitPace, level: TrainingLevel): string {
+  return paceNeedsSafety(pace, level) ? `${PACE_TEXT_KO[pace]}. ${PACE_SAFETY_KO}` : PACE_TEXT_KO[pace];
+}
+
+/**
+ * "속도 유지" 한마디를 언제 할지(본 운동 시작부터 초) — 힘들지만 쉬지 않고 갈 속도일 때만, 3분의 1쯤에서.
+ * 그때 앞뒤 10초 안에 다른 말 · 삑이 이미 있으면 하지 않는다(겹치면 둘 다 안 들린다). 없으면 null.
+ */
+export function paceReminderAt(main: CircuitPaceInput & Pick<CircuitMain, 'format'>, scheduled: readonly Pick<CircuitCue, 'at'>[]): number | null {
+  if (paceFor(main) !== 'hard-steady') return null;
+  const at = Math.round(circuitSeconds(main) / 3);
+  if (at <= 10) return null;
+  return scheduled.some((cue) => Math.abs(cue.at - at) <= 10) ? null : at;
+}
+
+export type CircuitCueKind = 'start' | 'beep' | 'go' | 'next' | 'rest' | 'half' | 'oneMinute' | 'thirtySec' | 'last' | 'last10' | 'done' | 'pace';
 
 export interface CircuitCue {
   /** 본 운동을 시작한 때부터 초 */
@@ -1544,9 +1712,11 @@ export interface CircuitCue {
  *   · 1분마다: 바뀌기 3 · 2 · 1초 전 삑, 바뀌는 순간 다음 동작 이름, 마지막 1분에 "마지막"
  *   · 하고 쉬기: 쉬기 시작에 다음 동작 이름, 운동 3 · 2 · 1초 전 삑, 운동 시작, 마지막 구간에 "마지막"
  *   · 시간 안에 최대한 · 빨리 끝내기: 절반 · 1분 남음 · 30초 남음 · 10초
+ *   · 본 운동이 "힘들지만 쉬지 않고 갈 속도"면 3분의 1쯤에 "속도 유지" 한마디(앞뒤 10초에 다른 말이 없을 때만).
+ *     두 번째 블록 · 몸통 마무리에는 없다 — 앱이 { pace: false }로 부른다
  * 짧은 운동에서는 겹치는 말을 뺀다.
  */
-export function circuitCues(main: CircuitMain): CircuitCue[] {
+export function circuitCues(main: CircuitMain, options: { pace?: boolean } = {}): CircuitCue[] {
   const total = circuitSeconds(main);
   const out: CircuitCue[] = [{ at: 0, kind: 'start', movementIndex: 0 }];
   const count = Math.max(1, main.movements.length);
@@ -1579,6 +1749,8 @@ export function circuitCues(main: CircuitMain): CircuitCue[] {
   }
   beeps(total);
   out.push({ at: total, kind: 'done' });
+  const pace = options.pace === false ? null : paceReminderAt(main, out);
+  if (pace !== null) out.push({ at: pace, kind: 'pace' });
   return out.sort((a, b) => a.at - b.at);
 }
 
@@ -1622,6 +1794,8 @@ export interface CircuitResult {
   strength?: CircuitStrengthLog[];
   /** 본 운동 뒤 블록 — 무엇을 몇 분, 끝까지 했는가 */
   extra?: { kind: CircuitExtraKind; title: string; minutes: number; done: boolean; moves: string[] };
+  /** 동작 연습 — 했는가 건너뛰었는가만(피로 · 세트 · 견주기에는 들어가지 않는다). 예전 기록에는 없다 */
+  practice?: { minutes: number; done: boolean };
   /** 유산소 동작에 쓴 어림 분 */
   cardioMinutes?: number;
   /** 본 운동 전에 그만뒀다 — 근력 파트만 했다(견주는 기록에서 빠진다) */
@@ -1640,6 +1814,8 @@ export interface CircuitBlocks {
   strength?: readonly CircuitStrengthLog[];
   extraDone?: boolean;
   strengthOnly?: boolean;
+  /** 동작 연습을 끝까지 했는가(건너뛰었으면 false) */
+  practiceDone?: boolean;
 }
 
 export interface CircuitScore {
@@ -1713,6 +1889,7 @@ function circuitBlockFields(session: CircuitSession, blocks: CircuitBlocks): Par
     };
   }
   if (session.cardioMinutes > 0) out.cardioMinutes = session.cardioMinutes;
+  if (session.practice && (session.length || session.strength)) out.practice = { minutes: session.practice.minutes, done: Boolean(blocks.practiceDone) };
   return out;
 }
 
@@ -1730,12 +1907,13 @@ export function strengthLogText(lift: CircuitStrengthLog): string {
 }
 
 /**
- * 결과 화면 · 기록에 쓰는 블록 줄 — 길이, 근력 파트(동작마다), 본 운동(방식 · 결과), 두 번째 블록.
+ * 결과 화면 · 기록에 쓰는 블록 줄 — 길이, 근력 파트(동작마다), 동작 연습(했는가), 본 운동(방식 · 결과), 두 번째 블록.
  * 예전 기록(길이 없음)은 본 운동 한 줄만.
  */
 export function circuitBlockLines(result: CircuitResult): { label: string; text: string }[] {
   const out: { label: string; text: string }[] = [];
   for (const lift of result.strength ?? []) out.push({ label: '근력 파트', text: strengthLogText(lift) });
+  if (result.practice) out.push({ label: '동작 연습', text: `${result.practice.minutes}분 · ${result.practice.done ? '끝까지' : '건너뜀'}` });
   const mainName = result.shape === 'chipper' ? CIRCUIT_SHAPE_NAMES_KO.chipper : CIRCUIT_FORMAT_NAMES_KO[result.format];
   out.push({ label: '본 운동', text: result.strengthOnly ? '하지 않음' : `${mainName} ${result.minutes}분 · ${circuitResultText(result)}` });
   if (result.extra) out.push({ label: result.extra.title, text: `${result.extra.minutes}분 · ${result.extra.done ? '끝까지' : '건너뜀'}` });
@@ -1826,8 +2004,10 @@ export function isCircuitResult(value: unknown): value is CircuitResult {
 /* ── 코치 말 ─────────────────────────────────────── */
 
 /*
- * 서킷에서 새로 하는 말은 여섯 가지뿐이다. 시작 · 절반 · 1분 남음 · 10초는 마무리 운동 말(ptSession의
+ * 서킷에서 새로 하는 말은 몇 가지뿐이다. 시작 · 절반 · 1분 남음 · 10초는 마무리 운동 말(ptSession의
  * finisherCueLine)을, 몸 풀기 · 스트레칭은 PT 말을, 동작 이름 · 숫자는 있는 조각을 그대로 쓴다.
+ * 본 운동 시작은 속도 한마디(circuitPaceLine)가 "시작" 말을 대신한다 — 처음부터 세게인 날에 "처음에는 편하게"가
+ * 나오지 않게.
  */
 type ByStyle<T> = Readonly<Record<CoachStyle, T>>;
 
@@ -1941,6 +2121,75 @@ export function circuitCueLine(style: CoachStyle, moment: CircuitMoment): string
   return CIRCUIT_CUES[moment][style];
 }
 
+/* 동작 연습 — 소개 한 줄만 새 말이다. "첫 동작입니다." · "다음 동작입니다." · 이름 · 숫자는 있는 조각 */
+const PRACTICE_HEAD: ByStyle<string> = {
+  tough: '동작 연습이다. 오늘 동작을 가볍게 한 번씩.',
+  energetic: '동작 연습이에요! 오늘 동작을 가볍게 한 번씩 해 봐요!',
+  gentle: '본 운동 전에 오늘 동작을 가볍게 한 번씩 해 봅니다.',
+  fun: '본 게임 전에 맛보기예요. 오늘 동작을 가볍게 한 번씩 해 봐요.',
+};
+
+/** 동작 연습 시작 — "본 운동 전에 오늘 동작을 가볍게 한 번씩 해 봅니다. 첫 동작입니다. 맨몸 스쿼트 4회." */
+export function circuitPracticeIntroLine(style: CoachStyle, first: Pick<CircuitMove, 'name' | 'amount' | 'unit'>): string {
+  return `${PRACTICE_HEAD[style]} ${FIRST_HEAD[style]} ${amountSaid(first)}.`;
+}
+
+/* 속도 — 본 운동 시작에 "시작" 대신. 앞의 시작 한마디는 마무리 운동 시작 말의 첫 문장(조각이 이미 있다) */
+const PACE_START: ByStyle<string> = {
+  tough: '가자, 시작!',
+  energetic: '시작해요!',
+  gentle: '시작하겠습니다.',
+  fun: '출발!',
+};
+
+const PACE_SAID: Readonly<Record<CircuitPace, ByStyle<string>>> = {
+  sprint: {
+    tough: '짧다. 처음부터 세게, 끝까지 버텨.',
+    energetic: '짧으니까 처음부터 세게, 끝까지 버텨요!',
+    gentle: '짧으니 처음부터 세게 갑니다. 끝까지 버팁니다.',
+    fun: '짧고 굵게 가요. 처음부터 세게, 끝까지 버텨요.',
+  },
+  'hard-steady': {
+    tough: '힘들어도 쉬지 않을 속도로. 초반에 달리지 마.',
+    energetic: '힘들어도 쉬지 않고 갈 속도로 가요! 초반에 너무 달리지 말고요!',
+    gentle: '힘들지만 쉬지 않고 계속 갈 수 있는 속도로 가세요. 초반에 너무 달리지 마세요.',
+    fun: '힘들어도 멈추지 않을 속도로 가요. 초반에 다 쓰면 뒤가 길어요.',
+  },
+  steady: {
+    tough: '길다. 숨 넘어가지 않게 꾸준히.',
+    energetic: '숨이 넘어가지 않게 꾸준히 가요!',
+    gentle: '말은 힘들어도 숨이 넘어가지 않는 꾸준한 속도로 가세요.',
+    fun: '긴 여행이에요. 숨이 넘어가지 않게 꾸준히 가요.',
+  },
+};
+
+/** 초보 — 힘든 두 갈래에 한마디 더 */
+const PACE_SAFETY_SAID: ByStyle<string> = {
+  tough: '자세 무너지면 쉽게로 바꿔.',
+  energetic: '자세가 무너지면 쉽게로 바꿔요!',
+  gentle: '자세가 무너지면 쉽게로 바꾸세요.',
+  fun: '자세가 흔들리면 쉽게로 바꿔요.',
+};
+
+/** 3분의 1쯤 — 힘들지만 쉬지 않고 갈 속도일 때만 */
+const PACE_KEEP_SAID: ByStyle<string> = {
+  tough: '속도 유지. 그대로 가.',
+  energetic: '속도 유지! 지금 좋아요!',
+  gentle: '지금 속도를 그대로 유지하세요.',
+  fun: '속도 유지! 순항 중이에요.',
+};
+
+/** 본 운동 시작 — "시작하겠습니다. 힘들지만 쉬지 않고 계속 갈 수 있는 속도로 가세요. …" (초보는 안전 한마디까지) */
+export function circuitPaceLine(style: CoachStyle, pace: CircuitPace, level: TrainingLevel): string {
+  const safety = paceNeedsSafety(pace, level) ? ` ${PACE_SAFETY_SAID[style]}` : '';
+  return `${PACE_START[style]} ${PACE_SAID[pace][style]}${safety}`;
+}
+
+/** 본 운동 3분의 1쯤 — "속도 유지" */
+export function circuitPaceKeepLine(style: CoachStyle): string {
+  return PACE_KEEP_SAID[style];
+}
+
 /** 새로 생긴 말 전부 — 목소리 조각 목록(speechCorpus)과 보고에 쓴다 */
 export function circuitSpeechSamples(style: CoachStyle): string[] {
   const out: string[] = [];
@@ -1953,6 +2202,13 @@ export function circuitSpeechSamples(style: CoachStyle): string[] {
   // 근력 파트 · 꾸준한 유산소 소개 — 동작 이름 · 숫자는 조각이 따로 있다
   out.push(circuitStrengthIntroLine(style, { name: '고블릿 스쿼트', amount: 8, unit: 'reps' }));
   for (const item of CIRCUIT_CARDIO) out.push(circuitCardioIntroLine(style, { name: item.name, amount: 10, unit: 'minutes' }));
+  // 동작 연습 소개(첫 동작 — 종목 · 유산소 기계) · 본 운동 속도(갈래마다, 초보 안전 한마디까지) · 속도 유지
+  out.push(circuitPracticeIntroLine(style, { name: '맨몸 스쿼트', amount: 4, unit: 'reps' }));
+  for (const item of CIRCUIT_CARDIO) out.push(circuitPracticeIntroLine(style, { name: item.name, amount: 20, unit: 'seconds' }));
+  for (const pace of Object.keys(PACE_SAID) as CircuitPace[]) {
+    for (const level of ['beginner', 'intermediate'] as const) out.push(circuitPaceLine(style, pace, level));
+  }
+  out.push(circuitPaceKeepLine(style));
   return out;
 }
 

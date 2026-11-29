@@ -15779,10 +15779,11 @@
     body.push(el('p', { class: 'hint-line circuit-flow', text:
       '몸 풀기 ' + session.warmupMinutes + '분' +
       (session.strength ? ' → 근력 파트 ' + session.strength.minutes + '분' : '') +
+      (session.practice ? ' → 동작 연습 ' + session.practice.minutes + '분' : '') +
       ' → 본 운동 ' + main.minutes + '분' +
       (session.extra ? ' → ' + session.extra.title + ' ' + session.extra.minutes + '분' : '') +
       ' → 스트레칭 ' + session.cooldownMinutes + '분' }));
-    var blocks = Boolean(session.strength || (session.extra && session.extra.kind !== 'core'));
+    var blocks = Boolean(session.strength || session.practice || (session.extra && session.extra.kind !== 'core'));
     if (session.strength) {
       body.push(el('div', { class: 'list-label circuit-strength-label', text: '근력 파트 · ' + session.strength.minutes + '분' }));
       body.push(el('div', { class: 'circuit-moves circuit-lifts' }, session.strength.lifts.map(circuitLiftRow)));
@@ -15790,6 +15791,11 @@
     }
     var count = main.format === 'emom' ? '1분씩 차례로' : main.format === 'intervals' ? main.workSeconds + '초씩 차례로' : main.shape === 'chipper' ? '위에서부터 한 번에' : '한 바퀴';
     body.push(el('div', { class: 'list-label circuit-main-label', text: blocks ? '본 운동 · ' + main.minutes + '분 · ' + count : count }));
+    // 속도 한 줄 — 늘 전력이 아니다(짧으면 처음부터 세게 · 보통은 힘들지만 쉬지 않고 · 길면 꾸준히). 초보는 안전 한 줄까지
+    body.push(el('p', { class: 'circuit-pace' }, [
+      el('span', { class: 'circuit-pace-key', text: '속도' }),
+      el('span', { class: 'circuit-pace-text', text: E.paceText(E.paceFor(main), circuitLevel()) }),
+    ]));
     body.push(el('p', { class: 'hint-line circuit-how', text: main.how }));
     body.push(el('div', { class: 'circuit-moves' }, main.movements.map(function (item) { return circuitMoveRow(item.scales.base); })));
     if (session.extra && session.extra.kind !== 'core') {
@@ -15867,12 +15873,12 @@
     return Boolean(state.circuitQuiet);
   }
 
-  /** 서킷에서 하는 말 — 화면 자막과 코치 목소리. 소리를 끄면 자막만 */
-  function circuitSay(text) {
+  /** 서킷에서 하는 말 — 화면 자막과 코치 목소리. 소리를 끄면 자막만. shown을 주면 자막은 그 글(짧은 화면 글) */
+  function circuitSay(text, shown) {
     if (!text) return;
-    state.coachLine = text;
+    state.coachLine = shown || text;
     var subtitle = document.getElementById('focus-say');
-    if (subtitle) subtitle.textContent = text;
+    if (subtitle) subtitle.textContent = state.coachLine;
     if (circuitQuiet() || !voiceReady()) return;
     useCoachVoice();
     CoachVoice.speak(E.forSpeech(text));
@@ -15914,6 +15920,16 @@
       };
     }
     return run.session.main;
+  }
+
+  /** 서킷의 단계 — 속도 안전 한 줄(초보)을 정한다 */
+  function circuitLevel() {
+    return (state.lifter && state.lifter.level) || 'intermediate';
+  }
+
+  /** 이 시계의 신호 표 — "속도 유지" 한마디는 본 운동에만(두 번째 블록 · 몸통 마무리에는 없다) */
+  function circuitCuesFor(run, piece) {
+    return E.circuitCues(piece, { pace: run.phase === 'main' });
   }
 
   function circuitElapsed(run) {
@@ -15995,11 +16011,73 @@
     if (!quiet) circuitSayStep();
   }
 
-  /** 몸 풀기 다음 — 근력 파트가 있으면 근력 파트(45 · 60분), 없으면 본 운동 앞 10초 */
+  /** 몸 풀기 다음 — 근력 파트가 있으면 근력 파트(45 · 60분), 없으면 동작 연습 · 본 운동 앞 10초 */
   function circuitAfterWarm(quiet) {
     var run = state.circuitRun;
     if (run.session.strength && !(run.strength && run.strength.finished)) circuitStartStrength(quiet);
+    else circuitBeforeMain(quiet);
+  }
+
+  /** 본 운동 바로 앞 — 동작 연습이 남았으면 동작 연습, 아니면 본 운동 앞 10초 */
+  function circuitBeforeMain(quiet) {
+    if (circuitPracticePending(state.circuitRun)) circuitStartPractice(quiet);
     else circuitReady(quiet);
+  }
+
+  /* ── 서킷 동작 연습 ─────────────────────────────
+     본 운동 바로 앞(근력 파트가 있으면 그 뒤)에 오늘 동작을 쉽게 한 번씩 — 크로스핏 수업의 "그날 동작 연습".
+     쉬는 시계는 없다. "다음 동작"을 누르면 넘어가고, 안 누르면 정한 초 뒤에 저절로. 건너뛰어도 된다.
+     기록에는 했는지 건너뛰었는지만 남는다(세트 · 피로 · 견주기에는 안 들어간다). */
+
+  /** 동작 연습이 남았는가 — 예전에 저장된 서킷(연습 없음)이면 아니다 */
+  function circuitPracticePending(run) {
+    var practice = run && run.session.practice;
+    return Boolean(practice && practice.steps && practice.steps.length && !(run.practice && run.practice.finished));
+  }
+
+  function circuitStartPractice(quiet) {
+    var run = state.circuitRun;
+    var practice = run.session.practice;
+    run.phase = 'practice';
+    if (!run.practice) run.practice = { at: 0, stepStartedAt: Date.now(), finished: false, done: false };
+    else run.practice.stepStartedAt = Date.now();
+    var pr = run.practice;
+    pushLog('서킷', '동작 연습 — ' + practice.steps.map(function (step) { return step.move.name; }).join(' · '));
+    if (!quiet) setTimeout(function () {
+      if (state.circuitRun === run && run.phase === 'practice' && !run.paused && pr.at === 0) {
+        circuitSay(E.circuitPracticeIntroLine(state.coach.style, practice.steps[0].move));
+      }
+    }, 1600);
+    persist();
+  }
+
+  /** 다음 동작 — 마지막이었으면 연습 끝(본 운동 앞 10초로). quiet면 말없이(화면이 꺼져 있다 돌아왔을 때) */
+  function circuitPracticeNext(quiet) {
+    var run = state.circuitRun;
+    var pr = run && run.practice;
+    if (!pr || run.phase !== 'practice') return;
+    var steps = run.session.practice.steps;
+    var prev = steps[pr.at];
+    pr.at += 1;
+    pr.stepStartedAt = quiet && prev ? pr.stepStartedAt + prev.seconds * 1000 : Date.now();
+    if (pr.at >= steps.length) { circuitPracticeFinish(true, quiet); return; }
+    if (!quiet) {
+      stopSpeech();
+      circuitSay(E.circuitNextLine(state.coach.style, steps[pr.at].move));
+    }
+    persist();
+  }
+
+  /** 연습 끝 — done이면 다 했다, 아니면 건너뛰었다. 본 운동 앞 10초로 */
+  function circuitPracticeFinish(done, quiet) {
+    var run = state.circuitRun;
+    if (!run.practice) run.practice = { at: 0, stepStartedAt: Date.now(), finished: false, done: false };
+    run.practice.finished = true;
+    run.practice.done = Boolean(done);
+    if (!quiet) stopSpeech();
+    if (run.paused) { run.paused = false; run.pausedAt = null; }
+    pushLog('서킷', done ? '동작 연습을 마쳤습니다.' : '동작 연습을 건너뛰었습니다.');
+    circuitReady(quiet);
   }
 
   /* ── 서킷 근력 파트 ─────────────────────────────
@@ -16120,7 +16198,7 @@
     render();
   }
 
-  /** 근력 파트 끝(또는 건너뛰기) — 본 운동 앞 10초로 */
+  /** 근력 파트 끝(또는 건너뛰기) — 동작 연습(있으면) · 본 운동 앞 10초로 */
   function circuitStrengthFinish() {
     var run = state.circuitRun;
     if (run.strength) {
@@ -16130,7 +16208,7 @@
     }
     stopSpeech();
     if (run.paused) { run.paused = false; run.pausedAt = null; }
-    circuitReady();
+    circuitBeforeMain();
     render();
   }
 
@@ -16182,13 +16260,13 @@
     stopSpeech();
     circuitBeep(true);
     var piece = circuitPiece(run);
-    var cues = E.circuitCues(piece);
-    // 첫 신호(시작)는 여기서 — 몸통 마무리는 첫 동작 이름으로
+    // 첫 신호(시작)는 여기서 — 본 운동은 시작 한마디 + 속도(자막은 짧은 화면 글), 몸통 마무리는 첫 동작 이름으로
     run.cueAt = 1;
-    if (phase === 'main') circuitSay(E.finisherCueLine(state.coach.style, 'start'));
-    else if (piece.steady) circuitSay(E.circuitCardioIntroLine(state.coach.style, circuitMove(run, piece, 0)));
+    if (phase === 'main') {
+      var pace = E.paceFor(piece);
+      circuitSay(E.circuitPaceLine(state.coach.style, pace, circuitLevel()), E.paceText(pace, circuitLevel()));
+    } else if (piece.steady) circuitSay(E.circuitCardioIntroLine(state.coach.style, circuitMove(run, piece, 0)));
     else circuitSay(E.circuitNextLine(state.coach.style, circuitMove(run, piece, 0)));
-    void cues;
     state.circuitTrack = null;
     persist();
     render();
@@ -16229,6 +16307,18 @@
       }
       return;
     }
+    // 동작 연습 — 안 누르면 정한 초 뒤에 다음 동작으로. 화면이 꺼져 있다 돌아왔으면 밀린 것은 말없이
+    if (run.phase === 'practice') {
+      var pr = run.practice;
+      var prStep = pr && run.session.practice.steps[pr.at];
+      if (!prStep) { circuitPracticeFinish(true); render(); return; }
+      var prLeft = prStep.seconds - (now - pr.stepStartedAt) / 1000;
+      if (prLeft < -2) { circuitPracticeNext(true); render(); return; }
+      if (prLeft <= 0) { circuitPracticeNext(); render(); return; }
+      var prNode = document.getElementById('circuit-badge-num');
+      if (prNode) prNode.textContent = String(Math.ceil(prLeft));
+      return;
+    }
     if (run.phase === 'ready') {
       var wait = (run.readyEndsAt - now) / 1000;
       var whole = Math.ceil(wait);
@@ -16248,7 +16338,7 @@
     var piece = circuitPiece(run);
     var elapsed = circuitElapsed(run);
     var clock = E.circuitClock(piece, elapsed);
-    var cues = E.circuitCues(piece);
+    var cues = circuitCuesFor(run, piece);
     var spoken = null;
     var redraw = false;
     while (run.cueAt < cues.length && cues[run.cueAt].at <= elapsed) {
@@ -16267,6 +16357,7 @@
       var style = state.coach.style;
       if (cue.kind === 'half' || cue.kind === 'oneMinute' || cue.kind === 'last10') spoken = E.finisherCueLine(style, cue.kind);
       else if (cue.kind === 'thirtySec' || cue.kind === 'last') spoken = E.circuitCueLine(style, cue.kind);
+      else if (cue.kind === 'pace') spoken = E.circuitPaceKeepLine(style);
       if (!fresh) spoken = null;
     }
     if (spoken) circuitSay(spoken);
@@ -16315,7 +16406,7 @@
       full.completed = false;
     }
     var result = E.recordCircuit(run.session, full, run.scales, 'circuit-' + state.todayDate + '-' + Date.now().toString(36), {
-      strength: circuitStrengthLogs(run),
+      strength: circuitStrengthLogs(run), practiceDone: Boolean(run.practice && run.practice.done),
     });
     run.result = result;
     circuitLogCardio(run, 'main');
@@ -16407,6 +16498,7 @@
     if (run.stepStartedAt) run.stepStartedAt += gap;
     if (run.readyEndsAt) run.readyEndsAt += gap;
     if (run.strength && run.strength.restEndsAt) run.strength.restEndsAt += gap;
+    if (run.practice && run.practice.stepStartedAt && !run.practice.finished) run.practice.stepStartedAt += gap;
     if (run.phase === 'breath') {
       // 숨 고르던 중에 멈췄으면 바로 다음으로
       if (run.session.extra) circuitBeginPiece('extra');
@@ -16484,7 +16576,7 @@
           if (strengthDone) {
             run.paused = false;
             run.result = E.recordCircuit(run.session, {}, run.scales, 'circuit-' + state.todayDate + '-' + Date.now().toString(36), {
-              strength: circuitStrengthLogs(run), strengthOnly: true,
+              strength: circuitStrengthLogs(run), strengthOnly: true, practiceDone: Boolean(run.practice && run.practice.done),
             });
             saveCircuitResult(run.result);
             circuitDone();
@@ -16512,7 +16604,14 @@
     if (!run) return;
     var options = [];
     var main = run.session.main;
-    if (run.phase === 'main' || run.phase === 'ready' || run.phase === 'warm' || run.phase === 'breath') {
+    if (run.phase === 'practice') {
+      options.push({ label: '연습 건너뛰기', hint: '동작 연습 없이 본 운동으로 갑니다', cls: 'circuit-menu-practice-skip', run: function () {
+        modal.close();
+        circuitPracticeFinish(false);
+        render();
+      } });
+    }
+    if (run.phase === 'main' || run.phase === 'ready' || run.phase === 'warm' || run.phase === 'breath' || run.phase === 'practice') {
       options.push({ label: '강도 바꾸기', hint: '동작마다 쉽게 · 기본 · 어렵게', cls: 'circuit-menu-scale', run: function () { openCircuitScales(); } });
     }
     options.push({
@@ -16714,13 +16813,15 @@
       view.line = el('div', { class: 'focus-what cue' }, [el('span', { text: step.cue + (step.sides ? ' · 반쯤에서 반대쪽' : '') })]);
       var nextStep = steps[run.stepIndex + 1];
       var toStrength = run.phase === 'warm' && session.strength && !(run.strength && run.strength.finished);
-      view.next = nextStep ? '다음 · ' + nextStep.name : run.phase === 'warm' ? (toStrength ? '다음 · 근력 파트' : '다음 · 본 운동 ' + session.main.title) : '다음 · 결과 보기';
+      // 몸 풀기 다음 — 근력 파트 · 동작 연습 · 본 운동 중 먼저 오는 것
+      var warmNext = toStrength ? '근력 파트' : circuitPracticePending(run) ? '동작 연습' : '본 운동';
+      view.next = nextStep ? '다음 · ' + nextStep.name : run.phase === 'warm' ? '다음 · ' + warmNext + (warmNext === '본 운동' ? ' ' + session.main.title : '') : '다음 · 결과 보기';
       view.go = paused ? resume : {
-        text: nextStep ? '다음 동작' : run.phase === 'warm' ? (toStrength ? '근력 파트로' : '본 운동으로') : '끝내기', cls: 'circuit-step-next',
+        text: nextStep ? '다음 동작' : run.phase === 'warm' ? withParticleJs(warmNext, '으로/로') : '끝내기', cls: 'circuit-step-next',
         run: function () { stopSpeech(); circuitNextStep(); render(); },
       };
       if (run.phase === 'warm') {
-        view.skip = { main: '건너뛰기', sub: toStrength ? '근력 파트' : '본 운동', aria: toStrength ? '몸 풀기 건너뛰고 근력 파트로' : '몸 풀기 건너뛰고 본 운동으로', run: function () {
+        view.skip = { main: '건너뛰기', sub: warmNext, aria: '몸 풀기 건너뛰고 ' + withParticleJs(warmNext, '으로/로'), run: function () {
           stopSpeech();
           if (paused) { run.paused = false; run.pausedAt = null; }
           circuitAfterWarm();
@@ -16769,10 +16870,41 @@
         ]) : circuitLiftNums(run, lift, pair[0]);
         if (!paused && lift.note) view.extraRow = el('p', { class: 'hint-line circuit-lift-note', text: lift.note });
         view.next = nextLift ? '다음 · ' + nextLift.name + ' ' + circuitWeightText(nextLift, st.weights[nextPair[0]]) + ' × ' + st.reps[nextPair[0]] + '회'
-          : '다음 · 본 운동 ' + session.main.title;
+          : circuitPracticePending(run) ? '다음 · 동작 연습' : '다음 · 본 운동 ' + session.main.title;
         view.go = paused ? resume : { text: '세트 끝', cls: 'circuit-set-done', aria: '세트 끝 — ' + lift.name + ' ' + amount + '로 기록합니다', run: circuitStrengthSetDone };
       }
-      if (!paused) view.skip = { main: '본 운동으로 ›', sub: '근력 파트 건너뛰기', aria: '근력 파트 건너뛰고 본 운동으로', run: circuitStrengthFinish };
+      if (!paused) {
+        view.skip = circuitPracticePending(run)
+          ? { main: '건너뛰기', sub: '동작 연습', aria: '근력 파트 건너뛰고 동작 연습으로', run: circuitStrengthFinish }
+          : { main: '본 운동으로 ›', sub: '근력 파트 건너뛰기', aria: '근력 파트 건너뛰고 본 운동으로', run: circuitStrengthFinish };
+      }
+    } else if (run.phase === 'practice') {
+      // 동작 연습 — 큰 그림 · "연습 1 / 4" · 가벼운 분량 · 자세 한 줄. 쉬는 시계 없이 "다음 동작"(안 누르면 저절로)
+      var practice = session.practice;
+      var pr = run.practice;
+      var prAt = Math.min(pr.at, practice.steps.length - 1);
+      var prStep = practice.steps[prAt];
+      var prMove = prStep.move;
+      var prCardio = prMove.cardio ? E.circuitCardioById(prMove.cardio) : null;
+      var prLeft = Math.max(0, Math.ceil(prStep.seconds - ((paused ? run.pausedAt : Date.now()) - pr.stepStartedAt) / 1000));
+      var prNext = practice.steps[prAt + 1];
+      view.kicker = '연습 ' + (prAt + 1) + ' / ' + practice.steps.length;
+      view.name = prMove.name;
+      view.zoom = prCardio ? null : index.get(prMove.exerciseId) || null;
+      view.pic = prCardio ? circuitCardioPic(prCardio, !paused) : view.zoom ? focusPic(view.zoom, !paused, 'set-motion') : null;
+      view.badge = focusBadge(badgeNum(String(Math.min(prStep.seconds, prLeft))), paused ? '멈춤' : '다음까지', paused, true);
+      view.line = el('div', { class: 'focus-what circuit-amount' }, [
+        el('b', { class: 'circuit-amount-num', text: prMove.display }),
+        prMove.note ? el('span', { class: 'focus-what-tail', text: prMove.note }) : null,
+      ]);
+      if (prStep.cue) view.extraRow = el('p', { class: 'focus-what cue circuit-practice-cue', text: prStep.cue });
+      view.next = prNext ? '다음 · ' + prNext.move.name + ' ' + prNext.move.display : '다음 · 본 운동 ' + session.main.title;
+      view.go = paused ? resume : {
+        text: prNext ? '다음 동작' : '본 운동으로', cls: 'circuit-practice-next',
+        aria: prNext ? '다음 동작 — ' + prNext.move.name : '연습 끝 — 본 운동으로',
+        run: function () { circuitPracticeNext(); render(); },
+      };
+      if (!paused) view.skip = { main: '건너뛰기', sub: '본 운동', aria: '연습 건너뛰기 — 본 운동으로', cls: 'circuit-practice-skip', run: function () { circuitPracticeFinish(false); render(); } };
     } else if (run.phase === 'ready') {
       var wait = paused ? (run.readyEndsAt - run.pausedAt) / 1000 : (run.readyEndsAt - Date.now()) / 1000;
       var first = circuitMove(run, session.main, 0);
@@ -16863,7 +16995,7 @@
     // 1. 위 한 줄 — 이름 · 지금 어디 · ⋯
     focusHost.appendChild(el('div', { class: 'stage-top focus-top circuit-top' }, [
       el('span', { class: 'circuit-top-name', text: session.name }),
-      el('span', { class: 'circuit-top-format', text: run.phase === 'warm' ? '몸 풀기' : run.phase === 'cool' ? '스트레칭' : run.phase === 'strength' ? '근력 파트' : run.phase === 'extra' ? piece.title : session.main.title }),
+      el('span', { class: 'circuit-top-format', text: run.phase === 'warm' ? '몸 풀기' : run.phase === 'cool' ? '스트레칭' : run.phase === 'strength' ? '근력 파트' : run.phase === 'practice' ? '동작 연습' : run.phase === 'extra' ? piece.title : session.main.title }),
       el('button', {
         type: 'button', class: 'demo-open lift-more stage-more focus-menu circuit-menu', text: '⋯',
         'aria-label': '더 보기 — 강도 · 소리 · 화면 켜 두기 · 그만하기', onclick: openCircuitMenu,
@@ -16904,7 +17036,11 @@
     if (view.next) focusHost.appendChild(el('p', { class: 'focus-next circuit-next', text: view.next }));
     if (view.extraRow) focusHost.appendChild(view.extraRow);
     if (paused) focusHost.appendChild(el('p', { class: 'focus-note circuit-paused', role: 'status', text: '멈췄습니다. 계속을 누르면 이 자리에서 잇습니다.' }));
-    else focusHost.appendChild(el('p', { class: 'focus-say', id: 'focus-say', text: state.coachLine || '' }));
+    else {
+      // 본 운동 시작의 속도 한 줄(짧은 화면 글)은 자막을 펼쳐 다 보인다 — 다음 말이 오면 그 말로 바뀐다
+      var paceSay = run.phase === 'main' && state.coachLine && state.coachLine === E.paceText(E.paceFor(session.main), circuitLevel());
+      focusHost.appendChild(el('p', { class: 'focus-say' + (paceSay ? ' open circuit-pace-say' : ''), id: 'focus-say', text: state.coachLine || '' }));
+    }
 
     // 5. 아래 줄 — [Ⅱ] [채운 버튼] [다음 ›]
     var go = view.go;
@@ -16917,7 +17053,7 @@
       }),
       go ? el('button', { type: 'button', class: 'focus-go' + (go.cls ? ' ' + go.cls : ''), text: go.text, 'aria-label': go.aria || null, onclick: go.run }) : null,
       skip ? el('button', {
-        type: 'button', class: 'focus-skip circuit-skip', 'aria-label': skip.aria, title: skip.aria, onclick: skip.run,
+        type: 'button', class: 'focus-skip circuit-skip' + (skip.cls ? ' ' + skip.cls : ''), 'aria-label': skip.aria, title: skip.aria, onclick: skip.run,
       }, [
         el('span', { class: 'focus-skip-main', text: skip.main }),
         skip.sub ? el('span', { class: 'focus-skip-sub', text: skip.sub }) : null,
@@ -17080,7 +17216,7 @@
     var from = (Date.now() - anchor) / 1000;
     var style = state.coach.style;
     var events = [];
-    E.circuitCues(piece).forEach(function (cue) {
+    circuitCuesFor(run, piece).forEach(function (cue) {
       if (cue.at < from || cue.at > from + LOCK_MAX_SECONDS) return;
       var at = cue.at - from;
       if (cue.kind === 'beep') { events.push({ at: at, chime: true }); return; }
@@ -17088,7 +17224,8 @@
       var text = cue.kind === 'next' || cue.kind === 'rest' ? (move ? E.circuitNextLine(style, move) : '')
         : cue.kind === 'go' ? '시작'
           : cue.kind === 'half' || cue.kind === 'oneMinute' || cue.kind === 'last10' ? E.finisherCueLine(style, cue.kind)
-            : cue.kind === 'thirtySec' || cue.kind === 'last' || cue.kind === 'done' ? E.circuitCueLine(style, cue.kind) : '';
+            : cue.kind === 'thirtySec' || cue.kind === 'last' || cue.kind === 'done' ? E.circuitCueLine(style, cue.kind)
+              : cue.kind === 'pace' ? E.circuitPaceKeepLine(style) : '';
       if (cue.kind === 'done') events.push({ at: at, chime: true });
       if (text) events.push({ at: at, text: E.forSpeech(text) });
     });
