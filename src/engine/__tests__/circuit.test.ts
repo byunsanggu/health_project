@@ -14,6 +14,8 @@ import {
   circuitClock,
   circuitBlockLines,
   circuitCardioById,
+  circuitFocusAreas,
+  circuitFocusLabel,
   circuitCardioIntroLine,
   circuitCardioOptions,
   circuitCueLine,
@@ -30,6 +32,7 @@ import {
   compareCircuit,
   intervalCount,
   isCircuitCardio,
+  LIGHT_NOTE_KO,
   isCircuitResult,
   moveForRound,
   PACE_SAFETY_KO,
@@ -50,7 +53,9 @@ import {
   type CircuitSession,
 } from '../circuit.ts';
 import { COMMON_EQUIPMENT_IDS } from '../equipment.ts';
-import { HEAVY_PULLS, JUMP_MOVES, exerciseById } from '../exercises.ts';
+import { EXERCISES, HEAVY_PULLS, JUMP_MOVES, exerciseById } from '../exercises.ts';
+import { aggregateVolume } from '../volume.ts';
+import { prescribeLoad } from '../load.ts';
 import { screenExercise } from '../pain.ts';
 import { forSpeech } from '../coach.ts';
 import { speechPieces } from '../speech.ts';
@@ -60,7 +65,7 @@ import { readBackup } from '../backup.ts';
 import { cooldownLine, mobilityLine, restAnnounceLine } from '../ptSession.ts';
 import { stretchMotionIds, cardioMotionIds } from '../motionsStretch.ts';
 import { demoFor } from '../demos.ts';
-import type { PainReport, TrainingLevel } from '../types.ts';
+import type { MuscleGroup, PainReport, SessionLog, SetLog, TrainingLevel } from '../types.ts';
 import { existsSync } from 'node:fs';
 
 const LEVELS: TrainingLevel[] = ['beginner', 'intermediate', 'advanced', 'expert'];
@@ -520,8 +525,9 @@ describe('서킷 — 길이(30 · 45 · 60분) · 근력 파트 · 유산소', (
             for (const week of [0, 4]) {
               for (let seed = 0; seed < 3; seed += 1) {
                 const format = FORMATS[(seed + week) % FORMATS.length];
+                // 오늘 운동 대신 — 하체 날 · 가슴 날(근력 파트 · 본 운동 앞자리가 오늘 부위로 바뀐다)도 같은 약속을 지킨다
                 const session = seed === 2
-                  ? swapCircuit({ level, date: DATE, length, equipmentIds, pain, weekIndex: week, seed, focusMuscles: ['quads', 'glutes'] })
+                  ? swapCircuit({ level, date: DATE, length, equipmentIds, pain, weekIndex: week, seed, focusMuscles: week === 0 ? ['quads', 'glutes'] : ['chest', 'triceps', 'frontDelt'] })
                   : buildCircuit({ level, date: DATE, length, equipmentIds, pain, weekIndex: week, seed, format, longChipper: seed === 1 });
                 yield { session, level, length, gym, pain };
               }
@@ -1060,6 +1066,285 @@ describe('서킷 — 동작 연습 · 속도', () => {
         lines.push(circuitPaceLine(style, paceFor(session.main), level));
       }
       for (const line of new Set(lines)) {
+        for (const piece of speechPieces(forSpeech(line), (sentence) => corpus.has(sentence))) assert.ok(corpus.has(piece), `${style}: ${piece} ← ${line}`);
+      }
+    }
+  });
+});
+
+describe('서킷 — 오늘 운동 대신이면 오늘 부위가 주인공', () => {
+  const GYMS: Record<string, readonly string[] | undefined> = {
+    common: COMMON_EQUIPMENT_IDS,
+    full: [...COMMON_EQUIPMENT_IDS, 'rowing-machine', 'stair-climber', 'kettlebells'],
+    mat: ['floor'],
+    home: ['floor', 'dumbbells', 'adjustable-bench'],
+    unknown: undefined,
+  };
+  const PAINS: PainReport[][] = [[], [{ joint: 'knee', score: 4 }], [{ joint: 'shoulder', score: 2 }]];
+  /** 오늘 근력 운동이 부위마다 쓰려던 양(세트 × 기여도) — 실제 프로그램에서 뽑은 값 */
+  const DAYS = {
+    // 내 루틴의 가슴 날(벤치 · 인클라인 · 플라이 · 푸시업 · 푸시다운)
+    chest: { focusMuscles: ['chest', 'triceps', 'frontDelt'], focusWeights: { chest: 12.1, triceps: 4.5, frontDelt: 4.1 } },
+    // 주 4회 상체 A — 가슴이 먼저, 등이 둘째(팔 · 어깨 옆이 등보다 많아도)
+    upper: {
+      focusMuscles: ['chest', 'triceps', 'biceps', 'sideDelt', 'frontDelt', 'back'],
+      focusWeights: { chest: 4.6, triceps: 4.5, biceps: 4.5, sideDelt: 4, frontDelt: 3.5, back: 3 },
+    },
+    // 미는 날 — 팔 뒤가 가장 많아도 가슴 · 어깨
+    push: { focusMuscles: ['triceps', 'sideDelt', 'chest', 'frontDelt'], focusWeights: { triceps: 6.5, sideDelt: 5.5, chest: 5.4, frontDelt: 4.5 } },
+    pull: { focusMuscles: ['back', 'biceps', 'rearDelt', 'sideDelt', 'abs'], focusWeights: { back: 6, biceps: 4.5, rearDelt: 4.5, sideDelt: 2, abs: 2 } },
+    legs: { focusMuscles: ['quads', 'glutes', 'hamstrings', 'calves'], focusWeights: { quads: 5, glutes: 4.9, hamstrings: 4, calves: 4 } },
+    quads: { focusMuscles: ['quads', 'glutes', 'abs'], focusWeights: { quads: 12, glutes: 6, abs: 2 } },
+    glutes: { focusMuscles: ['glutes', 'hamstrings', 'quads'], focusWeights: { glutes: 14, hamstrings: 4.8, quads: 2.4 } },
+  } as const;
+  const CHEST_MUSCLES = ['chest', 'frontDelt', 'triceps'];
+  const primary = (id: string) => {
+    const exercise = exerciseById(id)!;
+    return Object.entries(exercise.contribution).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0]![0];
+  };
+  const baseIds = (session: CircuitSession) => session.main.movements.map((item) => item.scales.base.exerciseId);
+
+  function* swaps(day: keyof typeof DAYS, extra: { avoidMuscles?: readonly MuscleGroup[] } = {}): Generator<{ session: CircuitSession; level: TrainingLevel; length: CircuitLength; gym: string; pain: PainReport[]; label: string }> {
+    for (const level of LEVELS) {
+      for (const length of CIRCUIT_LENGTHS) {
+        for (const [gym, equipmentIds] of Object.entries(GYMS)) {
+          for (const pain of PAINS) {
+            for (let seed = 0; seed < 4; seed += 1) {
+              const session = swapCircuit({
+                level, date: DATE, length, equipmentIds, pain, weekIndex: 4, seed, turn: seed % 2,
+                focusMuscles: [...DAYS[day].focusMuscles], focusWeights: DAYS[day].focusWeights, ...extra,
+              });
+              yield { session, level, length, gym, pain, label: `${day} ${level} ${length}분 ${gym} ${JSON.stringify(pain)} ${seed}` };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  it('오늘 부위 갈래 — 가슴 날은 가슴만, 상체 날은 가슴 · 등, 미는 날은 가슴 · 어깨, 하체 날은 하체', () => {
+    assert.deepEqual(circuitFocusAreas(DAYS.chest), ['chest']);
+    assert.deepEqual(circuitFocusAreas(DAYS.upper), ['chest', 'back']);
+    assert.deepEqual(circuitFocusAreas(DAYS.push), ['chest', 'shoulders']);
+    assert.deepEqual(circuitFocusAreas(DAYS.pull), ['back']);
+    assert.deepEqual(circuitFocusAreas(DAYS.legs).sort(), ['hinge', 'quads']);
+    assert.deepEqual(circuitFocusAreas(DAYS.quads), ['quads']);
+    assert.deepEqual(circuitFocusAreas(DAYS.glutes), ['hinge']);
+    // 양을 안 주면 차례로 어림한다 — 예전 앱 · 시험이 넘기던 모양
+    assert.deepEqual(circuitFocusAreas({ focusMuscles: ['chest', 'back', 'frontDelt', 'triceps'] }), ['chest', 'back']);
+    assert.deepEqual(circuitFocusAreas({ focusMuscles: ['chest', 'triceps', 'frontDelt'] }), ['chest']);
+    // 부위를 모르거나 기본 서킷이면 없다
+    assert.deepEqual(circuitFocusAreas({}), []);
+    assert.deepEqual(circuitFocusAreas({ ...DAYS.chest, benchmark: 1 }), []);
+    assert.equal(circuitFocusLabel(['chest']), '가슴 위주');
+    assert.equal(circuitFocusLabel(['chest', 'back']), '가슴 · 등');
+    assert.equal(circuitFocusLabel(['quads', 'hinge']), '하체 위주');
+    assert.equal(circuitFocusLabel(['hinge']), '엉덩이 · 허벅지 뒤 위주');
+  });
+
+  it('가슴 날 — 근력 파트는 미는 동작뿐이고(한 곳만 하는 날이라 둘, 다른 각도), 카드에 "가슴 위주"', () => {
+    for (const { session, level, length, gym, pain, label } of swaps('chest')) {
+      assert.equal(session.focusLabel, '가슴 위주', label);
+      assert.ok(session.focusNote && /^가슴은 근력 파트에서 제대로 하고/.test(session.focusNote) === Boolean(session.strength), `${label}: ${session.focusNote}`);
+      if (length === 30) { assert.equal(session.strength, null, label); continue; }
+      const lifts = session.strength!.lifts;
+      assert.ok(lifts.length >= 2, label);
+      // 아픈 곳 · 매트뿐인 집은 가슴 동작이 모자랄 수 있다 — 그때만 다른 곳으로 채운다
+      if (pain.length || gym === 'mat') continue;
+      const pushes = lifts.filter((lift) => lift.pattern === 'push');
+      assert.ok(pushes.length >= 2, `${label}: ${lifts.map((lift) => lift.exerciseId)}`);
+      assert.ok(pushes.every((lift) => primary(lift.exerciseId) === 'chest'), `${label}: ${pushes.map((lift) => lift.exerciseId)}`);
+      // 초보 60분의 셋째는 맞서지 않는 곳(당기기) — 나머지는 전부 밀기
+      if (!(level === 'beginner' && length === 60)) assert.equal(pushes.length, lifts.length, `${label}: ${lifts.map((lift) => lift.exerciseId)}`);
+      // 다른 각도 · 다른 동작 — 같은 동작을 무게만 바꾼 둘(푸시업 + 무릎 푸시업)은 아니다
+      const [a, b] = pushes;
+      assert.ok(!(/push-up/.test(a!.exerciseId) && /push-up/.test(b!.exerciseId)), `${label}: ${a!.exerciseId} ${b!.exerciseId}`);
+      // 기울인 덤벨 프레스는 초보에게 어깨 부담이 커 중급부터
+      if ((gym === 'common' || gym === 'full') && level !== 'beginner') {
+        assert.ok(pushes.some((lift) => /incline/.test(lift.exerciseId)), `${label}: 기울인 프레스가 없습니다 ${pushes.map((lift) => lift.exerciseId)}`);
+      }
+    }
+  });
+
+  it('가슴 날 본 운동 — 가슴 동작 1~2개(한 바퀴에 둘까지, 붙어 있지 않게), 숨차기 · 몸통이 하나 이상, 가슴 동작으로 시작', () => {
+    for (const { session, pain, gym, label } of swaps('chest')) {
+      const ids = baseIds(session);
+      const chest = ids.map((id, at) => ({ id, at })).filter(({ id }) => !isCircuitCardio(id) && CHEST_MUSCLES.includes(primary(id)));
+      assert.ok(chest.length <= 2, `${label}: ${ids}`);
+      if (!pain.length && gym !== 'mat') {
+        assert.ok(chest.length >= 1, `${label}: ${ids}`);
+        assert.equal(chest[0]!.at, 0, `${label}: 가슴 동작으로 시작하지 않습니다 ${ids}`);
+      }
+      if (chest.length === 2) assert.ok(chest[1]!.at - chest[0]!.at >= 2, `${label}: 가슴 동작이 붙어 있습니다 ${ids}`);
+      if (ids.length >= 3) assert.ok(session.main.movements.some((item) => item.slot === 'engine' || item.slot === 'core'), `${label}: ${ids}`);
+      // 가슴 날에 위로 밀기(어깨 앞 · 팔 뒤)를 또 얹지 않는다
+      assert.ok(!session.main.movements.some((item) => item.slot === 'press'), `${label}: ${session.main.movements.map((item) => item.slot)}`);
+      // 다른 부위는 가볍게 — "가볍게"가 붙고, 가슴을 세게 쓰지 않는다
+      for (const item of session.main.movements.filter((move) => move.scales.base.note?.includes(LIGHT_NOTE_KO))) {
+        assert.ok(!CHEST_MUSCLES.some((muscle) => (exerciseById(item.scales.base.exerciseId)!.contribution[muscle as MuscleGroup] ?? 0) >= 0.5), `${label}: ${item.scales.base.exerciseId}`);
+      }
+    }
+  });
+
+  it('동작 연습은 본 운동 동작을 쓴다 — 오늘 부위가 있어도', () => {
+    for (const { session, label } of swaps('chest')) {
+      const main = new Set(session.main.movements.map((item) => item.scales.base.exerciseId));
+      for (const step of session.practice?.steps ?? []) assert.ok(main.has(step.key), `${label}: ${step.key}`);
+    }
+  });
+
+  it('등 날은 당기기, 하체 날은 무릎 굽히기 · 엉덩이 접기 · 한 발씩 — 근력 파트도 본 운동 첫 동작도', () => {
+    for (const day of ['pull', 'legs'] as const) {
+      const patterns = day === 'pull' ? ['pull'] : ['squat', 'hinge', 'lunge'];
+      const slots = day === 'pull' ? ['pull'] : ['squat', 'hinge', 'lunge'];
+      for (const { session, level, length, gym, pain, label } of swaps(day)) {
+        // 그 부위 동작이 하나라도 있으면 카드에 오늘 부위, 하나도 없으면(매트뿐인 집의 등 날 30분) 말하지 않는다
+        const own = [...(session.strength?.lifts.map((lift) => lift.pattern) ?? []), ...session.main.movements.map((item) => item.slot)]
+          .filter((slot) => patterns.includes(slot));
+        // 하체 날 30분처럼 앞자리가 하나뿐이면 실제로 한 갈래만 말한다(엉덩이 · 허벅지 뒤 위주)
+        const labels = day === 'pull' ? ['등 위주'] : ['하체 위주', '허벅지 앞 위주', '엉덩이 · 허벅지 뒤 위주'];
+        if (own.length) assert.ok(labels.includes(session.focusLabel ?? ''), `${label}: ${session.focusLabel} ${own}`);
+        else assert.equal(session.focusLabel, undefined, label);
+        // 집 · 매트는 당기기 기구가 없을 수 있고, 아픈 날은 동작이 빠진다 — 그때는 다른 곳으로 채운다
+        if (pain.length || gym === 'mat' || gym === 'home') continue;
+        assert.ok(slots.includes(session.main.movements[0]!.slot), `${label}: ${session.main.movements.map((item) => item.slot)}`);
+        if (length === 30) continue;
+        const lifts = session.strength!.lifts;
+        const ownLifts = lifts.filter((lift) => patterns.includes(lift.pattern));
+        assert.ok(ownLifts.length >= 2, `${label}: ${lifts.map((lift) => `${lift.exerciseId}:${lift.pattern}`)}`);
+        if (!(level === 'beginner' && length === 60)) assert.equal(ownLifts.length, lifts.length, `${label}: ${lifts.map((lift) => lift.exerciseId)}`);
+        // 하체 날(허벅지 앞 · 엉덩이 둘 다)은 무릎 굽히기 하나 · 엉덩이 접기 하나
+        if (day === 'legs') {
+          assert.ok(lifts.some((lift) => lift.pattern === 'hinge') && lifts.some((lift) => lift.pattern === 'squat' || lift.pattern === 'lunge'), `${label}: ${lifts.map((lift) => lift.pattern)}`);
+          // 하체 날의 가벼운 자리는 상체 — 다리를 또 쓰지 않는다
+          for (const item of session.main.movements.filter((move) => move.scales.base.note?.includes(LIGHT_NOTE_KO))) assert.ok(['push', 'pull', 'press'].includes(item.slot), `${label}: ${item.slot}`);
+        }
+      }
+    }
+  });
+
+  it('한 곳만 하는 날은 그 부위 근력 동작 둘 — 허벅지 앞은 스쿼트 + 런지, 엉덩이는 접기 + 들기, 등은 로우 + 위에서 당기기', () => {
+    const want: Record<string, readonly [string, string]> = { quads: ['squat', 'lunge'], glutes: ['hinge', 'hinge'], pull: ['pull', 'pull'], chest: ['push', 'push'] };
+    for (const [day, patterns] of Object.entries(want)) {
+      for (const level of ['intermediate', 'advanced'] as const) {
+        for (const length of [45, 60] as const) {
+          const session = swapCircuit({ level, date: DATE, length, equipmentIds: GYMS.full, weekIndex: 4, seed: 1, ...DAYS[day as keyof typeof DAYS] });
+          const lifts = session.strength!.lifts;
+          assert.deepEqual(lifts.map((lift) => lift.pattern), [...patterns], `${day} ${level} ${length}: ${lifts.map((lift) => lift.exerciseId)}`);
+          assert.notEqual(lifts[0]!.exerciseId, lifts[1]!.exerciseId);
+        }
+      }
+    }
+    const back = swapCircuit({ level: 'intermediate', date: DATE, length: 45, equipmentIds: GYMS.full, weekIndex: 4, seed: 1, ...DAYS.pull }).strength!.lifts;
+    assert.ok(back.some((lift) => /pulldown|pull-up/.test(lift.exerciseId)) && back.some((lift) => /row/.test(lift.exerciseId)), back.map((lift) => lift.exerciseId).join());
+    const glute = swapCircuit({ level: 'intermediate', date: DATE, length: 45, equipmentIds: GYMS.full, weekIndex: 4, seed: 1, ...DAYS.glutes }).strength!.lifts;
+    assert.ok(glute.some((lift) => /hip-thrust|glute-bridge/.test(lift.exerciseId)) && glute.some((lift) => /deadlift|pull-through|back-extension/.test(lift.exerciseId)), glute.map((lift) => lift.exerciseId).join());
+  });
+
+  it('두 곳을 하는 날은 갈래마다 하나 — 상체 날 근력 파트는 밀기 하나 · 당기기 하나, 카드에 "가슴 · 등"', () => {
+    for (const level of ['intermediate', 'advanced', 'expert'] as const) {
+      for (const length of [45, 60] as const) {
+        for (let seed = 0; seed < 4; seed += 1) {
+          const session = swapCircuit({ level, date: DATE, length, equipmentIds: GYMS.common, weekIndex: 4, seed, ...DAYS.upper });
+          assert.equal(session.focusLabel, '가슴 · 등');
+          assert.deepEqual(session.strength!.lifts.map((lift) => lift.pattern), ['push', 'pull'], `${level} ${length} ${seed}`);
+          const ids = baseIds(session);
+          assert.equal(session.main.movements[0]!.slot, 'push', ids.join());
+        }
+      }
+    }
+  });
+
+  it('기구 · 아픈 곳 · 단계는 그대로 — 근력 파트도 본 운동도, 그리고 전체 길이 약속', () => {
+    for (const day of ['chest', 'upper', 'push', 'pull', 'legs', 'glutes'] as const) {
+      for (const { session, level, length, gym, pain, label } of swaps(day)) {
+        assert.ok(session.totalMinutes <= length && session.totalMinutes >= length - 5, `${label}: ${session.totalMinutes}`);
+        for (const id of exerciseMoves(session)) {
+          const exercise = exerciseById(id)!;
+          assert.ok(!['barbell', 'smith'].includes(exercise.equipment) && !HEAVY_PULLS.has(id), `${label}: ${id}`);
+          assert.equal(screenExercise(exercise, pain).action, 'allow', `${label}: ${id}`);
+          if (gym === 'mat') assert.ok(['bodyweight', 'band'].includes(exercise.equipment), `${label}: ${id}`);
+          if (gym === 'home') assert.ok(!['machine', 'cable'].includes(exercise.equipment), `${label}: ${id}`);
+          if (level === 'beginner' || pain.length) assert.ok(!JUMP_MOVES.has(id), `${label}: ${id}`);
+        }
+        for (const lift of session.strength?.lifts ?? []) {
+          if (level === 'beginner') assert.ok(!['bulgarian-split-squat', 'walking-lunge', 'dumbbell-romanian-deadlift', 'standing-dumbbell-press', 'pull-up', 'pike-push-up'].includes(lift.exerciseId), `${label}: ${lift.exerciseId}`);
+        }
+        // 한 바퀴에 같은 부위(주로 쓰는 근육)는 둘까지
+        const counts = new Map<string, number>();
+        for (const id of baseIds(session).filter((item) => !isCircuitCardio(item))) counts.set(primary(id), (counts.get(primary(id)) ?? 0) + 1);
+        assert.ok([...counts.values()].every((count) => count <= 2), `${label}: ${baseIds(session)}`);
+      }
+    }
+  });
+
+  it('다음 운동 날 부위는 가볍게도 쓰지 않는다 — 내일 하체면 가슴 날 서킷에 다리 동작이 없다(유산소 기계는 된다)', () => {
+    const tomorrowLegs: MuscleGroup[] = ['quads', 'glutes', 'calves'];
+    for (const { session, label } of swaps('chest', { avoidMuscles: tomorrowLegs })) {
+      for (const id of baseIds(session).filter((item) => !isCircuitCardio(item))) {
+        const exercise = exerciseById(id)!;
+        assert.ok(!['quads', 'glutes'].some((muscle) => (exercise.contribution[muscle as MuscleGroup] ?? 0) >= 0.5), `${label}: ${id}`);
+      }
+      assert.match(session.focusNote ?? '', /다음 운동 날 쓸 허벅지 앞 · 엉덩이는 세게 쓰지 않습니다\./, label);
+    }
+    // 오늘 부위가 다음 날과 겹쳐도 오늘 부위가 먼저다 — 하체 날이 하체로 시작한다
+    const legs = swapCircuit({ level: 'intermediate', date: DATE, length: 45, equipmentIds: GYMS.common, weekIndex: 4, seed: 0, ...DAYS.legs, avoidMuscles: tomorrowLegs });
+    assert.ok(['squat', 'hinge', 'lunge'].includes(legs.main.movements[0]!.slot));
+    assert.ok(legs.strength!.lifts.every((lift) => ['squat', 'hinge', 'lunge'].includes(lift.pattern)));
+    assert.doesNotMatch(legs.focusNote ?? '', /다음 운동 날/);
+  });
+
+  it('서킷 날(계획) · 기본 서킷은 그대로 — 오늘 부위를 안 주면 다음 날 부위 · 양을 줘도 같은 구성, 카드 한 줄도 없다', () => {
+    for (const level of LEVELS) {
+      for (const length of CIRCUIT_LENGTHS) {
+        for (let seed = 0; seed < 3; seed += 1) {
+          const input = { level, date: DATE, length, equipmentIds: GYMS.full, weekIndex: 4, seed, strengthTurn: seed, focus: (['full', 'lower', 'upper'] as const)[seed] };
+          const plain = buildCircuit(input);
+          const noisy = buildCircuit({ ...input, avoidMuscles: ['quads', 'chest'], focusWeights: { chest: 9 } });
+          assert.equal(noisy.signature, plain.signature);
+          assert.deepEqual(noisy.strength?.lifts.map((lift) => lift.exerciseId), plain.strength?.lifts.map((lift) => lift.exerciseId));
+          assert.equal(plain.focusLabel, undefined);
+          assert.equal(plain.focusAreas, undefined);
+          const bench = buildCircuit({ ...input, benchmark: 1, focusMuscles: ['chest'] });
+          assert.equal(bench.focusLabel, undefined);
+          assert.equal(bench.signature, buildCircuit({ ...input, benchmark: 1 }).signature);
+        }
+      }
+    }
+  });
+
+  it('근력 파트 세트는 진짜 세트 — 한 주 볼륨에 들어가고 다음 무게를 정하는 데 쓴다(서킷 표시가 있어도)', () => {
+    const session = swapCircuit({ level: 'intermediate', date: DATE, length: 45, equipmentIds: GYMS.common, weekIndex: 4, seed: 0, ...DAYS.chest });
+    const lift = session.strength!.lifts[0]!;
+    const exercise = exerciseById(lift.exerciseId)!;
+    const sets: SetLog[] = Array.from({ length: lift.sets }, () => ({ exerciseId: lift.exerciseId, weightKg: 20, reps: lift.repRange.max, rir: lift.targetRir, circuit: true }));
+    const index = new Map(EXERCISES.map((item) => [item.id, item]));
+    const volume = aggregateVolume([{ date: DATE, sets } as SessionLog], index);
+    assert.ok(volume.chest.effectiveSets >= lift.sets * 0.9, JSON.stringify(volume.chest));
+    const next = prescribeLoad(exercise, sets, { repRange: lift.repRange, targetRir: lift.targetRir });
+    assert.ok(next.weightKg !== null && next.weightKg > 20, JSON.stringify(next));
+  });
+
+  it('오늘 부위 서킷의 말도 전부 목소리 조각으로 덮인다 — 새 말이 없다', () => {
+    for (const style of ['tough', 'energetic', 'gentle', 'fun'] as const) {
+      const corpus = new Set(speechCorpus(style));
+      const lines = new Set<string>();
+      for (const day of ['chest', 'upper', 'push', 'pull', 'legs', 'glutes'] as const) {
+        for (const level of LEVELS) {
+          for (const length of [45, 60] as const) {
+            for (const [gym, equipmentIds] of Object.entries(GYMS)) {
+              for (let seed = 0; seed < 2; seed += 1) {
+                const session = swapCircuit({ level, date: DATE, length, equipmentIds, weekIndex: 4, seed, ...DAYS[day], avoidMuscles: gym === 'home' ? ['quads', 'glutes'] : undefined });
+                const lifts = session.strength?.lifts ?? [];
+                if (lifts[0]) lines.add(circuitStrengthIntroLine(style, { name: lifts[0].name, amount: lifts[0].repRange.max, unit: 'reps' }));
+                for (const [at, set] of session.strength?.order ?? []) lines.add(restAnnounceLine(style, { seconds: session.strength!.restSeconds, nextSet: set + 1, nextName: lifts[at]!.name }));
+                for (const item of session.main.movements) for (const scale of CIRCUIT_SCALES) lines.add(circuitNextLine(style, item.scales[scale]));
+              }
+            }
+          }
+        }
+      }
+      for (const line of lines) {
         for (const piece of speechPieces(forSpeech(line), (sentence) => corpus.has(sentence))) assert.ok(corpus.has(piece), `${style}: ${piece} ← ${line}`);
       }
     }

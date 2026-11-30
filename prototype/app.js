@@ -15605,16 +15605,51 @@
     return null;
   }
 
-  /** 오늘 근력 운동이 쓰려던 부위 — 많이 쓰는 부위부터(세트 × 기여도). 서킷이 같은 곳을 쓰게 한다. */
-  function todayFocusMuscles() {
+  /** 부위마다 얼마나 쓰는가 — 종목마다 세트 × 기여도(0.5 넘게 쓰는 부위만) */
+  function muscleWeightsOf(items) {
     var weight = {};
-    state.lifts.forEach(function (lift) {
-      var share = lift.exercise.contribution || {};
+    items.forEach(function (item) {
+      var share = (item.exercise && item.exercise.contribution) || {};
       Object.keys(share).forEach(function (muscle) {
-        if (share[muscle] >= 0.5) weight[muscle] = (weight[muscle] || 0) + share[muscle] * lift.sets.length;
+        if (share[muscle] >= 0.5) weight[muscle] = (weight[muscle] || 0) + share[muscle] * item.sets;
       });
     });
+    return weight;
+  }
+
+  /** 오늘 근력 운동이 부위마다 쓰려던 양(세트 × 기여도) — 서킷이 오늘 부위를 근력 파트 · 앞자리로 쓰게 한다 */
+  function todayFocusWeights() {
+    return muscleWeightsOf(state.lifts.map(function (lift) { return { exercise: lift.exercise, sets: lift.sets.length }; }));
+  }
+
+  /** 오늘 근력 운동이 쓰려던 부위 — 많이 쓰는 부위부터(세트 × 기여도). 서킷이 같은 곳을 쓰게 한다. */
+  function todayFocusMuscles() {
+    var weight = todayFocusWeights();
     return Object.keys(weight).sort(function (a, b) { return weight[b] - weight[a]; });
+  }
+
+  /**
+   * 다음 운동 날(차례상 다음 날)이 주로 쓰는 부위 — 오늘 서킷의 가벼운 자리 · 숨차기 자리가 그곳을 세게 쓰지 않게.
+   * 가장 많이 쓰는 부위의 절반 넘게 쓰는 곳만. 날이 하나뿐이거나(날마다 같은 날) 서킷 위주(다음 날이 서킷일 수 있다)면 비운다.
+   */
+  function nextDayMuscles() {
+    if (!state.program || circuitFocusOn()) return [];
+    var templates = state.program.templates || [];
+    if (templates.length < 2) return [];
+    var next = templates[(scheduledTemplateIndex() + 1) % templates.length];
+    var weight = muscleWeightsOf((next.slots || []).map(function (slot) { return { exercise: index.get(slot.exerciseId), sets: slot.sets || 0 }; }));
+    var top = Math.max.apply(null, [0].concat(Object.keys(weight).map(function (muscle) { return weight[muscle]; })));
+    return Object.keys(weight)
+      .filter(function (muscle) { return top > 0 && weight[muscle] >= top * 0.5; })
+      .sort(function (a, b) { return weight[b] - weight[a]; })
+      .slice(0, 4);
+  }
+
+  /** 오늘 부위 · 다음 날 부위의 짧은 열쇠 — 같은 날 같은 조건이면 같은 서킷을 다시 쓰게 */
+  function swapFocusKey() {
+    var weight = todayFocusWeights();
+    return todayFocusMuscles().slice(0, 6).map(function (muscle) { return muscle + Math.round(weight[muscle] * 10); }).join(',') +
+      '>' + nextDayMuscles().join(',');
   }
 
   /** 오늘 근력 운동 길이 — 서킷도 그만큼(15~50분) */
@@ -15637,7 +15672,7 @@
     var length = circuitLengthToday(day);
     var key = [state.todayDate, day.kind, turn, plan ? [plan.benchmark, plan.format, plan.shape, plan.focus, plan.longChipper, plan.strengthTurn].join(',') : '',
       gym ? gym.id + ':' + gym.equipmentIds.length : '', pain.map(function (p) { return p.joint + p.score; }).join(','),
-      state.lifter.level, length, day.kind === 'swap' ? todayFocusMuscles().slice(0, 4).join(',') : ''].join('|');
+      state.lifter.level, length, day.kind === 'swap' ? swapFocusKey() : ''].join('|');
     if (state.circuitBuilt && state.circuitBuilt.key === key) return state.circuitBuilt.session;
     var input = {
       level: state.lifter.level, date: state.todayDate,
@@ -15648,7 +15683,9 @@
     if (plan && plan.strengthTurn !== undefined) input.strengthTurn = plan.strengthTurn;
     var session;
     if (day.kind === 'swap') {
-      session = E.swapCircuit(Object.assign(input, { focusMuscles: todayFocusMuscles().slice(0, 6), turn: turn }));
+      session = E.swapCircuit(Object.assign(input, {
+        focusMuscles: todayFocusMuscles().slice(0, 6), focusWeights: todayFocusWeights(), avoidMuscles: nextDayMuscles(), turn: turn,
+      }));
     } else if (plan.benchmark && !turn) {
       session = E.buildCircuit(Object.assign(input, { benchmark: plan.benchmark }));
     } else if (turn) {
@@ -15749,6 +15786,22 @@
     ]);
   }
 
+  /**
+   * "오늘 부위: 가슴 위주"(두 곳이면 "가슴 · 등") — 흐름 줄 바로 밑. 줄을 누르면(자세히) 설명 한 줄이 펼쳐진다:
+   * 그 부위는 근력 파트에서 제대로 하고, 서킷에서는 그 부위 동작 사이에 유산소 · 몸통을 넣어 쉬게 한다.
+   */
+  function circuitFocusLine(session) {
+    var head = [
+      el('span', { class: 'circuit-focus-key', text: '오늘 부위' }),
+      el('b', { class: 'circuit-focus-text', text: session.focusLabel }),
+    ];
+    if (!session.focusNote) return el('p', { class: 'circuit-focus circuit-focus-line' }, head);
+    return el('details', { class: 'circuit-focus' }, [
+      el('summary', { class: 'circuit-focus-line' }, head.concat([el('span', { class: 'circuit-focus-more', text: '자세히' })])),
+      el('p', { class: 'hint-line circuit-focus-note', text: session.focusNote }),
+    ]);
+  }
+
   /** 서킷 날의 오늘 화면 — 무엇을 어떻게 하는지 한 장, 아래 "서킷 시작", 그 밑에 되돌리는 글자 링크. */
   function renderCircuitDay() {
     var day = circuitDayToday();
@@ -15783,6 +15836,8 @@
       ' → 본 운동 ' + main.minutes + '분' +
       (session.extra ? ' → ' + session.extra.title + ' ' + session.extra.minutes + '분' : '') +
       ' → 스트레칭 ' + session.cooldownMinutes + '분' }));
+    // 오늘 운동 대신이면 오늘 부위 한 줄 — 누르면 왜 서킷 자리마다 그 부위가 아닌지 한 줄
+    if (day.kind === 'swap' && session.focusLabel) body.push(circuitFocusLine(session));
     var blocks = Boolean(session.strength || session.practice || (session.extra && session.extra.kind !== 'core'));
     if (session.strength) {
       body.push(el('div', { class: 'list-label circuit-strength-label', text: '근력 파트 · ' + session.strength.minutes + '분' }));

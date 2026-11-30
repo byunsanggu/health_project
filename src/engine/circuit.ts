@@ -2,7 +2,8 @@ import { EXERCISES, HEAVY_PULLS, JUMP_MOVES, exerciseById, isUnloaded } from './
 import { demoFor } from './demos.ts';
 import { COMMON_EQUIPMENT_IDS, availableExercises } from './equipment.ts';
 import { screenExercise } from './pain.ts';
-import { MUSCLE_GROUPS } from './muscles.ts';
+import { MUSCLE_GROUPS, MUSCLE_LABELS_KO } from './muscles.ts';
+import { withParticle } from './korean.ts';
 import { cooldownFor, mobilityFor, type CooldownStep, type MobilityStep } from './ptSession.ts';
 import type { CardioMode } from './cardio.ts';
 import type { CoachStyle } from './coach.ts';
@@ -555,6 +556,13 @@ export interface CircuitSession {
   practice?: CircuitPractice | null;
   /** 고급의 긴 목록(25~35분) — 본 운동 + 두 번째 대신 */
   longChipper: boolean;
+  /**
+   * 오늘 근력 운동 대신일 때 오늘 부위 갈래(앞이 주인) — 근력 파트 · 본 운동 앞자리가 이것으로 정해진다. 그 밖에는 없다.
+   * focusLabel은 카드의 "오늘 부위" 한 줄("가슴 위주" · "가슴 · 등"), focusNote는 자세히 안의 설명 한 줄
+   */
+  focusAreas?: CircuitArea[];
+  focusLabel?: string;
+  focusNote?: string;
   targetMuscles: MuscleGroup[];
   /** 근육 키우는 세트로는 세지 않고 피로에만 더할 값(세트분) — 근력 파트는 진짜 세트라 여기 없다 */
   fatigueLoad: number;
@@ -579,6 +587,10 @@ export interface CircuitInput {
   /** 어디를 쓸지 — 오늘 근력 운동 대신 하면 그날 쓰려던 부위(focusMuscles)가 먼저다 */
   focus?: CircuitFocus;
   focusMuscles?: readonly MuscleGroup[];
+  /** 부위마다 오늘 얼마나 쓰려 했나(세트 × 기여도). 없으면 focusMuscles 차례로 어림한다 */
+  focusWeights?: Readonly<Partial<Record<MuscleGroup, number>>>;
+  /** 다음 운동 날이 주로 쓰는 부위 — 오늘 부위가 아니면 본 운동의 가벼운 자리 · 숨차기 자리에서 세게 쓰지 않는다 */
+  avoidMuscles?: readonly MuscleGroup[];
   format?: CircuitFormat;
   shape?: CircuitShape;
   /** 이름 붙은 기본 서킷 — 정하면 방식 · 길이 · 동작이 그 서킷 것으로 고정된다 */
@@ -694,6 +706,191 @@ function slotOrder(input: CircuitInput, count: number): CircuitSlot[] {
   return order.filter((slot, at, all) => all.indexOf(slot) === at);
 }
 
+/* ── 오늘 부위(오늘 근력 운동 대신) ───────────────────── */
+
+/**
+ * 오늘 근력 운동 대신 서킷을 할 때 그날 부위의 갈래 — 가슴(밀기) · 등(당기기) · 어깨(위로 밀기) · 허벅지 앞(무릎 굽히기 ·
+ * 한 발씩) · 엉덩이 · 허벅지 뒤(엉덩이 접기).
+ *
+ * 오늘 부위를 서킷 자리마다 다 채우지 않는다 — 가슴 동작만 도는 서킷은 푸시업이 금방 무너지고 바퀴가 안 돈다. 수업처럼
+ * 근력 파트에서 그 부위를 제대로(진짜 세트) 하고, 본 운동에서는 앞자리 1~2개만 그 부위, 나머지는 겹치지 않는 동작
+ * (유산소 기계 · 몸통 · 다른 부위 가볍게)이라 그 부위가 동작 사이에 쉰다.
+ */
+export type CircuitArea = 'chest' | 'back' | 'shoulders' | 'quads' | 'hinge';
+
+/** 점수가 같으면 이 차례 */
+const AREA_ORDER: readonly CircuitArea[] = ['chest', 'back', 'quads', 'hinge', 'shoulders'];
+
+/**
+ * 근육 → 갈래 몫. 어깨는 가슴 · 등 운동에서도 늘 같이 쓰여(벤치의 어깨 앞, 옆으로 들기) 반만 센다 — 상체 날이
+ * "가슴 · 어깨"가 아니라 "가슴 · 등"이 되게. 엉덩이는 스쿼트에서도 쓰여 반만. 팔 · 종아리 · 어깨 뒤는 그 자체로 갈래가
+ * 없어 가까운 갈래에 조금만(팔만 하는 날에나 뜻이 있다).
+ */
+const AREA_SHARE: Readonly<Partial<Record<MuscleGroup, readonly (readonly [CircuitArea, number])[]>>> = {
+  chest: [['chest', 1]],
+  back: [['back', 1]],
+  frontDelt: [['shoulders', 0.5]],
+  sideDelt: [['shoulders', 0.5]],
+  rearDelt: [['back', 0.3]],
+  traps: [['back', 0.3]],
+  triceps: [['chest', 0.3]],
+  biceps: [['back', 0.3]],
+  forearms: [['back', 0.2]],
+  quads: [['quads', 1]],
+  calves: [['quads', 0.3]],
+  hamstrings: [['hinge', 1]],
+  glutes: [['hinge', 0.5]],
+};
+
+/** 둘째 갈래가 첫째의 이만큼은 되어야 두 곳을 하는 날(상체 날의 가슴 · 등) — 아니면 한 곳만 하는 날(가슴 날) */
+const SECOND_AREA_SHARE = 0.5;
+
+/** 화면에 쓰는 갈래 이름 — 쉬운 말 */
+export const CIRCUIT_AREA_LABELS_KO: Readonly<Record<CircuitArea, string>> = {
+  chest: '가슴', back: '등', shoulders: '어깨', quads: '허벅지 앞', hinge: '엉덩이 · 허벅지 뒤',
+};
+
+/** 본 운동 앞자리 — 한 곳만 하는 날은 둘 다(허벅지 앞은 무릎 굽히기 + 한 발씩), 두 곳이면 갈래마다 첫째 */
+const AREA_SLOTS: Readonly<Record<CircuitArea, readonly [CircuitSlot, CircuitSlot]>> = {
+  chest: ['push', 'push'], back: ['pull', 'pull'], shoulders: ['press', 'press'], quads: ['squat', 'lunge'], hinge: ['hinge', 'hinge'],
+};
+
+/** 그 갈래가 주로 쓰는 근육 — 본 운동의 다른 자리(숨차기 · 몸통 · 가벼운 자리)가 이 근육을 또 세게 쓰지 않게 */
+const AREA_MUSCLES: Readonly<Record<CircuitArea, readonly MuscleGroup[]>> = {
+  chest: ['chest', 'frontDelt', 'triceps'],
+  back: ['back', 'biceps', 'rearDelt'],
+  shoulders: ['frontDelt', 'sideDelt', 'triceps'],
+  quads: ['quads'],
+  hinge: ['hamstrings', 'glutes'],
+};
+
+/** 가벼운 자리 후보 — 앞에서부터. 가슴 · 어깨 날은 다리를, 하체 날은 상체를 가볍게 */
+const LIGHT_SLOTS: Readonly<Record<CircuitArea, readonly CircuitSlot[]>> = {
+  chest: ['squat', 'hinge', 'lunge', 'pull'],
+  shoulders: ['squat', 'hinge', 'lunge', 'pull'],
+  back: ['squat', 'lunge', 'push', 'hinge'],
+  quads: ['pull', 'push', 'press'],
+  hinge: ['pull', 'push', 'press'],
+};
+
+/** 자리마다 주로 쓰는 근육 — 가벼운 자리가 오늘 부위 · 다음 운동 날 부위와 겹치는지 볼 때 */
+const SLOT_MUSCLES: Readonly<Record<CircuitSlot, readonly MuscleGroup[]>> = {
+  squat: ['quads', 'glutes'], lunge: ['quads', 'glutes', 'hamstrings'], hinge: ['hamstrings', 'glutes'],
+  push: ['chest', 'triceps', 'frontDelt'], press: ['frontDelt', 'sideDelt', 'triceps'], pull: ['back', 'biceps', 'rearDelt'],
+  core: ['abs'], engine: [],
+};
+
+/** 가벼운 자리의 동작 — 맨몸 · 가벼운 것부터. 쓸 것이 없으면 그 자리의 보통 동작 */
+const LIGHT_MOVES: Readonly<Partial<Record<CircuitSlot, readonly string[]>>> = {
+  squat: ['bodyweight-squat', 'dumbbell-sumo-squat', 'goblet-squat'],
+  lunge: ['bodyweight-reverse-lunge', 'step-up', 'dumbbell-reverse-lunge'],
+  hinge: ['glute-bridge', 'dumbbell-hip-thrust', 'back-extension'],
+  push: ['incline-push-up', 'knee-push-up', 'push-up', 'dumbbell-floor-press'],
+  press: ['seated-dumbbell-press', 'machine-shoulder-press', 'standing-dumbbell-press'],
+  pull: ['band-row', 'trx-row', 'one-arm-dumbbell-row', 'seated-cable-row', 'inverted-row'],
+};
+
+/** 가벼운 자리는 분량을 이만큼 — 오늘 부위가 쉬는 동안 몸만 데운다. 덧붙임은 화면 글(말하지 않는다) */
+const LIGHT_FACTOR = 0.8;
+export const LIGHT_NOTE_KO = '가볍게';
+
+/**
+ * 오늘 부위 갈래 — 근육마다 오늘 쓰려던 양(focusWeights, 없으면 focusMuscles 차례로 어림)을 갈래로 모아, 가장 큰 것과
+ * (그 절반은 넘는) 둘째. 오늘 부위를 모르면(부위를 안 줬거나 기본 서킷) 빈 목록 — 그때는 예전 방식 그대로다.
+ */
+export function circuitFocusAreas(input: Pick<CircuitInput, 'focusMuscles' | 'focusWeights' | 'benchmark'>): CircuitArea[] {
+  const muscles = input.benchmark ? [] : input.focusMuscles ?? [];
+  if (muscles.length === 0) return [];
+  const weights = input.focusWeights;
+  const score = new Map<CircuitArea, number>();
+  muscles.forEach((muscle, at) => {
+    const weight = weights ? Math.max(0, weights[muscle] ?? 0) : 1 / (1 + at * 0.5);
+    for (const [area, share] of AREA_SHARE[muscle] ?? []) score.set(area, (score.get(area) ?? 0) + weight * share);
+  });
+  const ranked = [...score.entries()]
+    .filter(([, value]) => value > 0)
+    .sort((a, b) => b[1] - a[1] || AREA_ORDER.indexOf(a[0]) - AREA_ORDER.indexOf(b[0]));
+  const [lead, second] = ranked;
+  if (!lead) return [];
+  return second && second[1] >= lead[1] * SECOND_AREA_SHARE ? [lead[0], second[0]] : [lead[0]];
+}
+
+/** 카드의 "오늘 부위" — 한 곳이면 "가슴 위주", 두 곳이면 "가슴 · 등", 허벅지 앞 + 엉덩이면 "하체 위주" */
+export function circuitFocusLabel(areas: readonly CircuitArea[]): string {
+  if (areas.length === 0) return '';
+  if (areas.includes('quads') && areas.includes('hinge')) return '하체 위주';
+  if (areas.length === 1) return `${CIRCUIT_AREA_LABELS_KO[areas[0]!]} 위주`;
+  // 두 곳일 때 엉덩이 · 허벅지 뒤는 "엉덩이"로 줄인다 — 가운뎃점이 겹쳐 세 곳처럼 읽히지 않게
+  return areas.slice(0, 2).map((area) => (area === 'hinge' ? '엉덩이' : CIRCUIT_AREA_LABELS_KO[area])).join(' · ');
+}
+
+/** 갈래 이름(설명 글 안) — "가슴" · "가슴 · 등" · "하체" */
+function areaWords(areas: readonly CircuitArea[]): string {
+  return circuitFocusLabel(areas).replace(/ 위주$/, '');
+}
+
+/** 다음 운동 날 부위 — 오늘 부위가 아닌 것만(오늘 부위가 먼저다) */
+function avoidOf(input: Pick<CircuitInput, 'avoidMuscles'>, areas: readonly CircuitArea[]): Set<MuscleGroup> {
+  const lead = new Set(areas.flatMap((area) => AREA_MUSCLES[area]));
+  return new Set((input.avoidMuscles ?? []).filter((muscle) => !lead.has(muscle)));
+}
+
+/** 자세히 안의 설명 한 줄 — 왜 서킷 자리마다 오늘 부위가 아닌지 */
+function focusNoteFor(areas: readonly CircuitArea[], withStrength: boolean, inMain: boolean, light: boolean, avoid: ReadonlySet<MuscleGroup>): string {
+  const words = areaWords(areas);
+  const parts = [!withStrength
+    ? `서킷에서 ${words} 동작을 앞에 두고, 그 사이에 유산소 · 몸통을 넣어 쉬게 합니다.`
+    : inMain
+      ? `${withParticle(words, '은/는')} 근력 파트에서 제대로 하고, 서킷에서는 ${words} 동작 사이에 유산소 · 몸통을 넣어 쉬게 합니다.`
+      // 기구 · 아픈 곳으로 서킷에 그 부위 동작이 없을 때
+      : `${withParticle(words, '은/는')} 근력 파트에서 제대로 하고, 서킷은 유산소 · 몸통 위주로 합니다.`];
+  if (light) parts.push('다른 부위는 가볍게 합니다.');
+  const next = MUSCLE_GROUPS.filter((muscle) => avoid.has(muscle) && muscle !== 'calves' && muscle !== 'abs' && muscle !== 'forearms').slice(0, 2);
+  if (next.length) parts.push(`다음 운동 날 쓸 ${withParticle(next.map((muscle) => MUSCLE_LABELS_KO[muscle]).join(' · '), '은/는')} 세게 쓰지 않습니다.`);
+  return parts.join(' ');
+}
+
+/** 본 운동의 한 자리 — lead는 오늘 부위, light는 다른 부위 가볍게 */
+interface SlotEntry {
+  slot: CircuitSlot;
+  role?: 'lead' | 'light';
+}
+
+/**
+ * 오늘 부위가 있는 날의 자리 차례 — 앞자리 1~2개(동작 넷부터 둘)가 오늘 부위, 그다음 숨차기(유산소 기계 · 맨몸) →
+ * 몸통 → 겹치지 않는 다른 부위 가볍게. 다음 운동 날 부위는 가벼운 자리로도 쓰지 않는다(다 겹치면 그 자리 대신 숨차기 ·
+ * 몸통을 하나 더). 뒤쪽은 자리를 못 채웠을 때의 예비다.
+ */
+function focusSlots(areas: readonly CircuitArea[], count: number, avoid: ReadonlySet<MuscleGroup>): SlotEntry[] {
+  const leadSlots = areas.length >= 2 ? [AREA_SLOTS[areas[0]!][0], AREA_SLOTS[areas[1]!][0]] : [...AREA_SLOTS[areas[0]!]];
+  const leadCount = count >= 4 ? 2 : 1;
+  const leadMuscles = new Set(areas.flatMap((area) => AREA_MUSCLES[area]));
+  const light = [...new Set(areas.flatMap((area) => LIGHT_SLOTS[area]))]
+    .filter((slot) => !SLOT_MUSCLES[slot].some((muscle) => leadMuscles.has(muscle) || avoid.has(muscle)));
+  return [
+    ...leadSlots.slice(0, leadCount).map((slot): SlotEntry => ({ slot, role: 'lead' })),
+    { slot: 'engine' }, { slot: 'core' },
+    ...light.map((slot): SlotEntry => ({ slot, role: 'light' })),
+    { slot: 'engine' }, { slot: 'core' },
+    ...leadSlots.slice(leadCount).map((slot): SlotEntry => ({ slot, role: 'lead' })),
+  ];
+}
+
+/** 같은 동작을 쉽게 · 어렵게 바꾼 것인가(푸시업 · 무릎 푸시업) — 오늘 부위의 둘째 동작으로 고르지 않는다 */
+function sameMove(a: string, b: string): boolean {
+  return a === b || Boolean(EASIER[a]?.includes(b) || HARDER[a]?.includes(b) || EASIER[b]?.includes(a) || HARDER[b]?.includes(a));
+}
+
+/**
+ * 오늘 부위 동작 둘을 떼어 놓는다 — 첫째, 다른 자리 하나, 둘째, 나머지. 같은 부위가 연달아 오지 않아 그 사이에 쉰다.
+ */
+function spreadLeads(picked: readonly Picked[]): Picked[] {
+  const leads = picked.filter((pick) => pick.role === 'lead');
+  const rest = picked.filter((pick) => pick.role !== 'lead');
+  if (leads.length < 2) return [...leads, ...rest];
+  return [leads[0]!, ...rest.slice(0, 1), leads[1]!, ...rest.slice(1), ...leads.slice(2)];
+}
+
 function moveCount(main: { format: CircuitFormat; shape: CircuitShape; minutes: number }): number {
   if (main.shape === 'chipper') return 5;
   if (main.shape === 'ladder') return main.minutes >= 14 ? 3 : 2;
@@ -772,6 +969,8 @@ interface Picked {
   slot: CircuitSlot;
   exercise?: Exercise;
   cardio?: CircuitCardio;
+  /** 오늘 부위가 있는 날 — 오늘 부위 자리(lead) · 다른 부위 가볍게(light) */
+  role?: 'lead' | 'light';
 }
 
 function pickedId(pick: Picked): string {
@@ -781,19 +980,30 @@ function pickedId(pick: Picked): string {
 /**
  * 자리마다 동작 하나씩. cardio를 주면 숨차기 자리(engine)에 유산소 동작이 맨몸 동작보다 앞에 선다 — 그래도
  * 날마다(seed) 돌아가며 고르니 늘 유산소인 것은 아니다. 기본 서킷은 cardio 없이 부른다(구성이 늘 같게).
+ *
+ * 오늘 부위가 있는 날(오늘 근력 운동 대신)은 focusSlots 차례로 — 오늘 부위 동작은 한 바퀴에 둘까지, 둘째는 첫째와 다른
+ * 동작(푸시업 다음 무릎 푸시업은 안 된다). 숨차기 · 몸통 · 가벼운 자리는 오늘 부위 · 다음 운동 날 부위를 세게 쓰지 않는
+ * 동작부터 고르고, 오늘 부위 동작 둘은 떼어 놓는다.
  */
 function pickMovements(input: CircuitInput, pool: Pool, count: number, cardio: readonly CircuitCardio[] = []): Picked[] {
   const seed = input.benchmark ? 0 : Math.abs(Math.trunc(input.seed ?? 0));
+  const areas = circuitFocusAreas(input);
+  const leadMuscles = new Set<MuscleGroup>(areas.flatMap((area) => AREA_MUSCLES[area]));
+  const avoid = avoidOf(input, areas);
+  const entries: SlotEntry[] = areas.length ? focusSlots(areas, count, avoid) : slotOrder(input, count).map((slot) => ({ slot }));
   const picked: Picked[] = [];
   const used = new Set<string>();
   const usedPrimary = new Map<MuscleGroup, number>();
-  for (const [at, slot] of slotOrder(input, count).entries()) {
+  for (const [at, { slot, role }] of entries.entries()) {
     if (picked.length >= count) break;
     const engine = slot === 'engine';
     const bodyCardio = engine ? cardio.filter((item) => !item.equipmentId).map((item) => CARDIO_PREFIX + item.id) : [];
     const options = [...bodyCardio, ...SLOT_MOVES[slot].filter((id) => pool.ok(id))].filter((id) => !used.has(id));
     const turn = options.length ? (seed + at * 7) % options.length : 0;
     let ordered = [...options.slice(turn), ...options.slice(0, turn)];
+    // 가벼운 자리는 맨몸 · 가벼운 동작부터(없으면 그 자리의 보통 동작)
+    const light = role === 'light' ? (LIGHT_MOVES[slot] ?? []).filter((id) => pool.ok(id) && !used.has(id)) : [];
+    if (light.length) ordered = [...light, ...ordered.filter((id) => !light.includes(id))];
     // 등록한 유산소 기계가 있으면 숨차기 자리 셋 중 둘은 기계부터(로잉 · 자전거 · 달리기 · 계단) — 수업처럼 자주 들어간다
     const machines = engine ? cardio.filter((item) => item.equipmentId).map((item) => CARDIO_PREFIX + item.id).filter((id) => !used.has(id)) : [];
     if (machines.length) {
@@ -803,23 +1013,30 @@ function pickMovements(input: CircuitInput, pool: Pool, count: number, cardio: r
     }
     if (ordered.length === 0) continue;
     const taken = new Set(picked.map(stationary).filter(Boolean));
-    const choice = ordered
-      .map((id): Picked => (id.startsWith(CARDIO_PREFIX) ? { slot, cardio: circuitCardioById(id)! } : { slot, exercise: pool.get(id)! }))
-      .find((pick) => {
-        const kind = stationary(pick);
-        if (kind && taken.has(kind)) return false;
-        if (!pick.exercise) return true;
-        const primary = primaryOf(pick.exercise);
-        // 같은 부위가 셋째로 오지 않게 — 한 바퀴가 한 근육만 태우면 바퀴가 안 돈다
-        return !primary || (usedPrimary.get(primary) ?? 0) < 2;
-      });
-    if (!choice) continue;
+    const leadIds = picked.filter((pick) => pick.role === 'lead' && pick.exercise).map((pick) => pick.exercise!.id);
+    const fits = (pick: Picked, strict: boolean): boolean => {
+      const kind = stationary(pick);
+      if (kind && taken.has(kind)) return false;
+      if (!pick.exercise) return true;
+      const primary = primaryOf(pick.exercise);
+      // 같은 부위가 셋째로 오지 않게 — 한 바퀴가 한 근육만 태우면 바퀴가 안 돈다
+      if (primary && (usedPrimary.get(primary) ?? 0) >= 2) return false;
+      if (role === 'lead') return !leadIds.some((id) => sameMove(id, pick.exercise!.id));
+      // 오늘 부위가 있는 날의 다른 자리 — 오늘 부위 · 다음 운동 날 부위를 세게(기여 0.5 이상) 쓰지 않는 동작부터
+      if (!strict || areas.length === 0) return true;
+      return !Object.entries(pick.exercise.contribution)
+        .some(([muscle, share]) => (share ?? 0) >= 0.5 && (leadMuscles.has(muscle as MuscleGroup) || avoid.has(muscle as MuscleGroup)));
+    };
+    const candidates = ordered.map((id): Picked => (id.startsWith(CARDIO_PREFIX) ? { slot, cardio: circuitCardioById(id)! } : { slot, exercise: pool.get(id)! }));
+    const found = candidates.find((pick) => fits(pick, true)) ?? candidates.find((pick) => fits(pick, false));
+    if (!found) continue;
+    const choice: Picked = role ? { ...found, role } : found;
     picked.push(choice);
     used.add(pickedId(choice));
     const primary = choice.exercise ? primaryOf(choice.exercise) : undefined;
     if (primary) usedPrimary.set(primary, (usedPrimary.get(primary) ?? 0) + 1);
   }
-  return picked;
+  return areas.length ? spreadLeads(picked) : picked;
 }
 
 /** 하고 쉬기의 운동 · 쉬기 초 — 20초/10초는 고급 이상만, 초보는 30초/30초에서 시작한다. */
@@ -1031,17 +1248,15 @@ function liftSetSeconds(lift: Pick<CircuitLift, 'repRange' | 'note'>): number {
   return lift.repRange.max * 3 * sides + 15;
 }
 
-/**
- * 근력 파트를 짠다. 자리 차례(strengthTurn · seed)대로 동작을 고르고, 그 자리에 쓸 것이 없으면 같은 갈래(하체 ·
- * 상체)의 다른 자리에서. 본 운동에 이미 있는 동작(avoid)은 다른 것이 있으면 피한다. 세트 수는 정해진 길이에
- * 들어오게 줄인다(2세트 밑으로는 안 내린다). 쓸 동작이 하나도 없으면 null.
- */
-function planStrength(input: CircuitInput, pool: Pool, layout: 'mid' | 'long', avoid: ReadonlySet<string>): CircuitStrength | null {
-  const tier = tierOf(input.level);
-  const dose = STRENGTH_DOSE[tier];
+interface StrengthPick {
+  id: string;
+  pattern: StrengthPattern;
+}
+
+/** 한 주 차례(strengthTurn · seed)대로 — 그 자리에 쓸 것이 없으면 같은 갈래(하체 · 상체)의 다른 자리에서 */
+function turnLifts(input: CircuitInput, tier: Tier, pool: Pool, want: number, avoid: ReadonlySet<string>): StrengthPick[] {
   const turn = Math.abs(Math.trunc(input.strengthTurn ?? input.seed ?? 0)) % STRENGTH_TURNS.length;
-  const want = layout === 'long' && tier === 'beginner' ? 3 : 2;
-  const lifts: CircuitLift[] = [];
+  const picks: StrengthPick[] = [];
   const usedIds = new Set<string>();
   const usedPatterns = new Set<StrengthPattern>();
   for (const pattern of STRENGTH_TURNS[turn]!.slice(0, want)) {
@@ -1051,17 +1266,172 @@ function planStrength(input: CircuitInput, pool: Pool, layout: 'mid' | 'long', a
       const list = (tier === 'beginner' ? STRENGTH_MOVES[at].beginner : STRENGTH_MOVES[at].all).filter((id) => pool.ok(id) && !usedIds.has(id));
       const id = list.find((candidate) => !avoid.has(candidate)) ?? list[0];
       if (!id) continue;
-      const exercise = pool.get(id)!;
-      lifts.push({
-        exerciseId: id, name: exercise.name, pattern: at, sets: dose.sets,
-        repRange: { ...dose.repRange }, targetRir: dose.targetRir,
-        note: exercise.unilateral ? '한쪽씩' : undefined,
-      });
+      picks.push({ id, pattern: at });
       usedIds.add(id);
       usedPatterns.add(at);
       break;
     }
   }
+  return picks;
+}
+
+type StrengthList = { readonly all: readonly string[]; readonly beginner: readonly string[] };
+
+/**
+ * 오늘 근력 운동 대신일 때 근력 파트 — 갈래마다 첫 동작(first)과 둘째 동작(second: 다른 각도 · 다른 동작). 앞에 있을수록
+ * 먼저, 초보는 따로(기계 · 벽 · 무릎 푸시업부터). 바벨 · 스미스는 넣지 않는다(서킷 수업에서 랙을 차지하지 않는다).
+ *   · 가슴: 덤벨 벤치 · 머신 체스트 프레스 · 덤벨 플로어 프레스 · 푸시업(단계 · 기구에 따라) + 기울인 프레스 · 푸시업
+ *   · 등: 로우 + 위에서 당기기   · 어깨: 덤벨 · 기계 프레스   · 허벅지 앞: 스쿼트 + 런지   · 엉덩이 · 허벅지 뒤: 접기 + 들기
+ */
+const AREA_STRENGTH: Readonly<Record<CircuitArea, { patterns: readonly [StrengthPattern, StrengthPattern]; first: StrengthList; second: StrengthList }>> = {
+  chest: {
+    patterns: ['push', 'push'],
+    first: {
+      all: ['dumbbell-bench-press', 'machine-chest-press', 'dumbbell-floor-press', 'push-up', 'knee-push-up', 'incline-push-up'],
+      beginner: ['machine-chest-press', 'dumbbell-bench-press', 'dumbbell-floor-press', 'incline-push-up', 'knee-push-up'],
+    },
+    second: {
+      all: ['incline-dumbbell-press', 'machine-incline-chest-press', 'push-up', 'trx-chest-press', 'machine-chest-press', 'dumbbell-floor-press', 'knee-push-up', 'incline-push-up'],
+      beginner: ['machine-incline-chest-press', 'incline-push-up', 'knee-push-up', 'trx-chest-press', 'dumbbell-floor-press'],
+    },
+  },
+  back: {
+    patterns: ['pull', 'pull'],
+    first: {
+      all: ['one-arm-dumbbell-row', 'seated-cable-row', 'chest-supported-row', 'machine-high-row', 'dumbbell-bent-over-row', 'inverted-row', 'trx-row', 'band-row'],
+      beginner: ['seated-cable-row', 'chest-supported-row', 'machine-high-row', 'one-arm-dumbbell-row', 'trx-row', 'band-row'],
+    },
+    second: {
+      all: ['lat-pulldown', 'neutral-grip-pulldown', 'assisted-pull-up', 'inverted-row', 'trx-row', 'pull-up', 'band-row'],
+      beginner: ['lat-pulldown', 'neutral-grip-pulldown', 'assisted-pull-up', 'trx-row', 'band-row'],
+    },
+  },
+  shoulders: {
+    patterns: ['press', 'press'],
+    first: {
+      all: ['seated-dumbbell-press', 'machine-shoulder-press', 'standing-dumbbell-press', 'arnold-press'],
+      beginner: ['machine-shoulder-press', 'seated-dumbbell-press'],
+    },
+    second: {
+      all: ['machine-shoulder-press', 'arnold-press', 'standing-dumbbell-press', 'pike-push-up', 'seated-dumbbell-press'],
+      beginner: ['seated-dumbbell-press', 'machine-shoulder-press'],
+    },
+  },
+  quads: { patterns: ['squat', 'lunge'], first: STRENGTH_MOVES.squat, second: STRENGTH_MOVES.lunge },
+  hinge: {
+    patterns: ['hinge', 'hinge'],
+    first: {
+      all: ['dumbbell-romanian-deadlift', 'cable-pull-through', 'back-extension', 'dumbbell-hip-thrust', 'machine-hip-thrust', 'glute-bridge'],
+      beginner: ['cable-pull-through', 'dumbbell-hip-thrust', 'machine-hip-thrust', 'glute-bridge'],
+    },
+    second: {
+      all: ['dumbbell-hip-thrust', 'machine-hip-thrust', 'glute-bridge', 'cable-pull-through', 'back-extension'],
+      beginner: ['dumbbell-hip-thrust', 'machine-hip-thrust', 'glute-bridge', 'cable-pull-through'],
+    },
+  },
+};
+
+/**
+ * 근력 동작의 각도 · 동작 묶음 — 한 부위만 하는 날 둘째 동작은 첫째와 다른 묶음부터(평평한 프레스 + 기울인 프레스,
+ * 프레스 + 푸시업, 로우 + 위에서 당기기). 없는 동작은 그 자체가 한 묶음이다.
+ */
+const STRENGTH_FAMILY: Readonly<Record<string, string>> = {
+  'dumbbell-bench-press': 'flat', 'machine-chest-press': 'flat', 'dumbbell-floor-press': 'flat',
+  'incline-dumbbell-press': 'incline', 'machine-incline-chest-press': 'incline',
+  'push-up': 'pushup', 'knee-push-up': 'pushup', 'incline-push-up': 'pushup', 'trx-chest-press': 'pushup',
+  'one-arm-dumbbell-row': 'row', 'seated-cable-row': 'row', 'chest-supported-row': 'row', 'machine-high-row': 'row',
+  'dumbbell-bent-over-row': 'row', 'inverted-row': 'row', 'trx-row': 'row', 'band-row': 'row',
+  'lat-pulldown': 'vertical', 'neutral-grip-pulldown': 'vertical', 'assisted-pull-up': 'vertical', 'pull-up': 'vertical',
+  'seated-dumbbell-press': 'dbpress', 'standing-dumbbell-press': 'dbpress',
+  'dumbbell-romanian-deadlift': 'hipHinge', 'cable-pull-through': 'hipHinge', 'back-extension': 'hipHinge',
+  'dumbbell-hip-thrust': 'bridge', 'machine-hip-thrust': 'bridge', 'glute-bridge': 'bridge',
+};
+
+/** 같은 동작을 무게 · 높이만 바꾼 묶음 — 다른 것이 없어도 둘째 동작으로 고르지 않는다(푸시업 + 무릎 푸시업) */
+const SAME_MOVE_FAMILIES = new Set(['pushup', 'dbpress', 'bridge']);
+
+function familyOf(id: string): string {
+  return STRENGTH_FAMILY[id] ?? id;
+}
+
+/** 한 부위만 하는 날 · 그 부위 동작이 모자랄 때 채우는 자리 — 오늘 부위와 맞서지 않는 곳부터 */
+const AREA_COMPLEMENT: Readonly<Record<CircuitArea, readonly StrengthPattern[]>> = {
+  chest: ['pull', 'squat', 'hinge', 'lunge'],
+  shoulders: ['pull', 'squat', 'hinge', 'lunge'],
+  back: ['push', 'squat', 'lunge', 'hinge'],
+  quads: ['hinge', 'pull', 'push'],
+  hinge: ['squat', 'pull', 'push'],
+};
+
+/**
+ * 오늘 부위로 근력 파트 동작을 고른다 — 두 곳을 하는 날(상체 날의 가슴 · 등)은 갈래마다 하나, 한 곳만 하는 날(가슴 날)은
+ * 그 부위를 다른 각도 · 다른 동작으로 둘. 초보 60분은 하나 더(두 곳이면 첫째 갈래 둘째 동작, 한 곳이면 맞서지 않는 곳).
+ * 기구 · 아픈 곳 · 단계로 그 부위 동작이 없으면 맞서지 않는 다른 자리로 채운다. 본 운동에 이미 있는 동작(avoid)은
+ * 다른 것이 있으면 피한다.
+ */
+function focusLifts(tier: Tier, pool: Pool, areas: readonly CircuitArea[], want: number, avoid: ReadonlySet<string>): StrengthPick[] {
+  const picks: (StrengthPick & { area?: CircuitArea })[] = [];
+  const listOf = (list: StrengthList, pattern: StrengthPattern): StrengthPick[] =>
+    (tier === 'beginner' ? list.beginner : list.all)
+      .filter((id) => pool.ok(id) && !picks.some((pick) => pick.id === id))
+      .map((id) => ({ id, pattern }));
+  // 본 운동에 있는 동작은 피하되, 피해서 고른 것이 같은 동작의 쉬운 판이면(푸시업 대신 무릎 푸시업) 겹쳐도 원래 것 —
+  // 근력 파트는 그 부위를 제대로 하는 자리다
+  const take = (list: readonly StrengthPick[]): StrengthPick | undefined => {
+    for (const [at, pick] of list.entries()) {
+      if (avoid.has(pick.id)) continue;
+      const harder = list.slice(0, at).find((other) => EASIER[other.id]?.includes(pick.id));
+      return harder ?? pick;
+    }
+    return list[0];
+  };
+  const addArea = (area: CircuitArea): void => {
+    const spec = AREA_STRENGTH[area];
+    const mine = picks.filter((pick) => pick.area === area).map((pick) => pick.id);
+    const ordered = mine.length === 0
+      ? [...listOf(spec.first, spec.patterns[0]), ...listOf(spec.second, spec.patterns[1])]
+      : [...listOf(spec.second, spec.patterns[1]), ...listOf(spec.first, spec.patterns[0])];
+    const fresh = ordered.filter((pick, at) => ordered.findIndex((other) => other.id === pick.id) === at);
+    // 같은 부위 둘째 동작은 다른 각도 · 다른 동작부터, 없으면 같은 묶음이라도(같은 동작을 무게만 바꾼 것은 빼고)
+    const other = fresh.filter((pick) => mine.every((id) => familyOf(id) !== familyOf(pick.id)));
+    const allowed = fresh.filter((pick) => mine.every((id) => !(familyOf(id) === familyOf(pick.id) && SAME_MOVE_FAMILIES.has(familyOf(id)))));
+    const pick = take(other) ?? take(allowed);
+    if (pick) picks.push({ ...pick, area });
+  };
+  const plan = areas.length >= 2 ? [areas[0]!, areas[1]!, areas[0]!] : [areas[0]!, areas[0]!];
+  for (const area of plan) {
+    if (picks.length >= want) break;
+    addArea(area);
+  }
+  for (const pattern of AREA_COMPLEMENT[areas[0]!]) {
+    if (picks.length >= want) break;
+    if (picks.some((pick) => pick.pattern === pattern)) continue;
+    const pick = take(listOf(STRENGTH_MOVES[pattern], pattern));
+    if (pick) picks.push(pick);
+  }
+  return picks.map(({ id, pattern }) => ({ id, pattern }));
+}
+
+/**
+ * 근력 파트를 짠다. 오늘 근력 운동 대신이면(오늘 부위가 있으면) 그 부위로(focusLifts), 아니면 자리 차례(strengthTurn ·
+ * seed)대로(turnLifts). 본 운동에 이미 있는 동작(avoid)은 다른 것이 있으면 피한다. 세트 수는 정해진 길이에
+ * 들어오게 줄인다(2세트 밑으로는 안 내린다). 쓸 동작이 하나도 없으면 null.
+ */
+function planStrength(input: CircuitInput, pool: Pool, layout: 'mid' | 'long', avoid: ReadonlySet<string>): CircuitStrength | null {
+  const tier = tierOf(input.level);
+  const dose = STRENGTH_DOSE[tier];
+  const want = layout === 'long' && tier === 'beginner' ? 3 : 2;
+  const areas = circuitFocusAreas(input);
+  // 오늘 근력 운동 대신이면 오늘 부위로, 서킷 날(계획)이면 한 주 차례대로
+  const picks = areas.length ? focusLifts(tier, pool, areas, want, avoid) : turnLifts(input, tier, pool, want, avoid);
+  const lifts: CircuitLift[] = picks.map(({ id, pattern }) => {
+    const exercise = pool.get(id)!;
+    return {
+      exerciseId: id, name: exercise.name, pattern, sets: dose.sets,
+      repRange: { ...dose.repRange }, targetRir: dose.targetRir,
+      note: exercise.unilateral ? '한쪽씩' : undefined,
+    };
+  });
   if (lifts.length === 0) return null;
   const [low, high] = STRENGTH_WINDOW[layout];
   const perRound = lifts.reduce((sum, lift) => sum + liftSetSeconds(lift) + STRENGTH_REST_SECONDS, 0);
@@ -1327,6 +1697,8 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
 
   const count = longChipper ? 6 : moveCount({ format, shape, minutes });
   const picks = pickMovements({ ...input, focus: input.focus ?? 'full', focusMuscles: benchmark ? [] : input.focusMuscles }, pool, count, cardio);
+  // 오늘 근력 운동 대신이면 오늘 부위 갈래 — 근력 파트 · 본 운동 앞자리 · 카드의 "오늘 부위"
+  const areas = circuitFocusAreas({ ...input, benchmark });
   if (longChipper) {
     // 긴 목록은 유산소로 시작한다(기계가 있으면 기계) — 목록 안에 이미 있는 것은 빼고
     const taken = new Set(picks.map(pickedId));
@@ -1339,7 +1711,14 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   let movements: CircuitMovement[] = picks.map((pick) => {
     const scales = pick.cardio
       ? cardioScales(pick.cardio, level, cardioFactor, cardio)
-      : scalesFor(pick.exercise!, pick.slot, level, pool, factor);
+      : scalesFor(pick.exercise!, pick.slot, level, pool, pick.role === 'light' ? factor * LIGHT_FACTOR : factor);
+    if (pick.role === 'light' && !pick.cardio) {
+      // 다른 부위 가볍게 — 화면에 "가볍게"를 붙인다(기본 · 쉽게만. 어렵게는 스스로 고른 것이다)
+      for (const scale of ['easy', 'base'] as const) {
+        const move = scales[scale];
+        scales[scale] = { ...move, note: [move.note, LIGHT_NOTE_KO].filter(Boolean).join(' · ') };
+      }
+    }
     if (shape === 'chipper') {
       for (const scale of CIRCUIT_SCALES) {
         const move = scales[scale];
@@ -1462,6 +1841,10 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   if (totalMinutes > budget) notes.push(`시간이 짧아 본 운동을 가장 짧은 ${minutes}분으로 잡았습니다.`);
 
   const extraFatigue = !extra ? 0 : extra.kind === 'cardio' ? extra.minutes * 0.15 : extra.kind === 'piece' ? extra.minutes * 0.3 : extra.minutes * 0.2;
+  // 카드의 "오늘 부위"는 그 부위 동작이 실제로 있는 갈래만 — 기구 · 아픈 곳으로 하나도 없으면 말하지 않는다
+  const inStrength = (area: CircuitArea) => (strength?.lifts ?? []).some((lift) => AREA_STRENGTH[area].patterns.includes(lift.pattern));
+  const covered = areas.filter((area) => inStrength(area) || picks.some((pick) => pick.role === 'lead' && AREA_SLOTS[area].includes(pick.slot)));
+  const coveredByStrength = covered.length > 0 && covered.every(inStrength);
   const session: CircuitSession = {
     name: benchmark ? benchmarkName(benchmark) : longChipper ? '오늘의 긴 서킷' : '오늘의 서킷',
     benchmark,
@@ -1478,6 +1861,11 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
     strength,
     practice,
     longChipper,
+    ...(areas.length ? { focusAreas: areas } : {}),
+    ...(covered.length ? {
+      focusLabel: circuitFocusLabel(covered),
+      focusNote: focusNoteFor(covered, coveredByStrength, picks.some((pick) => pick.role === 'lead'), picks.some((pick) => pick.role === 'light'), avoidOf(input, areas)),
+    } : {}),
     targetMuscles,
     // 긴 목록은 너무 숨차지 않게 하는 것이라 분당 피로를 조금 낮게 본다
     fatigueLoad: Math.round((minutes * (longChipper ? 0.3 : 0.4) + extraFatigue) * 10) / 10,
@@ -1493,6 +1881,8 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
 /**
  * 오늘 근력 운동 대신 — 같은 부위를 쓰는 비슷한 길이의 서킷. 방식은 날마다 돌고, 고르면 그것으로.
  * "다른 방식으로 바꾸기"(turn)를 누르면 방식과 함께 동작도 한 번 돈다(같은 동작만 계속 나오지 않게).
+ * 오늘 부위(focusMuscles · focusWeights)를 주면 근력 파트가 그 부위 동작이고, 본 운동은 그 부위 동작 1~2개로 시작해
+ * 숨차기 · 몸통 · 다른 부위 가볍게로 채운다(circuitFocusAreas · focusSlots). 다음 운동 날 부위(avoidMuscles)는 가볍게도 피한다.
  */
 export function swapCircuit(input: Omit<CircuitInput, 'benchmark'> & { turn?: number }): CircuitSession {
   const list = circuitFormatsFor(input.level, input.weekIndex ?? 0);
