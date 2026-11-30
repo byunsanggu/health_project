@@ -2982,6 +2982,13 @@ button.focus-progress:active { background: var(--surface-2); }
 .focus-hero > .focus-motion { position: absolute; inset: 0; width: auto; max-height: none; aspect-ratio: auto; margin: 0; border: 0; border-radius: 0; }
 .focus-hero > .focus-motion .live-motion { position: absolute; inset: 0; }
 .focus-hero > .focus-still { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; }
+.circuit-kit-pic { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 14px; box-sizing: border-box; align-content: center; }
+.circuit-kit-pic.n2 { grid-template-columns: 1fr 1fr; align-content: center; }
+.circuit-kit-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 0; background: var(--surface); border: 1px solid var(--line-soft); border-radius: 12px; padding: 6px; }
+.circuit-kit-thumb { width: 100%; flex: 1 1 auto; min-height: 0; aspect-ratio: 1 / 1; max-height: 34cqh; display: flex; align-items: center; justify-content: center; border-radius: 8px; }
+.circuit-kit-thumb .pic-img { width: 100%; height: 100%; object-fit: contain; }
+.circuit-kit-thumb.mat::before { content: ''; width: 78%; height: 22%; border-radius: 6px; background: var(--muted); opacity: 0.55; transform: skewX(-18deg); }
+.circuit-kit-name { font-size: 15px; font-weight: 700; color: var(--ink); }
 .focus-still .thumb-art { width: 46%; height: 36%; }
 .focus-still .thumb-body { width: 30%; height: 62%; }
 .focus-still .thumb-equip { right: 8px; bottom: 8px; width: 22%; height: 17%; }
@@ -3157,9 +3164,33 @@ button.focus-progress:active { background: var(--surface-2); }
 .circuit-result-score { font-size: 1.15em; }
 .summary-foot.single { grid-template-columns: 1fr; }
 .circuit-auto-hint { font-size: 14px; }
-/* 서킷 길이(30 · 45 · 60분) · 블록 */
+/* 서킷 길이(30 · 45 · 60 · 75분) · 강도(기본 · 빡세게) · 블록 */
 .circuit-length .segmented { width: 100%; flex-wrap: nowrap; }
-.circuit-length .segmented button { flex: 1; }
+.circuit-length .segmented button { flex: 1; min-width: 0; padding-left: 4px; padding-right: 4px; }
+.circuit-choices { display: grid; gap: 8px; margin: 6px 0 2px; }
+.circuit-mode .segmented { width: 100%; flex-wrap: nowrap; }
+.circuit-mode .segmented button { flex: 1; min-width: 0; }
+.circuit-mode .segmented button:disabled { opacity: .45; cursor: not-allowed; }
+.circuit-mode-why, .circuit-mode-note { margin: 4px 0 0; font-size: 13px; }
+.circuit-mode-note { color: var(--accent); }
+/* 지난번 강도로 바뀐 한 줄 · 강도 자세히(되돌리기) */
+.circuit-intensity-line { margin: 4px 0 0; font-size: 14px; font-weight: 600; line-height: 1.45; color: var(--accent); overflow-wrap: anywhere; }
+.circuit-intensity-more { margin: 2px 0 0; font-size: 13px; }
+.circuit-intensity-more > summary { cursor: pointer; min-height: 32px; line-height: 32px; color: var(--muted); }
+.circuit-intensity-more .hint-line { margin: 0 0 4px; }
+/* 준비물 — 한자리에 모아 둘 것 */
+.circuit-kit { margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--accent-soft); font-size: 14px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
+.circuit-setup-kit span { overflow-wrap: anywhere; }
+.circuit-swap-move, .circuit-intensity-reset { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.circuit-swap-move { display: flex; margin: 0 auto; }
+/* 결과 화면 — 오늘 강도는 어땠나요?(두 줄) · 빡세게 딱지 */
+.circuit-intensity-ask { margin: 10px 0 4px; }
+.circuit-intensity-q { margin: 0 0 6px; font-size: 16px; font-weight: 700; }
+.circuit-intensity-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.circuit-intensity-chips .circuit-scale-btn { min-height: 44px; align-content: center; }
+.circuit-intensity-hint { margin: 6px 0 0; }
+.circuit-hard-tag { margin-left: 6px; margin-right: 0; vertical-align: 1px; }
+.circuit-hard-sheet li { font-size: 15px; line-height: 1.5; }
 .circuit-explain { color: var(--muted); }
 /* 본 운동 속도 한 줄 — 카드의 본 운동 제목 밑. 앞에 작은 "속도" 딱지 */
 .circuit-pace { margin: 2px 0 0; font-size: 14px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }

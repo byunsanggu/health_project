@@ -1,6 +1,6 @@
-// 서킷 길이 — 서킷 카드에서 30분 · 45분 · 60분을 고르고(고른 것은 기억한다), 길게 고르면 블록을 더한다.
-//   60분: 몸 풀기 → 근력 파트(진짜 세트로 기록 · 무게 고치기 · 방금 세트 어땠는지) → 본 운동(유산소 기계 동작은
-//   "로잉 250m · 기계 화면의 거리를 보세요"처럼 단위와 같이) → 두 번째 블록 → 스트레칭 → 결과(길이 · 블록마다 한 줄).
+// 서킷 길이 — 서킷 카드에서 30분 · 45분 · 60분 · 75분(중급부터)을 고르고(고른 것은 기억한다), 길게 고르면 블록을 더한다.
+//   60분: 몸 풀기 → 근력 파트(진짜 세트로 기록 · 무게 고치기 · 방금 세트 어땠는지) → 자리 만들기(준비물) → 본 운동(헬스장은
+//   한자리 — 유산소 기계 동작이 없다) → 두 번째 블록(꾸준한 유산소, 기계 화면의 분) → 스트레칭 → 결과(길이 · 블록마다 한 줄).
 //   30분: 근력 파트 없이 몸 풀기 → 본 운동 → 스트레칭. 360×640 · 390×844에서 가로로 밀리지 않는다.
 //   본 운동 바로 앞(근력 파트가 있으면 그 뒤)에 동작 연습 — "다음 동작"으로 넘기고, 안 누르면 저절로, 건너뛸 수 있다.
 //   카드의 본 운동 제목 밑에 속도 한 줄, 본 운동 시작에 속도 자막.
@@ -42,18 +42,17 @@ async function storedCircuitSets(page) {
 }
 
 /**
- * 본 운동에 유산소 기계 동작(미터 · 칼로리)이 든 "시간 안에 최대한" · "빨리 끝내기"가 나올 때까지 다른 방식으로 바꾼다.
- * 카드의 본 운동 목록에서 찾는다(두 번째 블록 목록은 빼고).
+ * "시간 안에 최대한"이 나올 때까지 다른 방식으로 바꾼다. 헬스장의 본 운동은 한자리라 유산소 기계 동작이 없다 —
+ * 카드의 본 운동 목록(두 번째 블록 목록은 빼고)에 기계 유산소 줄이 있으면 실패로 돌려준다.
  */
 async function pickCardioMain(page) {
   for (let guard = 0; guard < 10; guard += 1) {
     const found = await page.evaluate(() => {
       const format = document.querySelector('.circuit-format').textContent.trim();
-      if (!/^(시간 안에 최대한|빨리 끝내기)/.test(format) || /긴 목록/.test(format)) return null;
+      if (!/^시간 안에 최대한/.test(format)) return null;
       const list = document.querySelector('.circuit-main-label ~ .circuit-moves');
-      const rows = list ? [...list.querySelectorAll('.circuit-cardio')] : [];
-      const row = rows.find((node) => /\d+(m|칼로리)/.test(node.querySelector('.circuit-move-amount').textContent));
-      return row ? { name: row.querySelector('.circuit-move-name').textContent.trim(), amount: row.querySelector('.circuit-move-amount').textContent.trim(), format } : null;
+      const machines = list ? [...list.querySelectorAll('.circuit-cardio')].filter((node) => /\d+(m|칼로리)|화면/.test(node.textContent)).length : 0;
+      return { format, machines };
     });
     if (found) return found;
     await page.locator('.circuit-turn').click();
@@ -72,8 +71,8 @@ export default async function ({ page, url, shot }) {
   check((await text(page, '.circuit-card .circuit-explain')).includes('(크로스핏 수업과 비슷한 방식)'), '설명 한 줄이 없습니다');
   check((await text(page, '.circuit-card h3')) !== '' && !(await text(page, '.circuit-card h3')).includes('크로스핏'), '이름에 크로스핏이 들어갔습니다');
   const lengths = page.locator('.circuit-length button');
-  check(await lengths.count() === 3, '길이 칸이 셋이 아닙니다');
-  check((await lengths.allTextContents()).join(',') === '30분,45분,60분', '길이 칸 글이 다릅니다');
+  check(await lengths.count() === 4, '길이 칸이 넷이 아닙니다(중급은 75분까지)');
+  check((await lengths.allTextContents()).join(',') === '30분,45분,60분,75분', '길이 칸 글이 다릅니다');
 
   // 2) 60분 — 근력 파트 · 두 번째 블록이 더해지고, 전체가 55~60분
   await page.locator('.circuit-length button', { hasText: '60분' }).click();
@@ -91,7 +90,10 @@ export default async function ({ page, url, shot }) {
   check(await page.evaluate(() => document.querySelector('.circuit-main-label').nextElementSibling.classList.contains('circuit-pace')), '속도 한 줄이 본 운동 제목 밑에 없습니다');
   check(/^속도(짧으니 처음부터 세게|힘들지만 쉬지 않고|말은 힘들어도)/.test(await text(page, '.circuit-card .circuit-pace')), '속도 한 줄 글이 다릅니다: ' + await text(page, '.circuit-card .circuit-pace'));
   const cardioMain = await pickCardioMain(page);
-  check(cardioMain, '본 운동에 유산소 기계 동작(미터 · 칼로리)이 나오지 않습니다');
+  check(cardioMain, '시간 안에 최대한이 나오지 않습니다');
+  check(cardioMain.machines === 0, '헬스장인데 본 운동에 유산소 기계 동작이 있습니다');
+  // 준비물 — 한자리에 모아 둘 것(덤벨 무게 · 매트)
+  check(/^준비물: .*매트 — 한곳에 모아 두고 시작하세요$/.test(await text(page, '.circuit-card .circuit-kit')), '준비물 줄이 없습니다: ' + await text(page, '.circuit-card .circuit-kit'));
   const extraMinutes = Number((await text(page, '.circuit-extra-label')).match(/(\d+)분/)[1]);
   const paceCardText = await text(page, '.circuit-card .circuit-pace-text');
   const mainNames = (await page.locator('.circuit-main-label ~ .circuit-moves').first().locator('.circuit-move-name').allTextContents()).map((name) => name.trim());
@@ -156,11 +158,17 @@ export default async function ({ page, url, shot }) {
   check((await text(page, '.focus-pos')).startsWith('근력 파트 · 2 /'), '다음 세트로 안 넘어갔습니다: ' + await text(page, '.focus-pos'));
   // 나머지 세트 — 세트 끝 · 바로 다음 세트
   for (let set = 2; set <= order; set += 1) {
-    if (set === order) check((await text(page, '.focus-next')) === '다음 · 동작 연습', '마지막 세트 다음이 동작 연습이 아닙니다: ' + await text(page, '.focus-next'));
+    if (set === order) check((await text(page, '.focus-next')) === '다음 · 자리 만들기', '마지막 세트 다음이 자리 만들기가 아닙니다: ' + await text(page, '.focus-next'));
     await page.locator('.circuit-set-done').click();
     if (set < order) await page.locator('.circuit-rest-skip').click();
   }
-  // 근력 파트 다음은 동작 연습 — 본 운동 바로 앞
+  // 근력 파트 다음은 자리 만들기(준비물 모으기) — "다 모았어요"를 누르면 동작 연습
+  await page.waitForSelector('#focus[data-phase="circuit-setup"]');
+  check((await text(page, '.circuit-top-format')) === '자리 만들기', '위 줄이 자리 만들기가 아닙니다');
+  check(/^준비물: /.test(await text(page, '#focus .circuit-setup-kit')), '자리 만들기에 준비물이 없습니다');
+  check((await text(page, '.circuit-setup-done')) === '다 모았어요', '"다 모았어요" 버튼이 없습니다');
+  await shot('2b2-setup');
+  await page.locator('.circuit-setup-done').click();
   await page.waitForSelector('#focus[data-phase="circuit-practice"]');
   check(await storedCircuitSets(page) === order, '근력 파트 세트 수가 맞지 않습니다: ' + await storedCircuitSets(page));
   const rirHard = await page.evaluate(() => {
@@ -230,17 +238,15 @@ export default async function ({ page, url, shot }) {
   check(/시작|출발/.test(await said(page)), '본 운동 시작 말이 없습니다');
   await shot('3a-main-pace');
   await bothSizes(page, '본 운동 시작 속도 자막', shot, '3a-main-pace');
-  for (let guard = 0; guard < 8 && (await text(page, '.focus-name-text')) !== cardioMain.name; guard += 1) {
-    await page.locator('.circuit-skip').click();
+  // 본 운동은 한자리 — 동작마다 횟수 · 초(기계 화면을 보는 유산소는 없다)
+  for (let guard = 0; guard < mainNames.length; guard += 1) {
+    check(/^\d+(회|초)$/.test(await text(page, '.circuit-amount-num')), '본 운동 분량이 다릅니다: ' + await text(page, '.circuit-amount-num'));
+    check(!/화면의 (거리|칼로리)/.test(await text(page, '#focus .focus-head')), '본 운동에 유산소 기계 동작이 있습니다');
+    if (guard < mainNames.length - 1) await page.locator('.circuit-skip').click();
   }
-  check((await text(page, '.focus-name-text')) === cardioMain.name, '본 운동에서 유산소 동작에 닿지 못했습니다: ' + cardioMain.name);
-  const cardioAmount = await text(page, '.circuit-amount-num');
-  check(/^\d+(m|칼로리)$/.test(cardioAmount), '유산소 분량에 단위가 없습니다: ' + cardioAmount);
-  check(/(기계|러닝머신) 화면의 (거리|칼로리)를 보세요/.test(await text(page, '.circuit-amount .focus-what-tail')), '기계 화면을 보라는 말이 없습니다');
   check(await page.locator('.circuit-round').count() + await page.locator('.circuit-finish').count() === 1, '바퀴 · 끝 버튼이 없습니다');
-  if (await page.locator('.focus-say').count()) check(/미터|칼로리/.test(await said(page)), '다음 동작 말에 단위가 없습니다: ' + await said(page));
-  await shot('3-cardio-timer');
-  await bothSizes(page, '유산소 동작', shot, '3-cardio-timer');
+  await shot('3-main');
+  await bothSizes(page, '본 운동', shot, '3-main');
 
   // 5) 본 운동 끝까지 → 숨 고르기 → 두 번째 블록 → 끝까지 → 스트레칭 건너뛰고 결과
   for (let round = 0; round < 5 && await page.locator('.circuit-round').count(); round += 1) await page.locator('.circuit-round').click();
@@ -309,8 +315,10 @@ export default async function ({ page, url, shot }) {
   await bothSizes(page, '30분 카드', shot, '6-length-30');
   await page.locator('.circuit-start').click();
   await page.waitForSelector('#focus:not([hidden])[data-phase="circuit-warm"]');
-  check((await text(page, '.circuit-skip .focus-skip-sub')) === '동작 연습', '30분인데 몸 풀기 다음이 동작 연습이 아닙니다');
+  check((await text(page, '.circuit-skip .focus-skip-sub')) === '자리 만들기', '30분인데 몸 풀기 다음이 자리 만들기가 아닙니다');
   await page.locator('.circuit-skip').click();
+  await page.waitForSelector('#focus[data-phase="circuit-setup"]');
+  await page.locator('.circuit-setup-done').click();
   await page.waitForSelector('#focus[data-phase="circuit-practice"]');
   // ⋯에도 연습 건너뛰기가 있다
   await page.locator('.circuit-menu').click();

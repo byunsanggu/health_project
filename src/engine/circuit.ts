@@ -1,6 +1,6 @@
 import { EXERCISES, HEAVY_PULLS, JUMP_MOVES, exerciseById, isUnloaded } from './exercises.ts';
 import { demoFor } from './demos.ts';
-import { COMMON_EQUIPMENT_IDS, availableExercises } from './equipment.ts';
+import { COMMON_EQUIPMENT_IDS, EXERCISE_REQUIREMENTS, availableExercises, requirementsMet, satisfyingEquipment } from './equipment.ts';
 import { screenExercise } from './pain.ts';
 import { MUSCLE_GROUPS, MUSCLE_LABELS_KO } from './muscles.ts';
 import { withParticle } from './korean.ts';
@@ -13,12 +13,17 @@ import type { Exercise, Joint, MuscleGroup, PainReport, TrainingLevel } from './
  * 서킷 운동 — 헬스장 세트가 지루한 사람을 위한, 시계를 보며 도는 하루 운동.
  *
  * 근력 운동 뒤에 붙는 마무리 운동(conditioning.ts의 buildFinisher)과 다른 점은 이것이 **그날 운동 전부**라는
- * 것이다. 크로스핏 수업과 비슷한 모양 — 길이(30 · 45 · 60분)를 고르면 블록을 더해 길게 한다. 숨찬 본 운동을
+ * 것이다. 크로스핏 수업과 비슷한 모양 — 길이(30 · 45 · 60 · 75분)를 고르면 블록을 더해 길게 한다. 숨찬 본 운동을
  * 늘이지 않는다(본 운동은 단계마다 상한이 있다).
  *   · 30분: 몸 풀기 5 → 본 운동 → (남으면) 짧은 몸통 운동 → 스트레칭
  *   · 45분: 몸 풀기 8 → 근력 파트 12~15 → 본 운동 → 스트레칭
  *   · 60분: 몸 풀기 10 → 근력 파트 15~20 → 본 운동 12~20 → 두 번째 짧은 서킷 또는 꾸준한 유산소 8~10 → 스트레칭 5
+ *   · 75분(중급부터): 몸 풀기 10 → 근력 파트 16~20(세 동작) → 동작 연습 3~4 → 본 운동 20(단계 상한 안) → 두 번째 12
+ *     → 몸통 블록 5 → 스트레칭 5
  *   · 고급만, 2주에 한 번쯤: 본 운동 + 두 번째 대신 25~35분짜리 긴 목록(너무 숨차지 않게 꾸준히)
+ * 사람마다 — 끝에 묻는 강도(쉬웠어요 …)와 기록으로 강도 단계(-2~+3)를 정해 다음 서킷의 분량 · 본 운동 분 · 하고 쉬기 ·
+ * 처음 눌린 강도 · 근력 파트 여유를 바꾼다(circuitIntensity). 원하면 "빡세게"(중급부터 · 안전장치 — circuitHardGate).
+ * 헬스장에서는 본 운동을 한자리(덤벨 · 벤치 · 매트)에서 — 기계 사이를 오가지 않는다(circuitZone).
  * 근력 파트는 쉬면서 하는 보통 세트다 — 진짜 세트로 기록하고 다음 무게를 정하는 데 쓴다(무게는 앱이 근력
  * 엔진으로 정한다). 유산소 동작(로잉 · 자전거 · 달리기 · 천국의 계단 · 줄넘기)은 등록한 기구로만 넣는다.
  *
@@ -59,17 +64,71 @@ export function circuitStyleOf(value: unknown): CircuitStyle {
  */
 export const CIRCUIT_EXPLAIN_KO = '시계를 보며 근력 · 유산소 동작을 이어서 하는 운동입니다 (크로스핏 수업과 비슷한 방식)';
 
-/** 하루 서킷 길이 — 고르는 칸은 이 셋뿐이다. */
-export type CircuitLength = 30 | 45 | 60;
-export const CIRCUIT_LENGTHS: readonly CircuitLength[] = [30, 45, 60];
+/** 하루 서킷 길이 — 30 · 45 · 60분, 중급부터 75분. */
+export type CircuitLength = 30 | 45 | 60 | 75;
+export const CIRCUIT_LENGTHS: readonly CircuitLength[] = [30, 45, 60, 75];
 
-/** 아무 분이든 가장 가까운 길이로 — 모르면 45분. 오늘 운동 시간(분)을 그대로 넣어도 된다. */
-export function circuitLengthOf(value: unknown): CircuitLength {
+/** 이 단계가 고를 수 있는 길이 — 75분은 중급부터(초보에게는 블록이 너무 많다) */
+export function circuitLengthsFor(level: TrainingLevel): CircuitLength[] {
+  return level === 'beginner' ? [30, 45, 60] : [...CIRCUIT_LENGTHS];
+}
+
+/** 75분을 못 고를 때 한 줄 */
+export const LENGTH_75_LOCKED_KO = '중급부터';
+
+/**
+ * 아무 분이든 가장 가까운 길이로 — 모르면 45분. 오늘 운동 시간(분)을 그대로 넣어도 된다. 단계를 주면 그 단계가
+ * 고를 수 있는 길이로(초보는 75분 대신 60분).
+ */
+export function circuitLengthOf(value: unknown, level?: TrainingLevel): CircuitLength {
   const minutes = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(minutes) || minutes <= 0) return 45;
   if (minutes < 38) return 30;
   if (minutes < 53) return 45;
-  return 60;
+  if (minutes < 68 || level === 'beginner') return 60;
+  return 75;
+}
+
+/* ── 강도 기본 · 빡세게 ─────────────────────────── */
+
+/** 그날 강도 — 기본 · 빡세게(고른 사람만, 안전장치를 지키며) */
+export type CircuitMode = 'base' | 'hard';
+
+export const CIRCUIT_MODE_LABELS_KO: Readonly<Record<CircuitMode, string>> = {
+  base: '강도 기본',
+  hard: '빡세게',
+};
+
+/** 저장된 값이 무엇이든 둘 중 하나로 — 모르는 값은 기본 */
+export function circuitModeOf(value: unknown): CircuitMode {
+  return value === 'hard' ? 'hard' : 'base';
+}
+
+/** 빡세게 처음 고를 때 한 번 보여 주는 설명 */
+export const HARD_MODE_SHEET_KO: readonly string[] = [
+  '숨이 끝까지 차는 운동입니다.',
+  '자세가 무너지면 바로 쉽게로 바꾸세요.',
+  '물을 챙기세요.',
+  '어지럽거나 소변 색이 아주 진하면 멈추고 쉬세요.',
+];
+
+/* ── 끝나고 묻는 강도 ─────────────────────────── */
+
+/** 서킷 끝에 한 번 묻는다 — 다음 서킷의 강도 단계(circuitIntensity)가 이것을 본다 */
+export type CircuitIntensity = 'easy' | 'right' | 'hard' | 'tooHard';
+export const CIRCUIT_INTENSITIES: readonly CircuitIntensity[] = ['easy', 'right', 'hard', 'tooHard'];
+
+export const CIRCUIT_INTENSITY_ASK_KO = '오늘 강도는 어땠나요?';
+
+export const CIRCUIT_INTENSITY_LABELS_KO: Readonly<Record<CircuitIntensity, string>> = {
+  easy: '쉬웠어요',
+  right: '적당했어요',
+  hard: '힘들었어요',
+  tooHard: '너무 힘들었어요',
+};
+
+export function isCircuitIntensity(value: unknown): value is CircuitIntensity {
+  return value === 'easy' || value === 'right' || value === 'hard' || value === 'tooHard';
 }
 
 export type CircuitFormat = 'amrap' | 'emom' | 'forTime' | 'intervals';
@@ -123,7 +182,8 @@ const SLOT_MOVES: Readonly<Record<CircuitSlot, readonly string[]>> = {
   press: ['seated-dumbbell-press', 'standing-dumbbell-press', 'machine-shoulder-press'],
   pull: ['one-arm-dumbbell-row', 'trx-row', 'band-row', 'inverted-row', 'seated-cable-row', 'lat-pulldown', 'machine-high-row'],
   core: ['dead-bug', 'plank', 'mountain-climber', 'bird-dog', 'reverse-crunch', 'side-plank', 'crunch', 'hanging-leg-raise', 'ab-wheel-rollout'],
-  engine: ['step-back-burpee', 'mountain-climber', 'bear-crawl', 'jumping-jack', 'squat-jump'],
+  // 숨차기 — 한자리에서 하는 동작만(케틀벨이 있으면 스윙). 덤벨 스러스터 · 덤벨 스윙 · 푸시 프레스는 종목 목록 · 시연이 없어 넣지 않는다
+  engine: ['step-back-burpee', 'mountain-climber', 'bear-crawl', 'jumping-jack', 'squat-jump', 'kettlebell-swing'],
 };
 
 /** 쉽게 — 같은 일을 하는 더 쉬운 동작(앞에서부터, 쓸 수 있는 것). 없으면 같은 동작을 덜 한다. */
@@ -429,6 +489,8 @@ export interface CircuitMove {
 export interface CircuitMovement {
   slot: CircuitSlot;
   scales: Record<CircuitScale, CircuitMove>;
+  /** 분량을 정한 배수(방식 · 강도 단계 · 빡세게) — "기구가 차 있어요"로 바꾼 동작도 같은 배수로 */
+  factor?: number;
 }
 
 export interface CircuitMain {
@@ -444,14 +506,23 @@ export interface CircuitMain {
   /** 사다리 — 바퀴마다 늘리는 횟수 */
   ladderStep?: number;
   movements: CircuitMovement[];
+  /**
+   * 빨리 끝내기의 시작과 끝 — 헬스장에서 유산소 기계는 바퀴마다 오가지 않고 시작과 끝에 한 번씩("시작과 끝에 러닝머신 400m").
+   * 바퀴(movements)에는 들어가지 않는다
+   */
+  bookend?: CircuitMove;
+  /** 한자리 밖 동작이 바퀴 안에 남았을 때 한 바퀴에 더하는 걷는 초(15~20초) — 어림 시간 · 빨리 끝내기 바퀴 수에 넣는다 */
+  transitionSeconds?: number;
+  /** 강도 단계 · 빡세게로 분량을 곱한 배수(1이면 없다) */
+  adapt?: number;
   /** "시간 안에 최대한 12분" */
   title: string;
   /** 처음 보는 사람에게 한 줄 — 무엇을 어떻게 하는지 */
   how: string;
 }
 
-/** 본 운동 뒤 블록 — 몸통 마무리(30 · 45분) · 두 번째 짧은 서킷 · 꾸준한 유산소(60분) */
-export type CircuitExtraKind = 'core' | 'piece' | 'cardio';
+/** 본 운동 뒤 블록 — 몸통 마무리(30 · 45 · 75분) · 두 번째 짧은 서킷 · 꾸준한 유산소(60 · 75분) · 전력 마무리(빡세게) */
+export type CircuitExtraKind = 'core' | 'piece' | 'cardio' | 'sprint';
 
 export interface CircuitExtra {
   /** 없으면 몸통 마무리(예전 기록 · 예전 구성) */
@@ -556,6 +627,26 @@ export interface CircuitSession {
   practice?: CircuitPractice | null;
   /** 고급의 긴 목록(25~35분) — 본 운동 + 두 번째 대신 */
   longChipper: boolean;
+  /** 빡세게 — 본 운동 바로 뒤 4~6분 전력 마무리(60 · 75분). 없으면 null · undefined */
+  finisher?: CircuitExtra | null;
+  /** 75분 — 두 번째 블록 뒤 5분 몸통 블록 */
+  closer?: CircuitExtra | null;
+  /** 그날 강도(빡세게면 'hard') · 강도 단계(-2~+3, 이것으로 분량 · 시간 · 하고 쉬기를 정했다) */
+  mode?: CircuitMode;
+  intensityStep?: number;
+  /** 동작마다 처음 눌려 있는 강도 — 단계 +2 · 빡세게는 어렵게, -2는 쉽게 */
+  defaultScale?: CircuitScale;
+  /** 본 운동 앞 준비 초(빡세게는 5초, 기본 10초) */
+  readySeconds?: number;
+  /**
+   * 한자리 — 헬스장에서 본 운동을 한 구역(덤벨 · 벤치 · 매트 / 케이블 하나 · 매트 / 맨몸 · 매트)에서만 한다.
+   * 집이면 없다(한 방이라 걸을 일이 없다)
+   */
+  zone?: CircuitZoneKind;
+  /** 준비물(본 운동) — 앱이 무게를 채워 카드 한 줄로 쓴다(circuitKitText). 한자리가 아니면 없다 */
+  kit?: CircuitKit | null;
+  /** "자리 만들기" 초(30~60) — 동작 연습(없으면 본 운동 준비) 바로 앞. 0이면 없다 */
+  setupSeconds?: number;
   /**
    * 오늘 근력 운동 대신일 때 오늘 부위 갈래(앞이 주인) — 근력 파트 · 본 운동 앞자리가 이것으로 정해진다. 그 밖에는 없다.
    * focusLabel은 카드의 "오늘 부위" 한 줄("가슴 위주" · "가슴 · 등"), focusNote는 자세히 안의 설명 한 줄
@@ -605,6 +696,12 @@ export interface CircuitInput {
   longChipper?: boolean;
   /** 근력 파트 동작 자리 차례 — 한 주 안에서 돈다. 없으면 seed */
   strengthTurn?: number;
+  /** 강도 단계(-2~+3, circuitIntensityLevel) — 분량 · 본 운동 분 · 하고 쉬기 · 근력 파트 여유. 기본 서킷에는 쓰지 않는다 */
+  intensityStep?: number;
+  /** 빡세게(circuitModeToday가 허락했을 때만 'hard') */
+  mode?: CircuitMode;
+  /** 집이다 — 한자리 규칙 없이(한 방 안이다). 아니면 헬스장으로 보고 본 운동을 한 구역에서 */
+  home?: boolean;
 }
 
 function round5(value: number): number {
@@ -655,6 +752,131 @@ function poolFor(input: CircuitInput, ceilings: Readonly<Record<TrainingLevel, n
     return pass;
   };
   return { ok, get: exerciseById };
+}
+
+/* ── 한자리 ─────────────────────────────────────
+   붐비는 헬스장에서 기계 사이를 오가면(체스트 프레스 → 러닝머신 → 푸시업) 시간이 새고 기계가 차 있기도 하다. 그래서
+   헬스장의 본 운동은 한 구역에서만 한다 — 덤벨 + 벤치 + 매트(덤벨이 없으면 케이블 하나 + 매트, 그것도 없으면 맨몸 + 매트).
+   근력 기계는 본 운동에 넣지 않는다. 유산소 기계는 몸 풀기 · 두 번째 블록(꾸준한 유산소) · 빨리 끝내기의 시작과 끝으로
+   뺀다 — 기계까지 걷는 것은 시작과 끝에 한 번씩이다. 집은 한 방이라 이 규칙이 없다. */
+
+export type CircuitZoneKind = 'dumbbell' | 'cable' | 'floor';
+
+export const CIRCUIT_ZONE_LABELS_KO: Readonly<Record<CircuitZoneKind, string>> = {
+  dumbbell: '덤벨 · 벤치 · 매트',
+  cable: '케이블 하나 · 매트',
+  floor: '맨몸 · 매트',
+};
+
+/** 들고 와서 같이 두는 작은 기구 */
+const PORTABLE_IDS = ['resistance-bands', 'ab-wheel'];
+
+export interface CircuitZone {
+  kind: CircuitZoneKind;
+  /** 그 구역의 기구 id — 이것만으로 되는 동작만 본 운동에 들어간다 */
+  equipment: string[];
+}
+
+/** 오늘 본 운동의 한 구역 — 집이면 null(규칙 없음). 기구 목록을 모르면 흔한 헬스장(덤벨 · 벤치가 있다)으로 본다 */
+export function circuitZone(input: Pick<CircuitInput, 'equipmentIds' | 'home'>): CircuitZone | null {
+  if (input.home) return null;
+  const owned = new Set(input.equipmentIds ?? COMMON_EQUIPMENT_IDS);
+  const portable = PORTABLE_IDS.filter((id) => owned.has(id));
+  if (owned.has('dumbbells') || owned.has('kettlebells')) {
+    const tools = ['dumbbells', 'kettlebells', 'bench-flat', 'bench-incline'].filter((id) => owned.has(id));
+    return { kind: 'dumbbell', equipment: [...tools, 'floor', ...portable] };
+  }
+  if (owned.has('cable-station')) return { kind: 'cable', equipment: ['cable-station', 'floor', ...portable] };
+  return { kind: 'floor', equipment: ['floor', ...portable] };
+}
+
+/** 이 동작을 그 구역 기구만으로 할 수 있는가 */
+export function inCircuitZone(exerciseId: string, zone: CircuitZone): boolean {
+  if (isCircuitCardio(exerciseId)) {
+    const item = circuitCardioById(exerciseId);
+    return Boolean(item && !item.equipmentId && !item.needsRope);
+  }
+  return requirementsMet(exerciseId, new Set(zone.equipment));
+}
+
+function zonePool(pool: Pool, zone: CircuitZone | null): Pool {
+  if (!zone) return pool;
+  return { ok: (id: string) => pool.ok(id) && inCircuitZone(id, zone), get: pool.get };
+}
+
+/** 준비물 — 본 운동(빡세게면 전력 마무리까지)을 한자리에서 하려면 무엇을 모아 둘지. 무게는 앱이 지난 기록으로 채운다 */
+export interface CircuitKit {
+  zone: CircuitZoneKind;
+  /** 무게가 있는 동작 — 처음 눌린 강도의 분량(앱이 이 횟수로 무게를 짐작한다) */
+  loads: { exerciseId: string; reps: number; tool: 'dumbbell' | 'kettlebell' }[];
+  bench: boolean;
+  cable: boolean;
+  bands: boolean;
+  abWheel: boolean;
+}
+
+function kitFor(zone: CircuitZone, moves: readonly CircuitMove[]): CircuitKit {
+  const kit: CircuitKit = { zone: zone.kind, loads: [], bench: false, cable: false, bands: false, abWheel: false };
+  for (const move of moves) {
+    if (move.cardio) continue;
+    const exercise = exerciseById(move.exerciseId);
+    if (!exercise) continue;
+    const needs = satisfyingEquipment(exercise.id, zone.equipment);
+    if (needs.includes('bench-flat') || needs.includes('bench-incline')) kit.bench = true;
+    if (needs.includes('cable-station')) kit.cable = true;
+    if (needs.includes('resistance-bands')) kit.bands = true;
+    if (needs.includes('ab-wheel')) kit.abWheel = true;
+    const tool = needs.includes('kettlebells') ? 'kettlebell' : exercise.equipment === 'dumbbell' ? 'dumbbell' : null;
+    if (tool && !kit.loads.some((load) => load.exerciseId === exercise.id)) {
+      kit.loads.push({ exerciseId: exercise.id, reps: move.unit === 'reps' ? Math.max(5, move.amount) : 12, tool });
+    }
+  }
+  return kit;
+}
+
+/** 덤벨 무게 몇 쌍 — 다 비슷하면(3kg 안) 한 쌍(가벼운 쪽), 많이 다르면 가벼운 쌍 · 무거운 쌍 둘 */
+export function kitPairs(weights: readonly number[]): number[] {
+  const list = [...new Set(weights.filter((kg) => Number.isFinite(kg) && kg > 0).map((kg) => Math.round(kg * 100) / 100))].sort((a, b) => a - b);
+  if (list.length === 0) return [];
+  const low = list[0]!;
+  const high = list[list.length - 1]!;
+  return high - low < 3 ? [low] : [low, high];
+}
+
+const KIT_TAIL_KO = '한곳에 모아 두고 시작하세요';
+
+/**
+ * 카드의 준비물 한 줄 — "준비물: 덤벨 한 쌍(10kg) · 벤치 1 · 매트 — 한곳에 모아 두고 시작하세요".
+ * weights는 앱이 짐작한 무게(동작마다, kg). 없으면 무게 없이 "덤벨 한 쌍".
+ */
+export function circuitKitItems(kit: CircuitKit, weights: { dumbbell?: readonly number[]; kettlebell?: readonly number[] } = {}): string[] {
+  const kg = (value: number) => `${Math.round(value * 100) / 100}kg`;
+  const items: string[] = [];
+  if (kit.loads.some((load) => load.tool === 'dumbbell')) {
+    const pairs = kitPairs(weights.dumbbell ?? []);
+    items.push(pairs.length === 2 ? `덤벨 두 쌍(${pairs.map(kg).join(' · ')})` : pairs.length === 1 ? `덤벨 한 쌍(${kg(pairs[0]!)})` : '덤벨 한 쌍');
+  }
+  if (kit.loads.some((load) => load.tool === 'kettlebell')) {
+    const bells = kitPairs(weights.kettlebell ?? []);
+    items.push(bells.length ? `케틀벨 ${bells.length}개(${bells.map(kg).join(' · ')})` : '케틀벨 1개');
+  }
+  if (kit.bench) items.push('벤치 1');
+  if (kit.cable) items.push('케이블 1');
+  if (kit.bands) items.push('밴드');
+  if (kit.abWheel) items.push('앱 휠');
+  items.push('매트');
+  return items;
+}
+
+export function circuitKitText(kit: CircuitKit, weights: { dumbbell?: readonly number[]; kettlebell?: readonly number[] } = {}): string {
+  return `준비물: ${circuitKitItems(kit, weights).join(' · ')} — ${KIT_TAIL_KO}`;
+}
+
+/** 자리 만들기 — 준비물을 모으는 30~60초. 덤벨 · 벤치 · 케이블처럼 가져올 것이 있을 때만 */
+function setupSecondsFor(kit: CircuitKit | null): number {
+  if (!kit) return 0;
+  const things = (kit.loads.length ? 1 : 0) + (kit.bench ? 1 : 0) + (kit.cable ? 1 : 0) + (kit.bands ? 1 : 0) + (kit.abWheel ? 1 : 0);
+  return things === 0 ? 0 : clamp(30 + things * 10, 30, 60);
 }
 
 /** 부위마다 어느 자리가 그 부위를 쓰는가 — 오늘 근력 운동 대신 할 때 같은 부위를 쓰게 */
@@ -1039,11 +1261,21 @@ function pickMovements(input: CircuitInput, pool: Pool, count: number, cardio: r
   return areas.length ? spreadLeads(picked) : picked;
 }
 
-/** 하고 쉬기의 운동 · 쉬기 초 — 20초/10초는 고급 이상만, 초보는 30초/30초에서 시작한다. */
-export function intervalTiming(level: TrainingLevel, weekIndex = 0): { workSeconds: number; restSeconds: number } {
-  if (level === 'advanced' || level === 'expert') return { workSeconds: 20, restSeconds: 10 };
-  if (level === 'beginner' && weekIndex < 2) return { workSeconds: 30, restSeconds: 30 };
-  return { workSeconds: 40, restSeconds: 20 };
+/**
+ * 하고 쉬기 사다리 — 위로 갈수록 운동이 길고 쉬기가 짧다. 맨 위 20초/10초는 짧고 센 것(처음부터 세게)이라 초보에게는 없다.
+ */
+const INTERVAL_LADDER: readonly (readonly [number, number])[] = [[30, 30], [35, 25], [40, 20], [45, 15], [20, 10]];
+
+/**
+ * 하고 쉬기의 운동 · 쉬기 초 — 20초/10초는 고급 이상만(강도 단계 +2부터 중급도), 초보는 30초/30초에서 시작하고
+ * 20초/10초는 받지 않는다. 강도 단계(step)가 오르면 운동이 길어지고 쉬기가 짧아진다(빡세게는 한 칸 더).
+ */
+export function intervalTiming(level: TrainingLevel, weekIndex = 0, step = 0, hard = false): { workSeconds: number; restSeconds: number } {
+  const base = level === 'advanced' || level === 'expert' ? 4 : level === 'beginner' && weekIndex < 2 ? 0 : 2;
+  const top = level === 'beginner' ? 3 : 4;
+  const at = clamp(base + Math.trunc(step) + (hard ? 1 : 0), 0, top);
+  const [workSeconds, restSeconds] = INTERVAL_LADDER[at]!;
+  return { workSeconds, restSeconds };
 }
 
 /** 이 단계 · 이 주에 할 수 있는 방식으로 고친다. */
@@ -1061,14 +1293,17 @@ export function allowedFormat(level: TrainingLevel, weekIndex: number, format: C
   return { format, shape };
 }
 
-/** 이 단계 · 이 주에 돌리는 방식 목록 — 한 주 안에서 돌고, 주마다 시작 자리가 바뀐다. */
-export function circuitFormatsFor(level: TrainingLevel, weekIndex = 0): { format: CircuitFormat; shape: CircuitShape }[] {
+/**
+ * 이 단계 · 이 주에 돌리는 방식 목록 — 한 주 안에서 돌고, 주마다 시작 자리가 바뀐다. 강도 단계 +2부터(중급 이상)는
+ * 짧고 센 하고 쉬기(20초/10초)가 한 번 더 들어간다.
+ */
+export function circuitFormatsFor(level: TrainingLevel, weekIndex = 0, step = 0): { format: CircuitFormat; shape: CircuitShape }[] {
   if (level === 'beginner') {
     return weekIndex < 2
       ? [{ format: 'emom', shape: 'rounds' }, { format: 'intervals', shape: 'rounds' }]
       : [{ format: 'emom', shape: 'rounds' }, { format: 'amrap', shape: 'rounds' }, { format: 'intervals', shape: 'rounds' }];
   }
-  return [
+  const list: { format: CircuitFormat; shape: CircuitShape }[] = [
     { format: 'amrap', shape: 'rounds' },
     { format: 'emom', shape: 'rounds' },
     { format: 'forTime', shape: 'rounds' },
@@ -1076,6 +1311,8 @@ export function circuitFormatsFor(level: TrainingLevel, weekIndex = 0): { format
     { format: 'amrap', shape: 'ladder' },
     { format: 'forTime', shape: 'chipper' },
   ];
+  if (step >= 2) list.splice(2, 0, { format: 'intervals', shape: 'rounds' });
+  return list;
 }
 
 /* ── 이름 붙은 기본 서킷 ───────────────────────────── */
@@ -1239,8 +1476,65 @@ const STRENGTH_DOSE: Readonly<Record<Tier, { repRange: { min: number; max: numbe
 /** 세트 사이 쉬기 — 두 동작을 번갈아 하므로 같은 동작은 3분쯤 쉬고 다시 든다 */
 export const STRENGTH_REST_SECONDS = 60;
 
-/** 근력 파트 길이(분) — 45분 · 60분 */
-const STRENGTH_WINDOW: Readonly<Record<'mid' | 'long', readonly [number, number]>> = { mid: [12, 15], long: [15, 20] };
+/** 근력 파트 길이(분) — 45분 · 60분 · 75분 */
+type StrengthLayout = 'mid' | 'long' | 'xlong';
+const STRENGTH_WINDOW: Readonly<Record<StrengthLayout, readonly [number, number]>> = { mid: [12, 15], long: [15, 20], xlong: [16, 20] };
+
+/**
+ * 근력 파트 동작이 서는 자리 — 덤벨 · 맨몸 · 밴드는 한 구역(덤벨 + 벤치 + 매트)이고, 기계 · 케이블은 그 기계다.
+ * 같은 자리 둘을 번갈아 하면 세트 사이에 걷지 않는다.
+ */
+function stationOf(id: string, zone: CircuitZone | null): string {
+  if (zone && inCircuitZone(id, zone)) return 'zone';
+  return (EXERCISE_REQUIREMENTS[id] ?? [id])[0] ?? id;
+}
+
+/**
+ * 근력 파트를 한 자리로 — 헬스장(한자리)이면 두 동작이 같은 자리(덤벨 + 벤치, 또는 같은 기계)가 되게 뒤 동작을, 안 되면
+ * 앞 동작을 같은 자리(같은 동작 자리 · 맞는 갈래)의 다른 동작으로 바꾼다. 바꿀 것이 없으면 그대로.
+ */
+function pairStations(picks: StrengthPick[], tier: Tier, pool: Pool, zone: CircuitZone | null, avoid: ReadonlySet<string>): StrengthPick[] {
+  if (!zone || picks.length < 2) return picks;
+  const station = (id: string) => stationOf(id, zone);
+  const used = (out: StrengthPick[], skip: number) => new Set(out.filter((_, at) => at !== skip).map((pick) => pick.id));
+  const alternatives = (pick: StrengthPick, out: StrengthPick[], at: number): string[] => {
+    const taken = used(out, at);
+    const families = new Set(out.filter((_, other) => other !== at).map((other) => familyOf(other.id)));
+    const lists = [STRENGTH_MOVES[pick.pattern], ...Object.values(AREA_STRENGTH).flatMap((spec) =>
+      spec.patterns.includes(pick.pattern) ? [spec.first, spec.second] : [])];
+    const ids = lists.flatMap((list) => (tier === 'beginner' ? list.beginner : list.all));
+    // 갈래가 겹치지 않게 — 원래 다른 각도 · 다른 동작이었으면 바꾼 것도 다른 각도 · 다른 동작(로우 + 위에서 당기기를 지킨다)
+    const mixed = !families.has(familyOf(pick.id));
+    const fresh = [...new Set(ids)].filter((id) => id !== pick.id && pool.ok(id) && !taken.has(id) &&
+      (mixed ? !families.has(familyOf(id)) : !SAME_MOVE_FAMILIES.has(familyOf(id))) && patternOk(id, pick.pattern));
+    return [...fresh.filter((id) => !avoid.has(id)), ...fresh.filter((id) => avoid.has(id))];
+  };
+  // 한 자리로 모은다 — 앞 동작 자리 → 한 구역(덤벨 + 벤치 + 매트) → 둘째 동작 자리 차례로 해 보고, 다 모이는 첫 자리로
+  const gather = (target: string): StrengthPick[] | null => {
+    const out = picks.map((pick) => ({ ...pick }));
+    for (let at = 0; at < out.length; at += 1) {
+      if (station(out[at]!.id) === target) continue;
+      const id = alternatives(out[at]!, out, at).find((other) => station(other) === target);
+      if (!id) return null;
+      out[at] = { ...out[at]!, id };
+    }
+    return out;
+  };
+  if (picks.every((pick) => station(pick.id) === station(picks[0]!.id))) return picks;
+  for (const target of [...new Set([station(picks[0]!.id), 'zone', station(picks[1]!.id)])]) {
+    const out = gather(target);
+    if (out) return out;
+  }
+  return picks;
+}
+
+/** 이 동작이 그 자리(무릎 굽히기 · 밀기 …)에 맞는가 — 자리 목록 어디에든 그 자리로 있으면 */
+function patternOk(id: string, pattern: StrengthPattern): boolean {
+  if (STRENGTH_MOVES[pattern].all.includes(id) || STRENGTH_MOVES[pattern].beginner.includes(id)) return true;
+  return Object.values(AREA_STRENGTH).some((spec) =>
+    (spec.patterns[0] === pattern && (spec.first.all.includes(id) || spec.first.beginner.includes(id))) ||
+    (spec.patterns[1] === pattern && (spec.second.all.includes(id) || spec.second.beginner.includes(id))));
+}
 
 /** 한 세트에 드는 초(어림) — 한 번에 3초, 자리 잡기 15초. 한쪽씩이면 두 배 */
 function liftSetSeconds(lift: Pick<CircuitLift, 'repRange' | 'note'>): number {
@@ -1417,18 +1711,22 @@ function focusLifts(tier: Tier, pool: Pool, areas: readonly CircuitArea[], want:
  * seed)대로(turnLifts). 본 운동에 이미 있는 동작(avoid)은 다른 것이 있으면 피한다. 세트 수는 정해진 길이에
  * 들어오게 줄인다(2세트 밑으로는 안 내린다). 쓸 동작이 하나도 없으면 null.
  */
-function planStrength(input: CircuitInput, pool: Pool, layout: 'mid' | 'long', avoid: ReadonlySet<string>): CircuitStrength | null {
+function planStrength(input: CircuitInput, pool: Pool, layout: StrengthLayout, avoid: ReadonlySet<string>, zone: CircuitZone | null = null): CircuitStrength | null {
   const tier = tierOf(input.level);
   const dose = STRENGTH_DOSE[tier];
-  const want = layout === 'long' && tier === 'beginner' ? 3 : 2;
+  // 75분은 세 동작(한자리에서 번갈아), 60분 초보도 세 동작
+  const want = layout === 'xlong' || (layout === 'long' && tier === 'beginner') ? 3 : 2;
   const areas = circuitFocusAreas(input);
-  // 오늘 근력 운동 대신이면 오늘 부위로, 서킷 날(계획)이면 한 주 차례대로
-  const picks = areas.length ? focusLifts(tier, pool, areas, want, avoid) : turnLifts(input, tier, pool, want, avoid);
+  // 오늘 근력 운동 대신이면 오늘 부위로, 서킷 날(계획)이면 한 주 차례대로 — 헬스장이면 같은 자리 둘을 번갈아
+  const raw = areas.length ? focusLifts(tier, pool, areas, want, avoid) : turnLifts(input, tier, pool, want, avoid);
+  const picks = pairStations(raw, tier, pool, zone, avoid);
+  // 강도 단계 +2부터는 한 개 덜 남긴다 — 큰 동작이라 1개 밑으로는 내리지 않는다(실패까지 가지 않는다)
+  const rir = clamp(dose.targetRir - ((input.intensityStep ?? 0) >= 2 ? 1 : 0), 1, dose.targetRir);
   const lifts: CircuitLift[] = picks.map(({ id, pattern }) => {
     const exercise = pool.get(id)!;
     return {
       exerciseId: id, name: exercise.name, pattern, sets: dose.sets,
-      repRange: { ...dose.repRange }, targetRir: dose.targetRir,
+      repRange: { ...dose.repRange }, targetRir: rir,
       note: exercise.unilateral ? '한쪽씩' : undefined,
     };
   });
@@ -1436,7 +1734,7 @@ function planStrength(input: CircuitInput, pool: Pool, layout: 'mid' | 'long', a
   const [low, high] = STRENGTH_WINDOW[layout];
   const perRound = lifts.reduce((sum, lift) => sum + liftSetSeconds(lift) + STRENGTH_REST_SECONDS, 0);
   // 60분은 세트를 하나 더(초보는 동작이 하나 더) — 그래도 길이를 넘으면 줄인다
-  let sets = layout === 'long' && tier !== 'beginner' ? 5 : dose.sets;
+  let sets = layout !== 'mid' && tier !== 'beginner' ? 5 : dose.sets;
   while (sets > 2 && sets * perRound > high * 60) sets -= 1;
   for (const lift of lifts) lift.sets = sets;
   const order: [number, number][] = [];
@@ -1453,7 +1751,7 @@ function planStrength(input: CircuitInput, pool: Pool, layout: 'mid' | 'long', a
 }
 
 /** 시간이 남으면 근력 파트에 세트를 하나씩 더한다(5세트 · 정한 길이까지). 늘어난 분을 돌려준다 */
-function growStrength(strength: CircuitStrength, layout: 'mid' | 'long', spare: number): CircuitStrength {
+function growStrength(strength: CircuitStrength, layout: StrengthLayout, spare: number): CircuitStrength {
   const [low, high] = STRENGTH_WINDOW[layout];
   const perRound = strength.lifts.reduce((sum, lift) => sum + liftSetSeconds(lift) + strength.restSeconds, 0);
   let sets = strength.lifts[0]?.sets ?? 0;
@@ -1485,15 +1783,16 @@ function stretchOpener(steps: MobilityStep[], budgetSeconds: number): MobilitySt
 }
 
 /**
- * 60분의 두 번째 블록(8~10분) — 등록한 유산소 기계가 있으면 하루씩 번갈아 꾸준한 유산소(대화가 되는 세기),
- * 아니면 두 번째 짧은 서킷(하고 쉬기 — 유산소 하나 · 하체 맨몸 하나 · 몸통 하나). 초보의 처음 두 주는 기계가
- * 있으면 꾸준한 유산소.
+ * 60 · 75분의 두 번째 블록(6~12분) — 등록한 유산소 기계가 있으면 하루씩 번갈아 꾸준한 유산소(대화가 되는 세기),
+ * 아니면 두 번째 짧은 서킷(하고 쉬기 — 숨차기 하나 · 하체 맨몸 하나 · 몸통 하나). 초보의 처음 두 주는 기계가
+ * 있으면 꾸준한 유산소. 헬스장(한자리)이면 기계가 있는 한 늘 꾸준한 유산소 — 기계까지 한 번 걷고 그 자리에서 끝낸다.
+ * 짧은 서킷도 한 구역 안의 동작으로(유산소 기계를 바퀴마다 오가지 않는다).
  */
-function secondBlock(input: CircuitInput, pool: Pool, cardio: readonly CircuitCardio[], avoid: ReadonlySet<string>, minutes: number, week: number): CircuitExtra | null {
+function secondBlock(input: CircuitInput, pool: Pool, cardio: readonly CircuitCardio[], avoid: ReadonlySet<string>, minutes: number, week: number, zone: CircuitZone | null = null, step = 0): CircuitExtra | null {
   const seed = Math.abs(Math.trunc(input.seed ?? 0));
   const machines = cardio.filter((item) => item.equipmentId && !item.impact);
   const early = input.level === 'beginner' && week < 2;
-  if (machines.length > 0 && (seed % 2 === 1 || early)) {
+  if (machines.length > 0 && (seed % 2 === 1 || early || zone)) {
     const item = machines[Math.floor(seed / 2) % machines.length]!;
     return {
       kind: 'cardio', title: '꾸준한 유산소', minutes, rounds: 1, workSeconds: minutes * 60, restSeconds: 0,
@@ -1503,16 +1802,21 @@ function secondBlock(input: CircuitInput, pool: Pool, cardio: readonly CircuitCa
       }],
     };
   }
-  const timing = intervalTiming(input.level, week);
-  const fresh = cardio.filter((item) => !avoid.has(CARDIO_PREFIX + item.id));
-  const pickCardio = (fresh.length ? fresh : cardio)[seed % Math.max(1, (fresh.length ? fresh : cardio).length)];
-  const lower = ['bodyweight-reverse-lunge', 'bodyweight-squat', 'kettlebell-swing', 'glute-bridge', 'step-up'].filter((id) => pool.ok(id));
-  const core = ['dead-bug', 'plank', 'bird-dog', 'reverse-crunch', 'crunch', 'side-plank'].filter((id) => pool.ok(id));
-  const pickOf = (list: readonly string[]) => list.find((id) => !avoid.has(id)) ?? list[0];
+  const timing = intervalTiming(input.level, week, Math.min(step, 1));
+  const inZone = zone ? zonePool(pool, zone) : pool;
+  // 한자리면 유산소 기계 대신 그 자리의 숨차기(맨몸 유산소가 있으면 그것)
+  const usable = zone ? cardio.filter((item) => !item.equipmentId) : cardio;
+  const fresh = usable.filter((item) => !avoid.has(CARDIO_PREFIX + item.id));
+  const list = fresh.length ? fresh : usable;
+  const pickCardio = list[seed % Math.max(1, list.length)];
+  const engine = ['mountain-climber', 'step-back-burpee', 'bear-crawl', 'jumping-jack'].filter((id) => inZone.ok(id));
+  const lower = ['bodyweight-reverse-lunge', 'bodyweight-squat', 'kettlebell-swing', 'glute-bridge', 'step-up'].filter((id) => inZone.ok(id));
+  const core = ['dead-bug', 'plank', 'bird-dog', 'reverse-crunch', 'crunch', 'side-plank'].filter((id) => inZone.ok(id));
+  const pickOf = (ids: readonly string[]) => ids.find((id) => !avoid.has(id)) ?? ids[0];
   const work = timing.workSeconds;
   const moves: CircuitMove[] = [];
   if (pickCardio) moves.push({ ...cardioMove(pickCardio, work), amount: work, unit: 'seconds', display: `${work}초 동안`, note: undefined });
-  for (const id of [pickOf(lower), pickOf(core)]) {
+  for (const id of [pickCardio ? undefined : pickOf(engine), pickOf(lower), pickOf(core)]) {
     if (!id) continue;
     const exercise = pool.get(id)!;
     moves.push({ ...makeMove(exercise, work), amount: work, unit: 'seconds', display: `${work}초 동안` });
@@ -1523,6 +1827,30 @@ function secondBlock(input: CircuitInput, pool: Pool, cardio: readonly CircuitCa
     kind: 'piece', title: '두 번째 짧은 서킷', minutes,
     rounds: Math.max(1, Math.round((minutes * 60) / (cycle * moves.length))),
     ...timing, moves,
+  };
+}
+
+/** 전력 마무리 동작 — 한자리에서, 기술 · 무거운 동작 없이(케틀벨 스윙 같은 엉덩이 접기도 지친 채로는 넣지 않는다) */
+const SPRINT_MOVES = ['step-back-burpee', 'mountain-climber', 'squat-jump', 'jumping-jack', 'bodyweight-squat', 'bear-crawl', 'knee-push-up'];
+
+export const SPRINT_TITLE_KO = '전력 마무리';
+
+/**
+ * 빡세게 — 본 운동 바로 뒤 4~6분 전력 마무리(60 · 75분). 짧고 세게(중급부터 20초/10초, 초보는 30초/30초) 두 동작을 번갈아.
+ * 뛰는 동작은 넣어도 되는 날만(pool이 거른다). 본 운동에 있던 동작은 다른 것이 있으면 피한다.
+ */
+function sprintBlock(input: CircuitInput, pool: Pool, avoid: ReadonlySet<string>, minutes: number): CircuitExtra | null {
+  const timing = input.level === 'beginner' ? { workSeconds: 30, restSeconds: 30 } : { workSeconds: 20, restSeconds: 10 };
+  const usable = SPRINT_MOVES.filter((id) => pool.ok(id));
+  const ids = [...usable.filter((id) => !avoid.has(id)), ...usable.filter((id) => avoid.has(id))].slice(0, 2);
+  if (ids.length < 2) return null;
+  const work = timing.workSeconds;
+  const cycle = timing.workSeconds + timing.restSeconds;
+  return {
+    kind: 'sprint', title: SPRINT_TITLE_KO, minutes,
+    rounds: Math.max(1, Math.round((minutes * 60) / (cycle * ids.length))),
+    ...timing,
+    moves: ids.map((id) => ({ ...makeMove(pool.get(id)!, work), amount: work, unit: 'seconds' as const, display: `${work}초 동안` })),
   };
 }
 
@@ -1574,7 +1902,7 @@ export const PRACTICE_LOAD_SHARE = 0.5;
  *   · 쉬는 시계는 없다. 스스로 "다음 동작"을 누르고, 안 누르면 seconds 뒤에 넘어간다(기구를 챙길 시간까지).
  * 길이는 동작 하나에 1분까지만 잡는다(동작이 둘이면 2분) — 남는 시간은 다른 블록이 쓴다.
  */
-function planPractice(movements: readonly CircuitMovement[], target: number, input: Pick<CircuitInput, 'level' | 'pain'>): CircuitPractice | null {
+function planPractice(movements: readonly CircuitMovement[], target: number, input: Pick<CircuitInput, 'level' | 'pain'>, scale: CircuitScale = 'base'): CircuitPractice | null {
   if (target <= 0 || movements.length === 0) return null;
   const reps = target >= 4 ? 5 : target >= 3 ? 4 : 3;
   const hold = target >= 3 ? 15 : 10;
@@ -1583,14 +1911,16 @@ function planPractice(movements: readonly CircuitMovement[], target: number, inp
   const careful = !jumpsAllowed(input.level, input.pain ?? []);
   const steps: CircuitPracticeStep[] = [];
   for (const item of movements) {
-    const base = item.scales.base;
+    // 연습은 처음 눌린 강도의 동작으로(단계 +2 · 빡세게면 어렵게) — 열쇠는 늘 기본 동작 id
+    const base = item.scales[scale];
+    const key = item.scales.base.exerciseId;
     const baseCardio = base.cardio ? circuitCardioById(base.cardio) : undefined;
     const easyCardio = item.scales.easy.cardio ? circuitCardioById(item.scales.easy.cardio) : undefined;
     const cardio = baseCardio && careful && baseCardio.impact && easyCardio ? easyCardio : baseCardio;
     if (cardio) {
       if (steps.some((step) => step.move.cardio === cardio.id)) continue;
       steps.push({
-        key: base.exerciseId,
+        key,
         move: {
           exerciseId: CARDIO_PREFIX + cardio.id, name: cardio.name, amount: cardioSeconds, unit: 'seconds',
           display: unitDisplay(cardioSeconds, 'seconds'), note: '천천히', cardio: cardio.id,
@@ -1609,7 +1939,7 @@ function planPractice(movements: readonly CircuitMovement[], target: number, inp
     const light = timed ? '편하게' : loaded ? '가벼운 무게로' : '천천히';
     const move = makeMove(exercise, timed ? hold : reps, light);
     steps.push({
-      key: base.exerciseId, move, cue: demoFor(exercise).cues[0] ?? '', seconds: 0,
+      key, move, cue: demoFor(exercise).cues[0] ?? '', seconds: 0,
       ...(loaded ? { loadShare: PRACTICE_LOAD_SHARE, workReps: base.unit === 'reps' && base.amount >= 3 ? base.amount : 10 } : {}),
     });
   }
@@ -1647,71 +1977,140 @@ export function buildCircuit(input: CircuitInput): CircuitSession {
   return second.totalMinutes <= budget && second.totalMinutes >= first.totalMinutes ? second : first;
 }
 
+/** 강도 단계 범위 — 처음은 0 */
+export const MIN_INTENSITY_STEP = -2;
+export const MAX_INTENSITY_STEP = 3;
+
+/** 단계 하나에 분량 10%. 빡세게는 거기에 20% 더 */
+export const STEP_SHARE = 0.1;
+export const HARD_SHARE = 1.2;
+
+/** 그날 동작마다 처음 눌려 있는 강도 — 단계 +2 · 빡세게는 어렵게, -2는 쉽게 */
+export function defaultScaleFor(step: number, mode: CircuitMode = 'base'): CircuitScale {
+  if (mode === 'hard' || step >= 2) return 'hard';
+  return step <= -2 ? 'easy' : 'base';
+}
+
+/** 1분마다 — 한 동작이 1분 안에 끝나게(45초쯤). 늘린 분량이 이 선을 넘지 않게 한다 */
+function minuteLimit(move: CircuitMove, slot: CircuitSlot): number {
+  const cardio = move.cardio ? circuitCardioById(move.cardio) : undefined;
+  if (cardio) return Math.max(cardio.step, Math.floor(45 / cardio.secondsPer / cardio.step) * cardio.step);
+  if (move.unit === 'seconds') return 45;
+  const sides = move.note?.includes('한쪽씩') ? 2 : 1;
+  return Math.max(4, Math.floor(45 / ((slot === 'engine' ? 4 : 3) * sides)));
+}
+
 function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   const level = input.level;
   const week = Math.max(0, Math.trunc(input.weekIndex ?? 0));
   const pool = poolFor(input);
-  const length = input.length ? circuitLengthOf(input.length) : undefined;
+  const length = input.length ? circuitLengthOf(input.length, level) : undefined;
   const budget = Math.max(10, Math.round(length ?? input.minutes ?? DEFAULT_CIRCUIT_MINUTES[level]));
-  const layout: 'short' | 'mid' | 'long' = budget >= 53 ? 'long' : budget >= 38 ? 'mid' : 'short';
+  const layout: 'short' | 'mid' | 'long' | 'xlong' = budget >= 68 && level !== 'beginner' ? 'xlong' : budget >= 53 ? 'long' : budget >= 38 ? 'mid' : 'short';
+  const longish = layout === 'long' || layout === 'xlong';
   const [mainMin, mainMax] = MAIN_MINUTES[level];
   const benchmark = input.benchmark ?? null;
   const spec = benchmark ? benchmarkSpec(level, benchmark) : null;
   const advanced = level === 'advanced' || level === 'expert';
   const longChipper = Boolean(input.longChipper) && advanced && layout === 'long' && !benchmark;
+  const hard = input.mode === 'hard';
+  // 강도 단계 — 기본 서킷(4주마다 견주는 잣대)에는 쓰지 않는다. 빡세게는 기본 서킷에도 쓰고, 견줄 때 그렇다고 말한다
+  const step = benchmark ? 0 : clamp(Math.round(input.intensityStep ?? 0), MIN_INTENSITY_STEP, MAX_INTENSITY_STEP);
+  const seed = Math.abs(Math.trunc(input.seed ?? 0));
+  // 한자리 — 헬스장이면 본 운동을 한 구역에서(집이면 null)
+  const zone = circuitZone(input);
+  const mainPool = zonePool(pool, zone);
   // 기본 서킷은 유산소 없이 — 늘 같은 동작이라야 지난번과 견준다
   const cardio = benchmark ? [] : circuitCardioOptions(input);
+  // 한자리면 본 운동에 유산소 기계를 넣지 않는다 — 몸 풀기 · 두 번째 블록 · 빨리 끝내기의 시작과 끝으로 뺀다
+  const mainCardio = zone ? cardio.filter((item) => !item.equipmentId) : cardio;
 
-  const warmBudget = layout === 'long' ? 600 : layout === 'mid' ? 480 : budget >= 30 ? 300 : budget >= 20 ? 180 : 120;
-  const coolBudget = layout === 'long' ? 300 : layout === 'mid' ? 240 : budget >= 25 ? 180 : 120;
+  const warmBudget = longish ? 600 : layout === 'mid' ? 480 : budget >= 30 ? 300 : budget >= 20 ? 180 : 120;
+  const coolBudget = longish ? 300 : layout === 'mid' ? 240 : budget >= 25 ? 180 : 120;
 
   // 근력 파트 길이를 먼저 — 본 운동이 남은 시간을 쓴다
-  const strengthPool = layout === 'short' ? null : poolFor(input, STRENGTH_CEILING);
-  const provisional = strengthPool && layout !== 'short' ? planStrength(input, strengthPool, layout, new Set()) : null;
+  const strengthLayout: StrengthLayout | null = layout === 'short' ? null : layout;
+  const strengthPool = strengthLayout ? poolFor(input, STRENGTH_CEILING) : null;
+  const provisional = strengthPool && strengthLayout ? planStrength(input, strengthPool, strengthLayout, new Set(), zone) : null;
   const strengthPlan = provisional?.minutes ?? 0;
 
   const wanted = longChipper
     ? { format: 'forTime' as const, shape: 'chipper' as const }
-    : spec ?? allowedFormat(level, week, input.format ?? circuitFormatsFor(level, week)[0]!.format, input.shape ?? 'rounds');
+    : spec ?? allowedFormat(level, week, input.format ?? circuitFormatsFor(level, week, step)[0]!.format, input.shape ?? 'rounds');
   const fixed = allowedFormat(level, week, wanted.format, wanted.shape);
   const format = fixed.format;
   const shape = fixed.shape;
-  const timing = format === 'intervals' ? intervalTiming(level, week) : null;
+  // 하고 쉬기 — 단계 · 빡세게로 운동이 길고 쉬기가 짧아진다(기본 서킷은 늘 같은 시간)
+  const timing = format === 'intervals' ? (spec ? intervalTiming(level, week) : intervalTiming(level, week, step, hard)) : null;
 
   // 본 운동 길이 — 기본 서킷은 늘 같은 길이(견줄 수 있게)
   const warmMinutesPlan = Math.ceil(warmBudget / 60);
   const coolMinutesPlan = Math.ceil(coolBudget / 60);
-  // 동작 연습(30분 2 · 45분 3 · 60분 4) — 60분은 두 번째 블록을 8분에서 6분으로 줄여 먼저 내준다
+  // 동작 연습(30분 2 · 45분 3 · 60 · 75분 4) — 60분은 두 번째 블록을 8분에서 6분으로 줄여 먼저 내준다
   const practicePlan = practiceMinutesFor(budget);
-  const secondPlan = layout === 'long' && !longChipper ? (practicePlan > 0 ? 6 : 8) : 0;
-  const rest = budget - (warmCool ?? warmMinutesPlan + coolMinutesPlan) - strengthPlan - secondPlan - practicePlan;
+  // 빡세게 — 60 · 75분은 본 운동 뒤 4~6분 전력 마무리(60분은 그 자리를 두 번째 블록보다 먼저 쓴다)
+  const finisherOn = hard && longish && !longChipper;
+  const finisherPlan = finisherOn ? 4 : 0;
+  // 75분 — 두 번째 블록 12분 뒤에 몸통 블록 5분
+  const closerPlan = layout === 'xlong' && !longChipper ? 5 : 0;
+  const secondPlan = !longish || longChipper ? 0 : layout === 'xlong' ? 12 : finisherOn ? 0 : practicePlan > 0 ? 6 : 8;
+  const rest = budget - (warmCool ?? warmMinutesPlan + coolMinutesPlan) - strengthPlan - secondPlan - practicePlan - finisherPlan - closerPlan;
+  const low = longish ? Math.max(mainMin, 12) : mainMin;
+  // 75분의 본 운동은 20분(단계 상한 안) — 길이는 블록을 더해서 채운다
+  const top = layout === 'xlong' ? Math.min(mainMax, 20) : mainMax;
   let minutes = spec
     ? spec.minutes
-    : longChipper ? clamp(rest, 25, 35) : clamp(rest, layout === 'long' ? Math.max(mainMin, 12) : mainMin, mainMax);
+    : longChipper ? clamp(rest, 25, 35) : clamp(rest, low, top);
+  const plainMinutes = minutes;
+  if (!spec && !longChipper) {
+    // 강도 — 단계 +1 · +2는 본 운동 1 · 2분 더, 빡세게는 단계 상한까지(그날 길이 안에서 — 동작 연습 · 75분 두 번째 블록을 조금 줄여서)
+    const room = rest + Math.max(0, practicePlan - 2) + (layout === 'xlong' ? secondPlan - 8 : 0);
+    if (hard) minutes = Math.max(minutes, Math.min(mainMax, room));
+    else if (step > 0) minutes = Math.max(minutes, Math.min(mainMax, minutes + Math.min(2, step), room));
+    else if (step < 0) minutes = Math.max(low, minutes - Math.min(2, -step));
+  }
   if (!spec && !longChipper && format === 'emom') {
-    // 1분마다는 동작 수의 배수로 — 동작마다 같은 바퀴 수
-    const n = minutes >= 12 && minutes % 4 === 0 ? 4 : 3;
-    minutes = Math.max(mainMin, minutes - (minutes % n));
-    if (minutes > mainMax) minutes -= n;
+    // 1분마다는 동작 수의 배수로 — 동작마다 같은 바퀴 수. 단계를 올렸는데 배수로 맞추다 오히려 짧아지면 원래 길이로
+    const fit = (value: number) => {
+      const n = value >= 12 && value % 4 === 0 ? 4 : 3;
+      const out = Math.max(mainMin, value - (value % n));
+      return out > mainMax ? out - n : out;
+    };
+    const plain = fit(plainMinutes);
+    minutes = fit(hard || step <= 0 ? minutes : Math.min(minutes, plain + 2));
+    if (step > 0 || hard) minutes = Math.max(minutes, plain);
+    if (step < 0) minutes = Math.min(minutes, plain);
   }
 
   const count = longChipper ? 6 : moveCount({ format, shape, minutes });
-  const picks = pickMovements({ ...input, focus: input.focus ?? 'full', focusMuscles: benchmark ? [] : input.focusMuscles }, pool, count, cardio);
+  const pickInput = { ...input, focus: input.focus ?? 'full', focusMuscles: benchmark ? [] : input.focusMuscles };
+  let picks = pickMovements(pickInput, mainPool, count, mainCardio);
+  if (zone && picks.length < Math.min(3, count)) {
+    // 한 구역 동작이 모자라면(케이블 하나뿐인데 아픈 곳이 많다 등) 밖의 동작으로 채운다 — 근력 기계는 그래도 넣지 않는다.
+    // 그만큼 바퀴마다 걷는 시간을 더한다(transitionSeconds)
+    const noMachines: Pool = { ok: (id) => pool.ok(id) && exerciseById(id)?.equipment !== 'machine', get: pool.get };
+    const more = pickMovements(pickInput, noMachines, count, mainCardio).filter((pick) => !picks.some((other) => pickedId(other) === pickedId(pick)));
+    picks = [...picks, ...more].slice(0, count);
+  }
   // 오늘 근력 운동 대신이면 오늘 부위 갈래 — 근력 파트 · 본 운동 앞자리 · 카드의 "오늘 부위"
   const areas = circuitFocusAreas({ ...input, benchmark });
   if (longChipper) {
-    // 긴 목록은 유산소로 시작한다(기계가 있으면 기계) — 목록 안에 이미 있는 것은 빼고
+    // 긴 목록은 유산소로 시작한다(기계가 있으면 기계) — 목록 안에 한 번뿐이라 기계까지 걷는 것은 처음 한 번이다
     const taken = new Set(picks.map(pickedId));
     const first = [...cardio].sort((a, b) => Number(Boolean(b.equipmentId)) - Number(Boolean(a.equipmentId)))
       .find((item) => !taken.has(CARDIO_PREFIX + item.id));
     if (first) picks.unshift({ slot: 'engine', cardio: first });
   }
-  const factor = longChipper ? 3 : shape === 'chipper' ? 2.5 : format === 'emom' ? 0.9 : 1;
-  const cardioFactor = shape === 'chipper' ? 2 : format === 'emom' ? 0.6 : 1;
+  // 분량 — 방식 배수 × 강도 단계(단계마다 10%) × 빡세게(20%)
+  const adapt = (1 + STEP_SHARE * step) * (hard ? HARD_SHARE : 1);
+  const factor = (longChipper ? 3 : shape === 'chipper' ? 2.5 : format === 'emom' ? 0.9 : 1) * adapt;
+  const cardioFactor = (shape === 'chipper' ? 2 : format === 'emom' ? 0.6 : 1) * adapt;
+  const mainShape = { format, shape, workSeconds: timing?.workSeconds, adapt };
   let movements: CircuitMovement[] = picks.map((pick) => {
+    const moveFactor = pick.role === 'light' && !pick.cardio ? factor * LIGHT_FACTOR : factor;
     const scales = pick.cardio
       ? cardioScales(pick.cardio, level, cardioFactor, cardio)
-      : scalesFor(pick.exercise!, pick.slot, level, pool, pick.role === 'light' ? factor * LIGHT_FACTOR : factor);
+      : scalesFor(pick.exercise!, pick.slot, level, mainPool, moveFactor);
     if (pick.role === 'light' && !pick.cardio) {
       // 다른 부위 가볍게 — 화면에 "가볍게"를 붙인다(기본 · 쉽게만. 어렵게는 스스로 고른 것이다)
       for (const scale of ['easy', 'base'] as const) {
@@ -1719,45 +2118,36 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
         scales[scale] = { ...move, note: [move.note, LIGHT_NOTE_KO].filter(Boolean).join(' · ') };
       }
     }
-    if (shape === 'chipper') {
-      for (const scale of CIRCUIT_SCALES) {
-        const move = scales[scale];
-        if (move.unit === 'reps' && !move.cardio) {
-          const amount = Math.max(5, Math.round(move.amount / 5) * 5);
-          scales[scale] = { ...move, amount, display: `${amount}회` };
-        }
-      }
-    }
-    return { slot: pick.slot, scales };
+    return { slot: pick.slot, scales: shapeScales(scales, pick.slot, mainShape), factor: pick.cardio ? cardioFactor : moveFactor };
   });
-  if (format === 'intervals' && timing) {
-    movements = movements.map((item) => ({ ...item, scales: timedScales(item.scales, timing.workSeconds) }));
-  }
 
   let ladderStep: number | undefined;
-  if (shape === 'ladder') {
-    ladderStep = 2;
-    movements = movements.map((item) => {
-      const scales = { ...item.scales };
-      for (const scale of CIRCUIT_SCALES) {
-        const move = scales[scale];
-        if (move.unit !== 'reps' || move.cardio) continue;
-        const step = scale === 'easy' ? 1 : scale === 'hard' ? 3 : 2;
-        scales[scale] = { ...move, amount: step, display: `${step}회부터 바퀴마다 +${step}` };
-      }
-      return { ...item, scales };
-    });
+  if (shape === 'ladder') ladderStep = 2;
+
+  // 빨리 끝내기의 시작과 끝 — 헬스장에서 유산소 기계를 바퀴마다 오가지 않고 시작과 끝에 한 번씩(이틀에 한 번쯤)
+  const machines = zone && !benchmark ? cardio.filter((item) => item.equipmentId) : [];
+  let bookend: CircuitMove | undefined;
+  if (format === 'forTime' && shape === 'rounds' && machines.length > 0 && seed % 2 === 0) {
+    const item = machines[Math.floor(seed / 2) % machines.length]!;
+    bookend = cardioMove(item, cardioAmount(item, level, 2 * adapt), BOOKEND_NOTE_KO);
   }
+  // 한 구역 밖 동작이 바퀴 안에 남았으면 한 바퀴에 20초씩 걷는다고 본다
+  const outside = zone ? movements.some((item) => !inCircuitZone(item.scales.base.exerciseId, zone)) : false;
+  const transitionSeconds = outside ? TRANSITION_SECONDS : 0;
 
   const draft: CircuitMain = {
     format, shape, minutes, movements, ladderStep, title: '', how: '',
     ...(timing ?? {}),
+    ...(bookend ? { bookend } : {}),
+    ...(transitionSeconds ? { transitionSeconds } : {}),
+    ...(adapt !== 1 ? { adapt } : {}),
   };
   if (format === 'forTime') {
     if (shape === 'chipper') draft.rounds = 1;
     else {
-      const each = roundSeconds(movements);
-      draft.rounds = spec?.rounds ?? clamp(Math.floor((minutes * 60 * 0.8) / Math.max(60, each)), 2, 6);
+      const each = roundSeconds(movements) + transitionSeconds;
+      const bookendSeconds = bookend ? 2 * (bookend.amount * (circuitCardioById(bookend.cardio!)?.secondsPer ?? 1) + TRANSITION_SECONDS) : 0;
+      draft.rounds = spec?.rounds ?? clamp(Math.floor((minutes * 60 * 0.8 - bookendSeconds) / Math.max(60, each)), 2, 6);
     }
   }
   draft.title = formatTitle(draft);
@@ -1767,7 +2157,7 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
 
   // 근력 파트 — 본 운동에 있는 동작은 피해서(다른 것이 있으면)
   const mainIds = new Set(picks.map(pickedId));
-  const final = strengthPool && provisional ? planStrength(input, strengthPool, layout as 'mid' | 'long', mainIds) : null;
+  const final = strengthPool && provisional && strengthLayout ? planStrength(input, strengthPool, strengthLayout, mainIds, zone) : null;
   // 바꾼 동작이 더 오래 걸리면(한쪽씩) 처음 고른 것 — 본 운동 길이가 이미 그 길이로 정해졌다
   let strength = final && provisional && final.lifts.length === provisional.lifts.length && final.minutes <= provisional.minutes ? final : provisional;
 
@@ -1785,46 +2175,69 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   const mobility = mobilityFor(wide, { equipment: gear, budgetSeconds: warmBudget });
   const warmup = layout === 'short' ? mobility : stretchOpener(mobility, warmBudget);
   const cooldown = cooldownFor(wide, coolBudget);
-  const warmupMinutes = Math.max(1, Math.round(warmup.reduce((sum, step) => sum + step.seconds, 0) / 60));
-  const cooldownMinutes = Math.max(1, Math.round(cooldown.reduce((sum, step) => sum + step.seconds, 0) / 60));
-  // 동작 연습 — 남은 자리 안에서(긴 목록은 본 운동이 25분 밑으로 안 내려가 자리가 좁다). 자리가 없으면 뺀다
+  const warmupMinutes = Math.max(1, Math.round(warmup.reduce((sum, item) => sum + item.seconds, 0) / 60));
+  const cooldownMinutes = Math.max(1, Math.round(cooldown.reduce((sum, item) => sum + item.seconds, 0) / 60));
+  // 동작 연습 — 남은 자리 안에서(긴 목록은 본 운동이 25분 밑으로 안 내려가 자리가 좁다). 자리가 없으면 뺀다.
+  // 뒤에 꼭 와야 하는 블록(60분 두 번째 6 · 75분 두 번째 8 · 빡세게 전력 마무리 4)의 자리는 남긴다
   const practiceRoom = budget - warmupMinutes - (strength?.minutes ?? 0) - cooldownMinutes - minutes;
-  const practice = practiceRoom >= 1 ? planPractice(movements, Math.min(practicePlan, practiceRoom), input) : null;
+  const mustAfter = (finisherOn ? 4 : 0) + (longChipper ? 0 : layout === 'xlong' ? 8 : layout === 'long' && !finisherOn ? 6 : 0);
+  const practiceTarget = mustAfter > 0 && practiceRoom - mustAfter >= 1 ? Math.min(practicePlan, practiceRoom - mustAfter) : Math.min(practicePlan, practiceRoom);
+  const defaultScale = defaultScaleFor(step, hard ? 'hard' : 'base');
+  const practice = practiceTarget >= 1 ? planPractice(movements, practiceTarget, input, defaultScale) : null;
   const practiceMinutes = practice?.minutes ?? 0;
-  const left = practiceRoom - practiceMinutes;
+  let left = practiceRoom - practiceMinutes;
+  // 빡세게 전력 마무리(4~6분) — 75분은 두 번째 블록 8분을 남기고, 60분은 10분 넘게 남으면 4분만 쓰고 두 번째 블록에 준다
+  let finisher: CircuitExtra | null = null;
+  if (finisherOn) {
+    const room = left - (layout === 'xlong' ? 8 : 0);
+    const take = layout === 'long' && room >= 10 ? 4 : clamp(room, 4, layout === 'xlong' ? 5 : 6);
+    if (room >= 4) finisher = sprintBlock(input, mainPool, mainIds, take);
+    left -= finisher?.minutes ?? 0;
+  }
   let extra: CircuitExtra | null = null;
-  if (layout === 'long' && !longChipper) {
-    if (left >= 6) extra = secondBlock(input, pool, cardio, mainIds, clamp(left, 6, 10), week);
+  if (longish && !longChipper) {
+    const [least, most] = layout === 'xlong' ? [8, 12] : [6, 10];
+    // 75분은 몸통 블록 자리(5분)를 먼저 남긴다 — 두 번째 블록이 8분 밑으로 내려가지 않는 한
+    const want = layout === 'xlong' && left - closerPlan >= least ? left - closerPlan : left;
+    if (left >= least) extra = secondBlock(input, pool, cardio, mainIds, clamp(want, least, most), week, zone, step);
   } else if (!longChipper && left >= 4 && (length || !(level === 'beginner' && week < 2))) {
     // 초보의 처음 두 주는 몸통 마무리를 붙이지 않았다 — 길이를 직접 골랐으면 그 길이를 채운다(시계가 정하는 하고 쉬기다)
     extra = coreExtra(input, pool, new Set(exercises.map((item) => item.id)), left >= 8 ? 6 : 4);
   }
+  left -= extra?.minutes ?? 0;
+  // 75분 — 두 번째 블록 뒤 몸통 블록 5분(자리가 4분 넘게 남으면)
+  let closer = closerPlan && left >= 4 ? coreExtra(input, pool, new Set(exercises.map((item) => item.id)), Math.min(5, left)) : null;
   // 그래도 시간이 남으면(본 운동이 상한에 닿았다) 근력 파트에 세트를 더한다 — 숨찬 운동은 늘리지 않는다
-  const spare = left - (extra?.minutes ?? 0);
-  if (strength && layout !== 'short' && spare >= 2) strength = growStrength(strength, layout as 'mid' | 'long', spare);
-  // 60분인데 아직 남으면(유산소 기계 · 폼롤러가 없어 몸 풀기가 짧다) 두 번째 블록을 12분까지
-  const used = warmupMinutes + (strength?.minutes ?? 0) + practiceMinutes + minutes + (extra?.minutes ?? 0) + cooldownMinutes;
-  if (extra && layout === 'long' && budget - used >= 1 && extra.minutes < 12) extra = lengthenExtra(extra, Math.min(12, extra.minutes + budget - used));
+  const spare = left - (closer?.minutes ?? 0);
+  if (strength && strengthLayout && spare >= 2) strength = growStrength(strength, strengthLayout, spare);
+  const blockMinutes = () => warmupMinutes + (strength?.minutes ?? 0) + practiceMinutes + minutes + (finisher?.minutes ?? 0) + (extra?.minutes ?? 0) + (closer?.minutes ?? 0) + cooldownMinutes;
+  // 60 · 75분인데 아직 남으면(유산소 기계 · 폼롤러가 없어 몸 풀기가 짧다) 두 번째 블록을 12분까지, 빡세게면 전력 마무리를 6분까지
+  if (extra && longish && budget - blockMinutes() >= 1 && extra.minutes < 12) extra = lengthenExtra(extra, Math.min(12, extra.minutes + budget - blockMinutes()));
+  if (finisher && budget - blockMinutes() >= 1 && finisher.minutes < 6) finisher = lengthenExtra(finisher, Math.min(6, finisher.minutes + budget - blockMinutes()));
+  // 75분인데 아직 남으면(매트뿐이라 근력 동작 · 몸 풀기가 짧다) 몸통 블록을 8분까지 — 숨찬 운동은 늘리지 않는다
+  if (closer && budget - blockMinutes() >= 1 && closer.minutes < 8) closer = lengthenExtra(closer, Math.min(8, closer.minutes + budget - blockMinutes()));
   const strengthMinutes = strength?.minutes ?? 0;
-  const totalMinutes = warmupMinutes + strengthMinutes + practiceMinutes + minutes + (extra?.minutes ?? 0) + cooldownMinutes;
+  const totalMinutes = blockMinutes();
 
   // 유산소 — 한 주 유산소 분 · 피로에 더할 몫(어림)
   const mainMoves = movements.map((item) => item.scales.base);
-  const mainCardio = cardioShare(mainMoves, minutes);
+  const bookendMinutes = bookend ? (2 * bookend.amount * (circuitCardioById(bookend.cardio!)?.secondsPer ?? 1)) / 60 : 0;
+  const mainCardioMinutes = cardioShare(mainMoves, minutes);
   const extraCardio = extra?.kind === 'cardio' ? extra.minutes : extra ? cardioShare(extra.moves, extra.minutes) : 0;
   const cardioLogs: CircuitCardioLog[] = [];
-  const logCardio = (moves: readonly CircuitMove[], share: number, zone: CircuitCardioLog['zone'], block: CircuitCardioLog['block']) => {
+  const logCardio = (moves: readonly CircuitMove[], share: number, zoneName: CircuitCardioLog['zone'], block: CircuitCardioLog['block']) => {
     const withCardio = moves.filter((move) => move.cardio);
     for (const move of withCardio) {
       const mode = circuitCardioById(move.cardio!)?.cardioMode;
       const each = Math.round(share / withCardio.length);
       if (!mode || each < 1) continue;
-      const same = cardioLogs.find((log) => log.exerciseId === mode && log.zone === zone && log.block === block);
+      const same = cardioLogs.find((log) => log.exerciseId === mode && log.zone === zoneName && log.block === block);
       if (same) same.minutes += each;
-      else cardioLogs.push({ exerciseId: mode, minutes: each, zone, block });
+      else cardioLogs.push({ exerciseId: mode, minutes: each, zone: zoneName, block });
     }
   };
-  logCardio(mainMoves, mainCardio, 'hard', 'main');
+  logCardio(mainMoves, mainCardioMinutes, 'hard', 'main');
+  if (bookend) logCardio([bookend], bookendMinutes, 'hard', 'main');
   if (extra?.kind === 'cardio') logCardio(extra.moves, extra.minutes, 'steady', 'extra');
   else if (extra) logCardio(extra.moves, extraCardio, 'hard', 'extra');
 
@@ -1838,13 +2251,16 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   if (level === 'beginner') notes.push('처음에는 횟수보다 자세가 먼저입니다. 힘들면 동작을 "쉽게"로 바꾸세요.');
   if ((input.pain ?? []).some((report) => report.score >= 1)) notes.push('아프다고 하신 곳에 부담이 큰 동작과 뛰는 동작은 뺐습니다.');
   if (format === 'forTime') notes.push('자세가 무너지면 잠깐 쉬었다 하세요. 빨리보다 끝까지가 먼저입니다.');
+  if (hard) notes.push(HARD_NOTE_KO);
   if (totalMinutes > budget) notes.push(`시간이 짧아 본 운동을 가장 짧은 ${minutes}분으로 잡았습니다.`);
 
-  const extraFatigue = !extra ? 0 : extra.kind === 'cardio' ? extra.minutes * 0.15 : extra.kind === 'piece' ? extra.minutes * 0.3 : extra.minutes * 0.2;
+  const extraFatigue = (block: CircuitExtra | null) => !block ? 0 : block.kind === 'cardio' ? block.minutes * 0.15 : block.kind === 'sprint' ? block.minutes * 0.5 : block.kind === 'piece' ? block.minutes * 0.3 : block.minutes * 0.2;
   // 카드의 "오늘 부위"는 그 부위 동작이 실제로 있는 갈래만 — 기구 · 아픈 곳으로 하나도 없으면 말하지 않는다
   const inStrength = (area: CircuitArea) => (strength?.lifts ?? []).some((lift) => AREA_STRENGTH[area].patterns.includes(lift.pattern));
   const covered = areas.filter((area) => inStrength(area) || picks.some((pick) => pick.role === 'lead' && AREA_SLOTS[area].includes(pick.slot)));
   const coveredByStrength = covered.length > 0 && covered.every(inStrength);
+  // 준비물 · 자리 만들기 — 한자리(헬스장)일 때만. 처음 눌린 강도의 동작(빡세게 전력 마무리까지)
+  const kit = zone ? kitFor(zone, [...movements.map((item) => item.scales[defaultScale]), ...(finisher?.moves ?? [])]) : null;
   const session: CircuitSession = {
     name: benchmark ? benchmarkName(benchmark) : longChipper ? '오늘의 긴 서킷' : '오늘의 서킷',
     benchmark,
@@ -1861,6 +2277,13 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
     strength,
     practice,
     longChipper,
+    ...(finisher ? { finisher } : {}),
+    ...(closer ? { closer } : {}),
+    ...(hard ? { mode: 'hard' as const } : {}),
+    ...(step ? { intensityStep: step } : {}),
+    ...(defaultScale !== 'base' ? { defaultScale } : {}),
+    readySeconds: hard ? 5 : 10,
+    ...(zone ? { zone: zone.kind, kit, setupSeconds: setupSecondsFor(kit) } : {}),
     ...(areas.length ? { focusAreas: areas } : {}),
     ...(covered.length ? {
       focusLabel: circuitFocusLabel(covered),
@@ -1868,14 +2291,55 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
     } : {}),
     targetMuscles,
     // 긴 목록은 너무 숨차지 않게 하는 것이라 분당 피로를 조금 낮게 본다
-    fatigueLoad: Math.round((minutes * (longChipper ? 0.3 : 0.4) + extraFatigue) * 10) / 10,
-    cardioMinutes: Math.round(mainCardio + extraCardio),
+    fatigueLoad: Math.round((minutes * (longChipper ? 0.3 : 0.4) + extraFatigue(extra) + extraFatigue(finisher) + extraFatigue(closer)) * 10) / 10,
+    cardioMinutes: Math.round(mainCardioMinutes + bookendMinutes + extraCardio),
     cardioLogs,
     notes,
     signature: '',
   };
   session.signature = signatureOf(session);
   return session;
+}
+
+/** 빨리 끝내기 시작과 끝 덧붙임 */
+export const BOOKEND_NOTE_KO = '시작과 끝에 한 번씩';
+/** 한 구역 밖 동작이 바퀴 안에 있을 때 한 바퀴에 더하는 걷는 초 */
+export const TRANSITION_SECONDS = 20;
+/** 빡세게 날 카드의 한 줄 */
+export const HARD_NOTE_KO = '빡세게 하는 날입니다. 자세가 무너지면 바로 쉽게로 바꾸세요. 물을 챙기세요.';
+
+/**
+ * 방식에 맞게 분량을 다듬는다 — 1분마다는 늘린 분량이 1분을 넘지 않게, 긴 목록은 5회 단위, 하고 쉬기는 시간으로,
+ * 사다리는 바퀴마다 늘리는 횟수로. 본 운동을 만들 때와 "기구가 차 있어요"로 바꿀 때 같이 쓴다.
+ */
+function shapeScales(input: Record<CircuitScale, CircuitMove>, slot: CircuitSlot, main: { format: CircuitFormat; shape: CircuitShape; workSeconds?: number; adapt?: number }): Record<CircuitScale, CircuitMove> {
+  let scales = { ...input };
+  if (main.format === 'emom' && (main.adapt ?? 1) > 1) {
+    for (const scale of CIRCUIT_SCALES) {
+      const move = scales[scale];
+      const amount = Math.min(move.amount, Math.max(minuteLimit(move, slot), Math.round(move.amount / main.adapt!)));
+      if (amount !== move.amount) scales[scale] = { ...move, amount, display: unitDisplay(amount, move.unit) };
+    }
+  }
+  if (main.shape === 'chipper') {
+    for (const scale of CIRCUIT_SCALES) {
+      const move = scales[scale];
+      if (move.unit === 'reps' && !move.cardio) {
+        const amount = Math.max(5, Math.round(move.amount / 5) * 5);
+        scales[scale] = { ...move, amount, display: `${amount}회` };
+      }
+    }
+  }
+  if (main.format === 'intervals' && main.workSeconds) scales = timedScales(scales, main.workSeconds);
+  if (main.shape === 'ladder') {
+    for (const scale of CIRCUIT_SCALES) {
+      const move = scales[scale];
+      if (move.unit !== 'reps' || move.cardio) continue;
+      const each = scale === 'easy' ? 1 : scale === 'hard' ? 3 : 2;
+      scales[scale] = { ...move, amount: each, display: `${each}회부터 바퀴마다 +${each}` };
+    }
+  }
+  return scales;
 }
 
 /**
@@ -1885,7 +2349,7 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
  * 숨차기 · 몸통 · 다른 부위 가볍게로 채운다(circuitFocusAreas · focusSlots). 다음 운동 날 부위(avoidMuscles)는 가볍게도 피한다.
  */
 export function swapCircuit(input: Omit<CircuitInput, 'benchmark'> & { turn?: number }): CircuitSession {
-  const list = circuitFormatsFor(input.level, input.weekIndex ?? 0);
+  const list = circuitFormatsFor(input.level, input.weekIndex ?? 0, input.intensityStep ?? 0);
   const seed = Math.abs(Math.trunc(input.seed ?? 0));
   const turn = Math.abs(Math.trunc(input.turn ?? 0));
   const pick = list[(seed + turn) % list.length]!;
@@ -1936,7 +2400,7 @@ const FOCUS_TURN: readonly CircuitFocus[] = ['full', 'lower', 'upper'];
  * 'mixed'(지금 방식)는 모두 근력 날이다(서킷은 근력 운동 뒤 마무리로 붙는다).
  * 서킷 날마다 방식과 쓰는 곳을 돌리고, 주마다 시작 자리를 바꾼다. 그 주 첫 서킷은 기본 서킷(4주에 세 번).
  */
-export function circuitWeekPlan(input: { daysPerWeek: number; level: TrainingLevel; weekIndex: number; style: CircuitStyle; length?: CircuitLength }): CircuitWeekPlan {
+export function circuitWeekPlan(input: { daysPerWeek: number; level: TrainingLevel; weekIndex: number; style: CircuitStyle; length?: CircuitLength; intensityStep?: number }): CircuitWeekPlan {
   const days = clamp(Math.round(input.daysPerWeek), 1, 7);
   if (input.style !== 'circuit') {
     return {
@@ -1947,9 +2411,10 @@ export function circuitWeekPlan(input: { daysPerWeek: number; level: TrainingLev
   }
   const week = Math.max(0, Math.trunc(input.weekIndex));
   const strengthAt = new Set(STRENGTH_AT[days] ?? [1]);
-  const formats = circuitFormatsFor(input.level, week);
+  const formats = circuitFormatsFor(input.level, week, input.intensityStep ?? 0);
   const benchmark = benchmarkForWeek(week);
-  const length = input.length ? circuitLengthOf(input.length) : undefined;
+  // 75분은 중급부터 — 서킷 위주 주에도 다른 길이와 같이 센다(초보가 고른 75분은 60분)
+  const length = input.length ? circuitLengthOf(input.length, input.level) : undefined;
   let circuitNo = 0;
   const plan: CircuitWeekDay[] = [];
   for (let at = 0; at < days; at += 1) {
@@ -2089,9 +2554,13 @@ export function paceNeedsSafety(pace: CircuitPace, level: TrainingLevel): boolea
   return level === 'beginner' && pace !== 'steady';
 }
 
-/** 화면 한 줄 — 초보면 안전 한 줄까지 */
-export function paceText(pace: CircuitPace, level: TrainingLevel): string {
-  return paceNeedsSafety(pace, level) ? `${PACE_TEXT_KO[pace]}. ${PACE_SAFETY_KO}` : PACE_TEXT_KO[pace];
+/** 빡세게 날의 "힘들지만 쉬지 않고" — 세게 쪽으로 */
+export const PACE_HARD_TEXT_KO = '숨이 차도 멈추지 않을 만큼 세게';
+
+/** 화면 한 줄 — 초보면 안전 한 줄까지. 빡세게면 힘들지만 쉬지 않고 갈 속도가 "숨이 차도 멈추지 않을 만큼 세게"(처음부터 세게 · 꾸준히는 그대로) */
+export function paceText(pace: CircuitPace, level: TrainingLevel, mode: CircuitMode = 'base'): string {
+  const head = mode === 'hard' && pace === 'hard-steady' ? PACE_HARD_TEXT_KO : PACE_TEXT_KO[pace];
+  return paceNeedsSafety(pace, level) ? `${head}. ${PACE_SAFETY_KO}` : head;
 }
 
 /** "속도 유지"를 3분의 1 자리에서 얼마나 옮겨도 되는가(초) · 다른 말과 떨어져야 하는 초 */
@@ -2214,13 +2683,36 @@ export interface CircuitResult {
   /** 근력 파트에서 한 세트(진짜 세트로도 그날 기록에 들어간다) */
   strength?: CircuitStrengthLog[];
   /** 본 운동 뒤 블록 — 무엇을 몇 분, 끝까지 했는가 */
-  extra?: { kind: CircuitExtraKind; title: string; minutes: number; done: boolean; moves: string[] };
+  extra?: CircuitBlockRecord;
   /** 동작 연습 — 했는가 건너뛰었는가만(피로 · 세트 · 견주기에는 들어가지 않는다). 예전 기록에는 없다 */
   practice?: { minutes: number; done: boolean };
   /** 유산소 동작에 쓴 어림 분 */
   cardioMinutes?: number;
   /** 본 운동 전에 그만뒀다 — 근력 파트만 했다(견주는 기록에서 빠진다) */
   strengthOnly?: boolean;
+  /** 빡세게 전력 마무리 · 75분 몸통 블록 — 무엇을 몇 분, 끝까지 했는가 */
+  finisher?: CircuitBlockRecord;
+  closer?: CircuitBlockRecord;
+  /** 끝나고 고른 강도(오늘 강도는 어땠나요?) — 다음 서킷의 강도 단계가 이것을 본다. 이 폰의 기록에만 */
+  intensity?: CircuitIntensity;
+  /** 빡세게로 했다(기본이면 없다) */
+  mode?: 'hard';
+  /** 이 서킷을 짠 강도 단계 · 처음 눌린 강도(0 · 기본이면 없다) */
+  step?: number;
+  defaultScale?: CircuitScale;
+  /** 그날 아프다고 적었다 — 강도 단계를 올리지 않는다 */
+  painDay?: boolean;
+  /** "기구가 차 있어요"로 바꾼 동작(기본 동작 id → 바꾼 동작 id) */
+  swaps?: { from: string; to: string }[];
+}
+
+/** 본 운동 뒤 블록 한 줄 기록 */
+export interface CircuitBlockRecord {
+  kind: CircuitExtraKind;
+  title: string;
+  minutes: number;
+  done: boolean;
+  moves: string[];
 }
 
 /** 근력 파트 한 동작의 세트 — 화면 · 기록에 그대로 */
@@ -2237,6 +2729,13 @@ export interface CircuitBlocks {
   strengthOnly?: boolean;
   /** 동작 연습을 끝까지 했는가(건너뛰었으면 false) */
   practiceDone?: boolean;
+  /** 빡세게 전력 마무리 · 75분 몸통 블록을 끝까지 했는가 */
+  finisherDone?: boolean;
+  closerDone?: boolean;
+  /** 그날 아프다고 적었는가 */
+  painDay?: boolean;
+  /** "기구가 차 있어요"로 바꾼 동작 */
+  swaps?: readonly { from: string; to: string }[];
 }
 
 export interface CircuitScore {
@@ -2254,7 +2753,7 @@ export function recordCircuit(session: CircuitSession, score: CircuitScore, scal
   const picked: Record<string, CircuitScale> = {};
   const moves = main.movements.map((item) => {
     const key = item.scales.base.exerciseId;
-    const scale = scales[key] ?? 'base';
+    const scale = scales[key] ?? session.defaultScale ?? 'base';
     picked[key] = scale;
     const move = item.scales[scale];
     return `${move.name} ${move.display}`;
@@ -2311,6 +2810,16 @@ function circuitBlockFields(session: CircuitSession, blocks: CircuitBlocks): Par
   }
   if (session.cardioMinutes > 0) out.cardioMinutes = session.cardioMinutes;
   if (session.practice && (session.length || session.strength)) out.practice = { minutes: session.practice.minutes, done: Boolean(blocks.practiceDone) };
+  const record = (block: CircuitExtra, done: boolean): CircuitBlockRecord => ({
+    kind: block.kind ?? 'core', title: block.title, minutes: block.minutes, done, moves: block.moves.map((move) => `${move.name} ${move.display}`),
+  });
+  if (session.finisher) out.finisher = record(session.finisher, Boolean(blocks.finisherDone));
+  if (session.closer) out.closer = record(session.closer, Boolean(blocks.closerDone));
+  if (session.mode === 'hard') out.mode = 'hard';
+  if (session.intensityStep) out.step = session.intensityStep;
+  if (session.defaultScale && session.defaultScale !== 'base') out.defaultScale = session.defaultScale;
+  if (blocks.painDay) out.painDay = true;
+  if (blocks.swaps?.length) out.swaps = blocks.swaps.map((swap) => ({ from: swap.from, to: swap.to }));
   return out;
 }
 
@@ -2337,7 +2846,9 @@ export function circuitBlockLines(result: CircuitResult): { label: string; text:
   if (result.practice) out.push({ label: '동작 연습', text: `${result.practice.minutes}분 · ${result.practice.done ? '끝까지' : '건너뜀'}` });
   const mainName = result.shape === 'chipper' ? CIRCUIT_SHAPE_NAMES_KO.chipper : CIRCUIT_FORMAT_NAMES_KO[result.format];
   out.push({ label: '본 운동', text: result.strengthOnly ? '하지 않음' : `${mainName} ${result.minutes}분 · ${circuitResultText(result)}` });
-  if (result.extra) out.push({ label: result.extra.title, text: `${result.extra.minutes}분 · ${result.extra.done ? '끝까지' : '건너뜀'}` });
+  for (const block of [result.finisher, result.extra, result.closer]) {
+    if (block) out.push({ label: block.title, text: `${block.minutes}분 · ${block.done ? '끝까지' : '건너뜀'}` });
+  }
   return out;
 }
 
@@ -2376,8 +2887,25 @@ export interface CircuitComparison {
   trend?: 'better' | 'same' | 'worse';
   /** 지난번과 강도(쉽게 · 어렵게)가 다르다 */
   scaleChanged?: boolean;
+  /** 같은 기본 서킷인데 지난번과 그날 강도(기본 · 빡세게)가 달라 견주지 않았다 */
+  modeChanged?: boolean;
+  /** 오늘이나 지난번에 "기구가 차 있어요"로 바꾼 동작이 있다 — 견주되 그렇다고 말한다 */
+  swapped?: boolean;
   text: string;
 }
+
+/** 그날 강도 — 예전 기록은 기본 */
+export function circuitResultMode(result: Pick<CircuitResult, 'mode'>): CircuitMode {
+  return result.mode === 'hard' ? 'hard' : 'base';
+}
+
+/** 기록에 붙는 딱지 — "빡세게" */
+export function circuitResultTags(result: Pick<CircuitResult, 'mode'>): string[] {
+  return result.mode === 'hard' ? [CIRCUIT_MODE_LABELS_KO.hard] : [];
+}
+
+/** 견줄 때 붙는 덧말 */
+export const SWAP_COMPARE_NOTE_KO = '기구가 차서 바꾼 동작이 있습니다';
 
 /**
  * 같은 구성(기본 서킷 · 같은 동작 · 같은 길이)의 지난 기록과 견준다. 구성이 다르면 견주지 않는다 — 동작이 다르면
@@ -2385,11 +2913,20 @@ export interface CircuitComparison {
  */
 export function compareCircuit(current: CircuitResult, history: readonly CircuitResult[]): CircuitComparison {
   if (current.strengthOnly) return { text: '' };
-  const same = history
-    .filter((item) => item.signature === current.signature && item.id !== current.id && item.date <= current.date && !item.strengthOnly)
+  const mode = circuitResultMode(current);
+  const earlier = history
+    .filter((item) => item.id !== current.id && item.date <= current.date && !item.strengthOnly)
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  const previous = same[0];
+  // 같은 것끼리만 — 같은 구성(동작 · 분량 · 방식)이고 그날 강도(기본 · 빡세게)도 같아야 한다
+  const previous = earlier.find((item) => item.signature === current.signature && circuitResultMode(item) === mode);
   if (!previous) {
+    const other = current.benchmark ? earlier.find((item) => item.benchmark === current.benchmark && circuitResultMode(item) !== mode) : undefined;
+    if (other) {
+      return {
+        modeChanged: true,
+        text: `지난번 ${withParticle(current.name, '은/는')} ${withParticle(CIRCUIT_MODE_LABELS_KO[circuitResultMode(other)], '으로/로')} 해서 오늘(${CIRCUIT_MODE_LABELS_KO[mode]})과 견주지 않습니다.`,
+      };
+    }
     return { text: current.benchmark ? `${current.name}는 4주 뒤에 다시 합니다. 그때 오늘과 견줘 드립니다.` : '' };
   }
   const now = scoreOf(current);
@@ -2398,10 +2935,11 @@ export function compareCircuit(current: CircuitResult, history: readonly Circuit
   const trend: CircuitComparison['trend'] = now === then ? 'same' : (lower ? now < then : now > then) ? 'better' : 'worse';
   const scaleChanged = Object.keys(current.scales).some((key) => (previous.scales[key] ?? 'base') !== current.scales[key]);
   const verdict = trend === 'better' ? '나아졌습니다' : trend === 'worse' ? '지난번보다 조금 못했습니다' : '같습니다';
+  const swapped = Boolean(current.swaps?.length || previous.swaps?.length);
   return {
-    previous, trend, scaleChanged,
+    previous, trend, scaleChanged, ...(swapped ? { swapped } : {}),
     text: `지난번 ${circuitResultText(previous)} → 오늘 ${circuitResultText(current)} — ${verdict}` +
-      (scaleChanged ? ' (강도가 지난번과 다릅니다)' : ''),
+      (scaleChanged ? ' (강도가 지난번과 다릅니다)' : '') + (swapped ? ` (${SWAP_COMPARE_NOTE_KO})` : ''),
   };
 }
 
@@ -2420,6 +2958,217 @@ export function isCircuitResult(value: unknown): value is CircuitResult {
     typeof item.name === 'string' && typeof item.signature === 'string' &&
     ['amrap', 'emom', 'forTime', 'intervals'].includes(item.format as string) &&
     typeof item.minutes === 'number' && item.minutes > 0 && item.minutes <= 120;
+}
+
+/* ── 강도 단계 — 사람마다 ─────────────────────────
+   "엄청 힘들지는 않던데" — 같은 서킷이 누구에게는 쉽다. 끝에 한 번 묻는 답(쉬웠어요 · 적당했어요 · 힘들었어요 · 너무 힘들었어요)과
+   기록(지난번보다 바퀴가 훨씬 많다 · 제한 시간보다 훨씬 빨리 끝냈다 · 동작 대부분을 어렵게로 했다)으로 다음 서킷의 강도 단계를
+   정한다. -2~+3, 처음은 0. 천천히 오른다(적당했어요 세 번이면 한 칸 — 횟수를 다 채우면 무게를 올리는 것과 같은 방식).
+   아픈 날 · 중간에 그만둔 날은 올리지 않는다. 초보는 처음 4주 동안 +1까지. 이 폰의 기록으로만 계산한다. */
+
+export type CircuitIntensityReason = 'easy' | 'record' | 'steady' | 'tooHard';
+
+export interface CircuitIntensityState {
+  step: number;
+  /** 지금 단계의 상한(단계 · 주) */
+  cap: number;
+  /** 마지막으로 센 기록이 단계를 바꿨으면 — 바꾸기 전 단계 · 까닭 · 그 기록 */
+  changed?: { from: number; reason: CircuitIntensityReason; date: string; id: string };
+}
+
+export interface CircuitIntensityOptions {
+  level: TrainingLevel;
+  /** 시작한 날 — 초보의 처음 4주. 없으면 첫 서킷 날 */
+  startedOn?: string;
+  /** 오늘 — 오늘 상한으로 한 번 더 자른다 */
+  today?: string;
+  /** "강도 되돌리기" — 이 날(그날의 ids까지) 이전 기록은 세지 않는다 */
+  reset?: { date: string; ids?: readonly string[] } | null;
+}
+
+/** 단계 상한 — 초보는 처음 4주 +1, 그 뒤 +2. 중급부터 +3 */
+export function intensityCap(level: TrainingLevel, weekIndex: number): number {
+  if (level === 'beginner') return weekIndex < 4 ? 1 : 2;
+  return MAX_INTENSITY_STEP;
+}
+
+/** 적당했어요가 이만큼 이어지면 한 칸 */
+export const STEADY_RUN = 3;
+
+const SCALE_RANK: Readonly<Record<CircuitScale, number>> = { easy: 0, base: 1, hard: 2 };
+
+/** 본 운동을 끝까지 하지 않았다 — 근력 파트만 · 그만하기 */
+function stoppedEarly(result: CircuitResult): boolean {
+  return Boolean(result.strengthOnly) || result.stoppedAtSecond !== undefined || result.completed === false;
+}
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000);
+}
+
+/**
+ * 기록이 "쉬웠다"고 말하는가 — 시간 안에 최대한은 같은 구성(같은 그날 강도) 지난번보다 바퀴가 25% 이상(1바퀴 이상) 많다,
+ * 빨리 끝내기는 제한 시간의 65% 안에 끝냈다, 또는 동작 대부분(절반 넘게)을 처음 눌린 강도보다 어렵게 했다.
+ */
+export function circuitBeatSignal(result: CircuitResult, earlier: readonly CircuitResult[]): boolean {
+  if (stoppedEarly(result)) return false;
+  const keys = Object.keys(result.scales);
+  const start = SCALE_RANK[result.defaultScale ?? 'base'];
+  if (keys.length > 0 && keys.filter((key) => SCALE_RANK[result.scales[key]!] > start).length * 2 > keys.length) return true;
+  if (result.format === 'forTime') return !result.capped && result.seconds !== undefined && result.seconds <= result.minutes * 60 * 0.65;
+  if (result.format === 'amrap') {
+    const previous = [...earlier].reverse().find((item) => item.signature === result.signature && item.format === 'amrap' &&
+      circuitResultMode(item) === circuitResultMode(result) && !stoppedEarly(item) && item.id !== result.id);
+    if (!previous) return false;
+    const now = result.rounds ?? 0;
+    const then = previous.rounds ?? 0;
+    return now >= then + 1 && now >= then * 1.25;
+  }
+  return false;
+}
+
+/**
+ * 다음 서킷의 강도 단계(-2~+3)와 마지막 기록이 그것을 바꿨는지.
+ *   · 쉬웠어요 +1 · 적당했어요는 그대로(이 단계에서 세 번 이어지면 +1) · 힘들었어요 그대로 · 너무 힘들었어요 -1 · 안 고름은 그대로
+ *   · 기록이 쉬웠다고 말하면(circuitBeatSignal) 쉬웠어요처럼 센다 — 한 번에 +1까지. 힘들었어요 · 너무 힘들었어요라고 했으면 답이 먼저다
+ *   · 아픈 날 · 중간에 그만둔 날은 올리지 않는다(너무 힘들었어요의 -1은 그대로)
+ *   · 상한: 초보는 처음 4주 +1(그 뒤 +2), 중급부터 +3
+ */
+export function circuitIntensity(history: readonly CircuitResult[], options: CircuitIntensityOptions): CircuitIntensityState {
+  const all = history.filter(isCircuitResult).map((item, at) => ({ item, at }))
+    .sort((a, b) => (a.item.date < b.item.date ? -1 : a.item.date > b.item.date ? 1 : a.at - b.at))
+    .map(({ item }) => item);
+  const reset = options.reset;
+  const counted = reset ? all.filter((item) => item.date > reset.date || (item.date === reset.date && !(reset.ids ?? []).includes(item.id))) : all;
+  const start = options.startedOn ?? all[0]?.date ?? options.today;
+  const weekOf = (date: string) => (start ? Math.max(0, Math.floor(daysBetween(start, date) / 7)) : 99);
+  let step = 0;
+  let steady = 0;
+  let changed: CircuitIntensityState['changed'];
+  const seen: CircuitResult[] = [];
+  for (const result of counted) {
+    const answer = result.intensity;
+    const blocked = Boolean(result.painDay) || stoppedEarly(result);
+    let delta = 0;
+    let reason: CircuitIntensityReason | null = null;
+    if (answer === 'tooHard') { delta = -1; reason = 'tooHard'; steady = 0; }
+    else if (blocked || answer === 'hard') steady = 0;
+    else if (answer === 'easy') { delta = 1; reason = 'easy'; }
+    else if (circuitBeatSignal(result, [...all.filter((item) => item.date < result.date), ...seen])) { delta = 1; reason = 'record'; }
+    else if (answer === 'right') {
+      steady += 1;
+      if (steady >= STEADY_RUN) { delta = 1; reason = 'steady'; }
+    }
+    const cap = intensityCap(options.level, weekOf(result.date));
+    // 상한 위에 있으면(단계를 바꿨다) 더 오르지만 않는다 — 내리는 것은 그대로
+    const next = clamp(step + delta, MIN_INTENSITY_STEP, Math.max(cap, step));
+    changed = next !== step && reason ? { from: step, reason, date: result.date, id: result.id } : undefined;
+    if (next !== step) steady = 0;
+    step = next;
+    seen.push(result);
+  }
+  const cap = intensityCap(options.level, weekOf(options.today ?? all[all.length - 1]?.date ?? start ?? '2000-01-01'));
+  const capped = Math.min(step, cap);
+  if (changed && capped === changed.from) changed = undefined;
+  return { step: capped, cap, ...(changed ? { changed } : {}) };
+}
+
+/** 다음 서킷의 강도 단계(-2~+3) */
+export function circuitIntensityLevel(history: readonly CircuitResult[], options: CircuitIntensityOptions): number {
+  return circuitIntensity(history, options).step;
+}
+
+/** 카드의 한 줄 — 지난번 기록이 단계를 바꿨을 때만 */
+export const INTENSITY_LINES_KO: Readonly<Record<CircuitIntensityReason, string>> = {
+  easy: '지난번 쉬웠다고 하셔서 오늘은 조금 더 세게 짰습니다',
+  record: '지난번 기록이 좋아서 오늘은 조금 더 세게 짰습니다',
+  steady: '세 번 이어서 적당했다고 하셔서 오늘은 조금 더 세게 짰습니다',
+  tooHard: '지난번 많이 힘드셨다고 하셔서 오늘은 조금 가볍게 짰습니다',
+};
+
+/** 오늘 카드에 쓸 한 줄 — 단계를 바꾼 기록이 오늘보다 앞일 때(오늘 이미 했으면 그 다음 서킷 이야기라 쓰지 않는다) */
+export function circuitIntensityLine(state: CircuitIntensityState, today?: string): string | null {
+  if (!state.changed || state.changed.from === state.step) return null;
+  if (today && state.changed.date >= today) return null;
+  return INTENSITY_LINES_KO[state.changed.reason];
+}
+
+/** 끝나고 고른 강도를 기록에 — 다시 고르면 바꾼다 */
+export function withCircuitIntensity(result: CircuitResult, answer: CircuitIntensity): CircuitResult {
+  return { ...result, intensity: answer };
+}
+
+/* ── 빡세게 — 고른 사람만, 안전장치를 지키며 ───────────
+   크로스핏도 잘하는 곳은 사람마다 세기를 맞춘다. 날마다 실패까지 밀면 처음 하는 사람이 다친다(횡문근융해증까지). 그래서:
+   · 중급부터, 또는 서킷을 6번 마치고 최근 2주에 아픈 날이 없을 때만 고를 수 있다
+   · 지난번이 "너무 힘들었어요"였거나 오늘 아프다고 적었으면 그날은 기본으로(왜 그런지 한 줄)
+   · 7일에 3번까지 — 넘으면 기본
+   · 기술 · 무거운 동작을 실패까지 하지 않고, 지친 채 무겁게 엉덩이를 접지 않는 원래 규칙은 그대로다 */
+
+export const HARD_MIN_CIRCUITS = 6;
+export const HARD_PAIN_FREE_DAYS = 14;
+export const HARD_PER_WEEK = 3;
+
+export interface CircuitHardGate {
+  /** 고를 수 있는가(끄면 화면에 흐리게 + why) */
+  available: boolean;
+  why?: string;
+  /** 오늘 실제로 하는 강도 — 골랐어도 안전장치에 걸리면 기본 */
+  mode: CircuitMode;
+  /** 골랐는데 기본으로 돌린 까닭 한 줄 */
+  note?: string;
+  /** 최근 7일 빡세게 횟수 */
+  recent: number;
+}
+
+export function circuitHardGate(input: {
+  level: TrainingLevel;
+  history: readonly CircuitResult[];
+  /** 아프다고 적은 날(점수 1 이상) — 이 폰의 체크인 */
+  painDays: readonly string[];
+  today: string;
+  painToday: boolean;
+  wanted: CircuitMode;
+}): CircuitHardGate {
+  const done = input.history.filter((item) => isCircuitResult(item) && !stoppedEarly(item)).length;
+  const sorePast = input.painDays.some((date) => date <= input.today && daysBetween(date, input.today) < HARD_PAIN_FREE_DAYS);
+  const available = input.level !== 'beginner' || (done >= HARD_MIN_CIRCUITS && !sorePast && !input.painToday);
+  const why = available ? undefined
+    : done < HARD_MIN_CIRCUITS ? `서킷을 ${HARD_MIN_CIRCUITS}번 마치면 고를 수 있습니다 (지금 ${done}번)`
+      : '최근 2주 안에 아픈 날이 있어 아직 고를 수 없습니다';
+  const recent = input.history.filter((item) => item.mode === 'hard' && item.date <= input.today && daysBetween(item.date, input.today) < 7).length;
+  const base = { available, ...(why ? { why } : {}), recent };
+  if (input.wanted !== 'hard' || !available) return { ...base, mode: 'base' };
+  const last = [...input.history].filter(isCircuitResult).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).pop();
+  if (input.painToday) return { ...base, mode: 'base', note: '오늘 아픈 곳이 있어 기본으로 합니다' };
+  if (last?.intensity === 'tooHard') return { ...base, mode: 'base', note: '지난번 너무 힘드셨다고 하셔서 오늘은 기본으로 합니다' };
+  if (recent >= HARD_PER_WEEK) return { ...base, mode: 'base', note: `최근 7일에 빡세게를 ${recent}번 했습니다. 오늘은 기본으로 합니다` };
+  return { ...base, mode: 'hard' };
+}
+
+/* ── 기구가 차 있어요 ─────────────────────────────
+   붐비는 헬스장에서 쓰려던 벤치 · 케이블이 차 있으면 같은 자리(무릎 굽히기 · 밀기 · 당기기 …)의 다른 동작으로 그 자리에서
+   바꾼다 — 한 구역 안에서, 단계 · 아픈 곳 · 뛰기 규칙을 지키며, 같은 배수로. 바꾼 것은 기록에 남는다. */
+
+/** 이 동작 대신 할 것 — 같은 자리의 한 구역 안 동작(본 운동에 없는 것). 없으면 null */
+export function circuitSwapOption(input: CircuitInput, session: Pick<CircuitSession, 'main'>, key: string, skip: readonly string[] = []): CircuitMovement | null {
+  const main = session.main;
+  const item = main.movements.find((movement) => movement.scales.base.exerciseId === key);
+  if (!item) return null;
+  const pool = zonePool(poolFor(input), circuitZone(input));
+  const used = new Set(main.movements.flatMap((movement) => CIRCUIT_SCALES.map((scale) => movement.scales[scale].exerciseId)));
+  const candidates = SLOT_MOVES[item.slot].filter((id) => id !== key && !used.has(id) && !skip.includes(id) && !sameMove(id, key) && pool.ok(id));
+  const id = candidates[0];
+  if (!id) return null;
+  const exercise = pool.get(id)!;
+  const scales = scalesFor(exercise, item.slot, input.level, pool, item.factor ?? 1);
+  return { slot: item.slot, scales: shapeScales(scales, item.slot, { format: main.format, shape: main.shape, workSeconds: main.workSeconds, adapt: main.adapt }), factor: item.factor };
+}
+
+/** 본 운동의 한 동작을 바꾼 서킷 — 이름 · 방식 · 견주는 열쇠(signature)는 그대로(견줄 때 바꿨다고 말한다) */
+export function circuitWithSwap(session: CircuitSession, key: string, movement: CircuitMovement): CircuitSession {
+  const movements = session.main.movements.map((item) => (item.scales.base.exerciseId === key ? movement : item));
+  return { ...session, main: { ...session.main, movements } };
 }
 
 /* ── 코치 말 ─────────────────────────────────────── */
@@ -2600,10 +3349,32 @@ const PACE_KEEP_SAID: ByStyle<string> = {
   fun: '속도 유지! 순항 중이에요.',
 };
 
-/** 본 운동 시작 — "시작하겠습니다. 힘들지만 쉬지 않고 계속 갈 수 있는 속도로 가세요. …" (초보는 안전 한마디까지) */
-export function circuitPaceLine(style: CoachStyle, pace: CircuitPace, level: TrainingLevel): string {
+/** 빡세게 날의 힘들지만 쉬지 않고 갈 속도 — 새 말 */
+const PACE_HARD_SAID: ByStyle<string> = {
+  tough: '숨이 차도 멈추지 않을 만큼 세게 가.',
+  energetic: '숨이 차도 멈추지 않을 만큼 세게 가요!',
+  gentle: '숨이 차도 멈추지 않을 만큼 세게 가세요.',
+  fun: '오늘은 빡센 날이에요. 숨이 차도 멈추지 않을 만큼 세게 가요.',
+};
+
+/** 본 운동 시작 — "시작하겠습니다. 힘들지만 쉬지 않고 계속 갈 수 있는 속도로 가세요. …" (초보는 안전 한마디까지, 빡세게는 세게 쪽으로) */
+export function circuitPaceLine(style: CoachStyle, pace: CircuitPace, level: TrainingLevel, mode: CircuitMode = 'base'): string {
   const safety = paceNeedsSafety(pace, level) ? ` ${PACE_SAFETY_SAID[style]}` : '';
-  return `${PACE_START[style]} ${PACE_SAID[pace][style]}${safety}`;
+  const said = mode === 'hard' && pace === 'hard-steady' ? PACE_HARD_SAID[style] : PACE_SAID[pace][style];
+  return `${PACE_START[style]} ${said}${safety}`;
+}
+
+/* 빡세게 전력 마무리 — 소개 한 줄만 새 말이다. "첫 동작입니다." · 이름 · 숫자는 있는 조각 */
+const SPRINT_HEAD: ByStyle<string> = {
+  tough: '전력 마무리다. 짧다, 있는 힘을 다 써.',
+  energetic: '전력 마무리예요! 짧으니까 있는 힘을 다 써요!',
+  gentle: '전력 마무리입니다. 짧으니 있는 힘을 다해 갑니다.',
+  fun: '마지막 전력 질주예요. 짧으니 있는 힘을 다 써요.',
+};
+
+/** 전력 마무리 시작 — "전력 마무리입니다. 짧으니 있는 힘을 다해 갑니다. 첫 동작입니다. 마운틴 클라이머 20초." */
+export function circuitSprintIntroLine(style: CoachStyle, first: Pick<CircuitMove, 'name' | 'amount' | 'unit'>): string {
+  return `${SPRINT_HEAD[style]} ${FIRST_HEAD[style]} ${amountSaid(first)}.`;
 }
 
 /** 본 운동 3분의 1쯤 — "속도 유지" */
@@ -2627,9 +3398,19 @@ export function circuitSpeechSamples(style: CoachStyle): string[] {
   out.push(circuitPracticeIntroLine(style, { name: '맨몸 스쿼트', amount: 4, unit: 'reps' }));
   for (const item of CIRCUIT_CARDIO) out.push(circuitPracticeIntroLine(style, { name: item.name, amount: 20, unit: 'seconds' }));
   for (const pace of Object.keys(PACE_SAID) as CircuitPace[]) {
-    for (const level of ['beginner', 'intermediate'] as const) out.push(circuitPaceLine(style, pace, level));
+    for (const level of ['beginner', 'intermediate'] as const) {
+      out.push(circuitPaceLine(style, pace, level));
+      // 빡세게 — 힘들지만 쉬지 않고 갈 속도만 바뀐다(초보는 서킷 6번 · 아픈 날 없이 2주 뒤에야 고를 수 있다)
+      out.push(circuitPaceLine(style, pace, level, 'hard'));
+    }
   }
   out.push(circuitPaceKeepLine(style));
+  // 빡세게 전력 마무리 소개(첫 동작 — 맨몸 숨차기 20 · 30초)
+  for (const id of SPRINT_MOVES) {
+    const exercise = exerciseById(id);
+    if (!exercise) continue;
+    for (const seconds of [20, 30]) out.push(circuitSprintIntroLine(style, { name: exercise.name, amount: seconds, unit: 'seconds' }));
+  }
   return out;
 }
 

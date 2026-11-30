@@ -5,6 +5,7 @@ import {
   CIRCUIT_CARDIO,
   CIRCUIT_EXPLAIN_KO,
   CIRCUIT_LENGTHS,
+  circuitLengthsFor,
   CIRCUIT_SCALES,
   MAIN_MINUTES,
   allowedFormat,
@@ -51,6 +52,30 @@ import {
   type CircuitFormat,
   type CircuitLength,
   type CircuitSession,
+  type CircuitResult,
+  type CircuitIntensity,
+  CIRCUIT_INTENSITY_LABELS_KO,
+  INTENSITY_LINES_KO,
+  PACE_HARD_TEXT_KO,
+  SPRINT_TITLE_KO,
+  circuitBeatSignal,
+  circuitFormatsFor,
+  circuitHardGate,
+  circuitIntensity,
+  circuitIntensityLevel,
+  circuitIntensityLine,
+  circuitKitItems,
+  circuitKitText,
+  circuitResultTags,
+  circuitSprintIntroLine,
+  circuitSwapOption,
+  circuitWithSwap,
+  circuitZone,
+  defaultScaleFor,
+  inCircuitZone,
+  intervalTiming,
+  kitPairs,
+  withCircuitIntensity,
 } from '../circuit.ts';
 import { COMMON_EQUIPMENT_IDS } from '../equipment.ts';
 import { EXERCISES, HEAVY_PULLS, JUMP_MOVES, exerciseById } from '../exercises.ts';
@@ -112,7 +137,7 @@ describe('서킷 — 하루 만들기', () => {
           const session = buildCircuit({ level, date: DATE, equipmentIds: COMMON_EQUIPMENT_IDS, format, minutes, weekIndex: 4 });
           assert.ok(session.totalMinutes <= minutes, `${level} ${format} ${minutes}분: ${session.totalMinutes}분`);
           // 38분부터는 근력 파트가 더해진다(길게 하는 것은 블록을 더해서다). 20분부터는 본 운동 앞에 동작 연습(2~4분)
-          const sum = session.warmupMinutes + (session.strength?.minutes ?? 0) + (session.practice?.minutes ?? 0) + session.main.minutes + (session.extra?.minutes ?? 0) + session.cooldownMinutes;
+          const sum = session.warmupMinutes + (session.strength?.minutes ?? 0) + (session.practice?.minutes ?? 0) + session.main.minutes + (session.finisher?.minutes ?? 0) + (session.extra?.minutes ?? 0) + (session.closer?.minutes ?? 0) + session.cooldownMinutes;
           assert.equal(session.totalMinutes, sum);
         }
       }
@@ -519,7 +544,8 @@ describe('서킷 — 길이(30 · 45 · 60분) · 근력 파트 · 유산소', (
   /** 길이 · 단계 · 기구 · 아픈 곳 · 주 · 날을 다 돌린다 */
   function* everyCircuit(): Generator<{ session: CircuitSession; level: TrainingLevel; length: CircuitLength; gym: string; pain: PainReport[] }> {
     for (const level of LEVELS) {
-      for (const length of CIRCUIT_LENGTHS) {
+      // 75분은 중급부터(초보가 75분을 고르면 60분이다)
+      for (const length of circuitLengthsFor(level)) {
         for (const [gym, equipmentIds] of Object.entries(GYMS)) {
           for (const pain of PAINS) {
             for (const week of [0, 4]) {
@@ -538,8 +564,15 @@ describe('서킷 — 길이(30 · 45 · 60분) · 근력 파트 · 유산소', (
     }
   }
 
-  it('길이는 30 · 45 · 60분 중 하나 — 모르면 45분, 오늘 운동 시간은 가장 가까운 것으로', () => {
-    assert.deepEqual([...CIRCUIT_LENGTHS], [30, 45, 60]);
+  it('길이는 30 · 45 · 60 · 75분 중 하나(75분은 중급부터) — 모르면 45분, 오늘 운동 시간은 가장 가까운 것으로', () => {
+    // 75분이 생겼다(중급부터) — 초보는 고를 수 없고, 70분 넘게 적어도 60분이다
+    assert.deepEqual([...CIRCUIT_LENGTHS], [30, 45, 60, 75]);
+    assert.deepEqual(circuitLengthsFor('beginner'), [30, 45, 60]);
+    assert.deepEqual(circuitLengthsFor('intermediate'), [30, 45, 60, 75]);
+    assert.equal(circuitLengthOf(75), 75);
+    assert.equal(circuitLengthOf(90, 'beginner'), 60);
+    assert.equal(circuitLengthOf(75, 'beginner'), 60);
+    assert.equal(buildCircuit({ level: 'beginner', date: DATE, length: 75 }).length, 60);
     assert.equal(circuitLengthOf(undefined), 45);
     assert.equal(circuitLengthOf(null), 45);
     assert.equal(circuitLengthOf(20), 30);
@@ -547,14 +580,15 @@ describe('서킷 — 길이(30 · 45 · 60분) · 근력 파트 · 유산소', (
     assert.equal(circuitLengthOf(40), 45);
     assert.equal(circuitLengthOf(50), 45);
     assert.equal(circuitLengthOf(55), 60);
-    assert.equal(circuitLengthOf(90), 60);
+    assert.equal(circuitLengthOf(67), 60);
+    assert.equal(circuitLengthOf(90), 75);
   });
 
   it('계획한 전체 분이 고른 길이 ±5분 안이고 넘지 않는다 — 블록을 다 합쳐서', () => {
     for (const { session, level, length, gym, pain } of everyCircuit()) {
       const label = `${level} ${length}분 ${gym} ${JSON.stringify(pain)}: ${session.totalMinutes}분`;
       assert.ok(session.totalMinutes <= length && session.totalMinutes >= length - 5, label);
-      const sum = session.warmupMinutes + (session.strength?.minutes ?? 0) + (session.practice?.minutes ?? 0) + session.main.minutes + (session.extra?.minutes ?? 0) + session.cooldownMinutes;
+      const sum = session.warmupMinutes + (session.strength?.minutes ?? 0) + (session.practice?.minutes ?? 0) + session.main.minutes + (session.finisher?.minutes ?? 0) + (session.extra?.minutes ?? 0) + (session.closer?.minutes ?? 0) + session.cooldownMinutes;
       assert.equal(session.totalMinutes, sum, label);
       assert.equal(session.length, length);
     }
@@ -734,7 +768,8 @@ describe('서킷 — 길이(30 · 45 · 60분) · 근력 파트 · 유산소', (
     assert.deepEqual(speechPieces(forSpeech('자전거 12칼로리.')), ['자전거', '십이', '칼로리']);
     // 시간 안에 최대한(고급) — 화면에는 "250m", 기계 화면을 보라는 덧붙임
     for (let seed = 0; seed < 40; seed += 1) {
-      const session = buildCircuit({ level: 'advanced', date: DATE, length: 30, equipmentIds: ['floor', 'dumbbells', 'rowing-machine'], format: 'amrap', seed, weekIndex: 4 });
+      // 집(한 방)이면 로잉머신이 본 운동에 들어간다 — 헬스장(한자리)이면 본 운동 밖(몸 풀기 · 두 번째 블록 · 시작과 끝)이다
+      const session = buildCircuit({ level: 'advanced', date: DATE, length: 30, equipmentIds: ['floor', 'dumbbells', 'rowing-machine'], format: 'amrap', seed, weekIndex: 4, home: true });
       const move = session.main.movements.map((item) => item.scales.base).find((item) => item.cardio === 'row');
       if (!move) continue;
       assert.equal(move.display, '250m');
@@ -840,7 +875,7 @@ describe('서킷 — 동작 연습 · 속도', () => {
 
   function* sessions(): Generator<{ session: CircuitSession; level: TrainingLevel; length: CircuitLength; label: string }> {
     for (const level of LEVELS) {
-      for (const length of CIRCUIT_LENGTHS) {
+      for (const length of circuitLengthsFor(level)) {
         for (const [gym, equipmentIds] of Object.entries(GYMS)) {
           for (const pain of PAINS) {
             for (let seed = 0; seed < 4; seed += 1) {
@@ -862,7 +897,7 @@ describe('서킷 — 동작 연습 · 속도', () => {
       assert.ok(practice, `${label}: 동작 연습이 없다`);
       assert.equal(practice.title, '동작 연습');
       assert.ok(practice.steps.length >= 1, label);
-      assert.ok(practice.minutes >= 1 && practice.minutes <= ({ 30: 2, 45: 3, 60: 4 } as const)[length], `${label}: ${practice.minutes}분`);
+      assert.ok(practice.minutes >= 1 && practice.minutes <= ({ 30: 2, 45: 3, 60: 4, 75: 4 } as const)[length], `${label}: ${practice.minutes}분`);
       assert.ok(practice.minutes <= Math.max(2, practice.steps.length), `${label}: 동작 ${practice.steps.length}개에 ${practice.minutes}분`);
       for (const step of practice.steps) assert.ok(step.seconds >= 20 && step.seconds <= 60, `${label}: ${step.seconds}초`);
       const list = byLength.get(length) ?? [];
@@ -874,7 +909,7 @@ describe('서킷 — 동작 연습 · 속도', () => {
     // 동작이 넷 이상이면 꼭 맞는 길이
     for (const length of CIRCUIT_LENGTHS) {
       const session = buildCircuit({ level: 'intermediate', date: DATE, length, equipmentIds: GYMS.full, format: 'amrap', seed: 2, weekIndex: 4 });
-      if (session.main.movements.length >= 4) assert.equal(session.practice!.minutes, ({ 30: 2, 45: 3, 60: 4 } as const)[length], `${length}분`);
+      if (session.main.movements.length >= 4) assert.equal(session.practice!.minutes, ({ 30: 2, 45: 3, 60: 4, 75: 4 } as const)[length], `${length}분`);
     }
     // 20분 밑(길이를 고르지 않은 아주 짧은 서킷)에는 없다
     assert.equal(buildCircuit({ level: 'advanced', date: DATE, equipmentIds: COMMON_EQUIPMENT_IDS, format: 'amrap', minutes: 12 }).practice, null);
@@ -885,7 +920,7 @@ describe('서킷 — 동작 연습 · 속도', () => {
     for (const { session, level, length, label } of sessions()) {
       // 기본 서킷은 본 운동 길이가 정해져 있어 30분 초보는 원래도 짧았다(22분) — 넘지 않는지만 본다
       assert.ok(session.totalMinutes <= length && (session.benchmark || session.totalMinutes >= length - 5), `${label}: ${session.totalMinutes}분`);
-      const sum = session.warmupMinutes + (session.strength?.minutes ?? 0) + (session.practice?.minutes ?? 0) + session.main.minutes + (session.extra?.minutes ?? 0) + session.cooldownMinutes;
+      const sum = session.warmupMinutes + (session.strength?.minutes ?? 0) + (session.practice?.minutes ?? 0) + session.main.minutes + (session.finisher?.minutes ?? 0) + (session.extra?.minutes ?? 0) + (session.closer?.minutes ?? 0) + session.cooldownMinutes;
       assert.equal(session.totalMinutes, sum, label);
       if (session.longChipper) assert.ok(session.main.minutes >= 25 && session.main.minutes <= 35, label);
       else if (!session.benchmark) assert.ok(session.main.minutes <= CAP[level] && session.main.minutes >= MAIN_MINUTES[level][0], `${label}: ${session.main.minutes}`);
@@ -1106,7 +1141,7 @@ describe('서킷 — 오늘 운동 대신이면 오늘 부위가 주인공', () 
 
   function* swaps(day: keyof typeof DAYS, extra: { avoidMuscles?: readonly MuscleGroup[] } = {}): Generator<{ session: CircuitSession; level: TrainingLevel; length: CircuitLength; gym: string; pain: PainReport[]; label: string }> {
     for (const level of LEVELS) {
-      for (const length of CIRCUIT_LENGTHS) {
+      for (const length of circuitLengthsFor(level)) {
         for (const [gym, equipmentIds] of Object.entries(GYMS)) {
           for (const pain of PAINS) {
             for (let seed = 0; seed < 4; seed += 1) {
@@ -1155,7 +1190,8 @@ describe('서킷 — 오늘 운동 대신이면 오늘 부위가 주인공', () 
       assert.ok(pushes.length >= 2, `${label}: ${lifts.map((lift) => lift.exerciseId)}`);
       assert.ok(pushes.every((lift) => primary(lift.exerciseId) === 'chest'), `${label}: ${pushes.map((lift) => lift.exerciseId)}`);
       // 초보 60분의 셋째는 맞서지 않는 곳(당기기) — 나머지는 전부 밀기
-      if (!(level === 'beginner' && length === 60)) assert.equal(pushes.length, lifts.length, `${label}: ${lifts.map((lift) => lift.exerciseId)}`);
+      // 75분도 세 동작이라 셋째는 맞서지 않는 곳
+      if (!(level === 'beginner' && length === 60) && length !== 75) assert.equal(pushes.length, lifts.length, `${label}: ${lifts.map((lift) => lift.exerciseId)}`);
       // 다른 각도 · 다른 동작 — 같은 동작을 무게만 바꾼 둘(푸시업 + 무릎 푸시업)은 아니다
       const [a, b] = pushes;
       assert.ok(!(/push-up/.test(a!.exerciseId) && /push-up/.test(b!.exerciseId)), `${label}: ${a!.exerciseId} ${b!.exerciseId}`);
@@ -1212,7 +1248,7 @@ describe('서킷 — 오늘 운동 대신이면 오늘 부위가 주인공', () 
         const lifts = session.strength!.lifts;
         const ownLifts = lifts.filter((lift) => patterns.includes(lift.pattern));
         assert.ok(ownLifts.length >= 2, `${label}: ${lifts.map((lift) => `${lift.exerciseId}:${lift.pattern}`)}`);
-        if (!(level === 'beginner' && length === 60)) assert.equal(ownLifts.length, lifts.length, `${label}: ${lifts.map((lift) => lift.exerciseId)}`);
+        if (!(level === 'beginner' && length === 60) && length !== 75) assert.equal(ownLifts.length, lifts.length, `${label}: ${lifts.map((lift) => lift.exerciseId)}`);
         // 하체 날(허벅지 앞 · 엉덩이 둘 다)은 무릎 굽히기 하나 · 엉덩이 접기 하나
         if (day === 'legs') {
           assert.ok(lifts.some((lift) => lift.pattern === 'hinge') && lifts.some((lift) => lift.pattern === 'squat' || lift.pattern === 'lunge'), `${label}: ${lifts.map((lift) => lift.pattern)}`);
@@ -1339,6 +1375,537 @@ describe('서킷 — 오늘 운동 대신이면 오늘 부위가 주인공', () 
                 if (lifts[0]) lines.add(circuitStrengthIntroLine(style, { name: lifts[0].name, amount: lifts[0].repRange.max, unit: 'reps' }));
                 for (const [at, set] of session.strength?.order ?? []) lines.add(restAnnounceLine(style, { seconds: session.strength!.restSeconds, nextSet: set + 1, nextName: lifts[at]!.name }));
                 for (const item of session.main.movements) for (const scale of CIRCUIT_SCALES) lines.add(circuitNextLine(style, item.scales[scale]));
+              }
+            }
+          }
+        }
+      }
+      for (const line of lines) {
+        for (const piece of speechPieces(forSpeech(line), (sentence) => corpus.has(sentence))) assert.ok(corpus.has(piece), `${style}: ${piece} ← ${line}`);
+      }
+    }
+  });
+});
+
+
+describe('서킷 — 사람마다 강도 단계', () => {
+  const START = '2026-11-02';
+  const base = buildCircuit({ level: 'intermediate', date: START, length: 45, format: 'emom', seed: 3, weekIndex: 4 });
+  const dayAfter = (days: number) => new Date(Date.parse(START + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
+  /** 하루 한 서킷 — 끝까지 했고, 답(없으면 안 고름) · 덧붙일 것 */
+  const day = (at: number, intensity?: CircuitIntensity, extra: Partial<CircuitResult> = {}): CircuitResult => {
+    const result = recordCircuit({ ...base, date: dayAfter(at) }, { completed: true }, {}, `r${at}`);
+    return { ...(intensity ? withCircuitIntensity(result, intensity) : result), ...extra };
+  };
+  const level = (list: CircuitResult[], who: TrainingLevel = 'intermediate', today = dayAfter(60)) => circuitIntensityLevel(list, { level: who, startedOn: START, today });
+
+  it('답마다 — 쉬웠어요 +1, 적당했어요는 그대로(세 번 이어지면 +1), 힘들었어요 그대로, 너무 힘들었어요 -1, 안 고르면 그대로', () => {
+    assert.equal(level([]), 0);
+    assert.equal(level([day(0, 'easy')]), 1);
+    assert.equal(level([day(0, 'easy'), day(2, 'easy')]), 2);
+    assert.equal(level([day(0, 'right'), day(2, 'right')]), 0);
+    assert.equal(level([day(0, 'right'), day(2, 'right'), day(4, 'right')]), 1);
+    // 오른 뒤에는 그 단계에서 다시 세 번
+    assert.equal(level([day(0, 'right'), day(2, 'right'), day(4, 'right'), day(6, 'right'), day(8, 'right')]), 1);
+    assert.equal(level([0, 2, 4, 6, 8, 10].map((at) => day(at, 'right'))), 2);
+    // 힘들었어요는 그대로지만 적당했어요가 이어진 것을 끊는다
+    assert.equal(level([day(0, 'right'), day(2, 'right'), day(4, 'hard'), day(6, 'right')]), 0);
+    assert.equal(level([day(0, 'hard'), day(2, 'hard')]), 0);
+    // 안 고른 날은 그대로 — 이어진 것을 끊지도 않는다
+    assert.equal(level([day(0, 'right'), day(2), day(4, 'right'), day(6, 'right')]), 1);
+    assert.equal(level([day(0), day(2), day(4)]), 0);
+    assert.equal(level([day(0, 'tooHard')]), -1);
+    assert.equal(level([day(0, 'tooHard'), day(2, 'tooHard'), day(4, 'tooHard')]), -2, '-2 밑으로는 안 내려간다');
+    assert.equal(level([day(0, 'easy'), day(2, 'tooHard')]), 0);
+    assert.equal(level([0, 2, 4, 6, 8].map((at) => day(at, 'easy'))), 3, '+3까지');
+    // 카드 한 줄 — 마지막 기록이 단계를 바꿨을 때만, 그 기록이 오늘보다 앞일 때만
+    const up = circuitIntensity([day(0, 'easy')], { level: 'intermediate', startedOn: START, today: dayAfter(2) });
+    assert.equal(circuitIntensityLine(up, dayAfter(2)), INTENSITY_LINES_KO.easy);
+    assert.equal(INTENSITY_LINES_KO.easy, '지난번 쉬웠다고 하셔서 오늘은 조금 더 세게 짰습니다');
+    assert.equal(circuitIntensityLine(up, dayAfter(0)), null, '오늘 한 서킷이 바꾼 것은 다음 서킷 이야기');
+    const down = circuitIntensity([day(0, 'tooHard')], { level: 'intermediate', startedOn: START, today: dayAfter(2) });
+    assert.match(circuitIntensityLine(down, dayAfter(2))!, /조금 가볍게 짰습니다$/);
+    assert.equal(circuitIntensityLine(circuitIntensity([day(0, 'easy'), day(2, 'right')], { level: 'intermediate', startedOn: START }), dayAfter(4)), null);
+    assert.deepEqual(Object.values(CIRCUIT_INTENSITY_LABELS_KO), ['쉬웠어요', '적당했어요', '힘들었어요', '너무 힘들었어요']);
+  });
+
+  it('초보는 처음 4주 동안 +1까지(그 뒤 +2), 중급부터 +3', () => {
+    const easy = [0, 2, 4, 6].map((at) => day(at, 'easy'));
+    assert.equal(level(easy, 'beginner', dayAfter(7)), 1);
+    assert.equal(level([...easy, day(30, 'easy')], 'beginner', dayAfter(31)), 2, '5주째의 쉬웠어요는 센다');
+    assert.equal(level([...easy, day(30, 'easy'), day(32, 'easy'), day(34, 'easy')], 'beginner', dayAfter(35)), 2);
+    assert.equal(level(easy, 'intermediate', dayAfter(7)), 3);
+  });
+
+  it('기록도 센다 — 같은 구성 바퀴가 훨씬 많다 · 제한 시간보다 훨씬 빨리 · 대부분 어렵게(한 번에 +1까지, 힘들었다는 답이 먼저)', () => {
+    const amrap = buildCircuit({ level: 'intermediate', date: START, length: 45, format: 'amrap', seed: 2, weekIndex: 4 });
+    const round = (at: number, rounds: number, intensity?: CircuitIntensity) => {
+      const result = recordCircuit({ ...amrap, date: dayAfter(at) }, { rounds }, {}, `a${at}`);
+      return intensity ? withCircuitIntensity(result, intensity) : result;
+    };
+    assert.equal(level([round(0, 5), round(7, 7)]), 1, '5 → 7바퀴(40% 넘게)');
+    assert.equal(circuitIntensity([round(0, 5), round(7, 7)], { level: 'intermediate', startedOn: START }).changed?.reason, 'record');
+    assert.equal(level([round(0, 5), round(7, 6)]), 0, '5 → 6바퀴(20%)는 "훨씬"이 아니다 — 25% 이상 · 1바퀴 이상');
+    assert.equal(level([round(0, 4), round(7, 5)]), 1, '4 → 5바퀴(25%)');
+    assert.equal(level([round(0, 5), round(7, 8, 'easy')]), 1, '쉬웠어요 + 기록이라도 한 번에 +1');
+    assert.equal(level([round(0, 5), round(7, 8, 'hard')]), 0, '힘들었다는 답이 먼저');
+    // 빨리 끝내기 — 제한 시간의 65% 안
+    const forTime = buildCircuit({ level: 'intermediate', date: START, length: 45, format: 'forTime', seed: 1, weekIndex: 4 });
+    const fast = recordCircuit(forTime, { seconds: Math.round(forTime.main.minutes * 60 * 0.5) }, {}, 'f1');
+    const slow = recordCircuit(forTime, { seconds: Math.round(forTime.main.minutes * 60 * 0.9) }, {}, 'f2');
+    assert.equal(circuitBeatSignal(fast, []), true);
+    assert.equal(circuitBeatSignal(slow, []), false);
+    assert.equal(circuitBeatSignal(recordCircuit(forTime, { capped: true }, {}, 'f3'), []), false);
+    // 동작 대부분을 어렵게 — 처음 눌린 강도보다
+    const keys = base.main.movements.map((item) => item.scales.base.exerciseId);
+    const harder = Object.fromEntries(keys.map((key, at) => [key, at === 0 ? 'base' : 'hard'])) as Record<string, 'base' | 'hard'>;
+    assert.equal(circuitBeatSignal(recordCircuit(base, { completed: true }, harder, 'h1'), []), true);
+    const stepped = buildCircuit({ level: 'intermediate', date: START, length: 45, format: 'emom', seed: 3, weekIndex: 4, intensityStep: 2 });
+    assert.equal(stepped.defaultScale, 'hard');
+    assert.equal(circuitBeatSignal(recordCircuit(stepped, { completed: true }, {}, 'h2'), []), false, '처음부터 어렵게였으면 고른 것이 아니다');
+  });
+
+  it('아픈 날 · 중간에 그만둔 날은 올리지 않는다(너무 힘들었어요의 -1은 그대로)', () => {
+    assert.equal(level([day(0, 'easy', { painDay: true })]), 0);
+    assert.equal(level([day(0, 'easy', { completed: false, stoppedAtSecond: 300 })]), 0);
+    assert.equal(level([day(0, 'easy', { strengthOnly: true })]), 0);
+    assert.equal(level([day(0, 'tooHard', { painDay: true })]), -1);
+    // 아픈 날의 적당했어요는 이어진 것을 끊는다
+    assert.equal(level([day(0, 'right'), day(2, 'right', { painDay: true }), day(4, 'right')]), 0);
+  });
+
+  it('강도 되돌리기 — 그 전 기록은 세지 않는다', () => {
+    const list = [day(0, 'easy'), day(2, 'easy')];
+    assert.equal(circuitIntensityLevel(list, { level: 'intermediate', startedOn: START, reset: { date: dayAfter(2), ids: ['r2'] } }), 0);
+    assert.equal(circuitIntensityLevel([...list, day(4, 'easy')], { level: 'intermediate', startedOn: START, reset: { date: dayAfter(2), ids: ['r2'] } }), 1);
+  });
+
+  it('단계마다 — 분량 10%씩 · 처음 눌린 강도 · 본 운동 1~2분 · 하고 쉬기 · 근력 파트 여유, 상한 · 안전 규칙은 그대로', () => {
+    const CAP: Record<TrainingLevel, number> = { beginner: 15, intermediate: 20, advanced: 25, expert: 25 };
+    for (const who of LEVELS) {
+      for (const length of circuitLengthsFor(who)) {
+        for (const format of FORMATS) {
+          const zero = buildCircuit({ level: who, date: DATE, length, format, seed: 4, weekIndex: 6 });
+          for (let step = -2; step <= 3; step += 1) {
+            const session = buildCircuit({ level: who, date: DATE, length, format, seed: 4, weekIndex: 6, intensityStep: step });
+            const label = `${who} ${length} ${format} ${step}`;
+            assert.ok(session.totalMinutes <= length && session.totalMinutes >= length - 5, `${label}: ${session.totalMinutes}`);
+            assert.ok(session.main.minutes <= CAP[who] && session.main.minutes >= MAIN_MINUTES[who][0], `${label}: ${session.main.minutes}`);
+            if (step > 0) assert.ok(session.main.minutes >= zero.main.minutes && session.main.minutes <= zero.main.minutes + 2, `${label}: ${zero.main.minutes} → ${session.main.minutes}`);
+            if (step < 0 && format !== 'emom') assert.ok(session.main.minutes <= zero.main.minutes, `${label}`);
+            assert.equal(session.defaultScale ?? 'base', defaultScaleFor(step), label);
+            // 분량 — 같은 동작끼리 단계마다 10%(반올림 · 1분마다 상한 안에서)
+            if (format === 'amrap' || format === 'forTime') {
+              let now = 0;
+              let then = 0;
+              for (const item of session.main.movements) {
+                const before = zero.main.movements.find((other) => other.scales.base.exerciseId === item.scales.base.exerciseId);
+                if (!before || item.scales.base.unit !== before.scales.base.unit || zero.main.shape !== session.main.shape || session.main.shape === 'ladder') continue;
+                now += item.scales.base.amount;
+                then += before.scales.base.amount;
+              }
+              if (then > 0) assert.ok(Math.abs(now / then - (1 + 0.1 * step)) <= 0.08, `${label}: ${then} → ${now}`);
+            }
+            for (const id of exerciseMoves(session)) {
+              assert.ok(!['barbell', 'smith'].includes(exerciseById(id)!.equipment) && !HEAVY_PULLS.has(id), `${label}: ${id}`);
+              if (who === 'beginner') assert.ok(!JUMP_MOVES.has(id), `${label}: ${id}`);
+            }
+            if (session.main.format === 'intervals' && who === 'beginner') assert.ok(!(session.main.workSeconds === 20 && session.main.restSeconds === 10), label);
+            for (const lift of session.strength?.lifts ?? []) {
+              const dose = zero.strength!.lifts[0]!.targetRir;
+              assert.equal(lift.targetRir, step >= 2 ? Math.max(1, dose - 1) : dose, label);
+              assert.ok(lift.targetRir >= 1, label);
+            }
+          }
+        }
+      }
+    }
+    // 하고 쉬기 — 단계가 오를수록 쉬기가 짧다. 초보는 20초/10초가 없다, 중급은 +2부터
+    for (const who of LEVELS) {
+      let rest = Infinity;
+      for (let step = -2; step <= 3; step += 1) {
+        const timing = intervalTiming(who, 6, step);
+        assert.ok(timing.restSeconds <= rest, `${who} ${step}`);
+        rest = timing.restSeconds;
+        if (who === 'beginner') assert.ok(!(timing.workSeconds === 20 && timing.restSeconds === 10), `${who} ${step}`);
+      }
+    }
+    assert.deepEqual(intervalTiming('intermediate', 6, 0), { workSeconds: 40, restSeconds: 20 });
+    assert.deepEqual(intervalTiming('intermediate', 6, 2), { workSeconds: 20, restSeconds: 10 });
+    assert.deepEqual(intervalTiming('beginner', 0, 1), { workSeconds: 35, restSeconds: 25 });
+    // +2부터 짧고 센 하고 쉬기가 더 자주
+    const count = (step: number) => circuitFormatsFor('intermediate', 4, step).filter((item) => item.format === 'intervals').length;
+    assert.ok(count(2) > count(0));
+    assert.equal(circuitFormatsFor('beginner', 4, 3).length, circuitFormatsFor('beginner', 4, 0).length);
+    // 기본 서킷(4주마다 견주는 잣대)은 단계와 상관없이 같다
+    for (const number of [1, 2, 3] as const) {
+      assert.equal(buildCircuit({ level: 'intermediate', date: DATE, length: 45, benchmark: number, intensityStep: 3 }).signature,
+        buildCircuit({ level: 'intermediate', date: DATE, length: 45, benchmark: number }).signature);
+    }
+  });
+
+  it('근력 파트를 더 했으면(횟수 · 무게) 다음 무게가 오른다', () => {
+    const session = buildCircuit({ level: 'intermediate', date: DATE, length: 45, seed: 0, weekIndex: 4 });
+    const lift = session.strength!.lifts.find((item) => !exerciseById(item.exerciseId)!.unilateral && exerciseById(item.exerciseId)!.equipment === 'dumbbell') ?? session.strength!.lifts[0]!;
+    const exercise = exerciseById(lift.exerciseId)!;
+    const rule = { repRange: lift.repRange, targetRir: lift.targetRir };
+    // 정한 대로(횟수 상단 · 여유 그대로) — 오른다
+    const asPlanned = Array.from({ length: lift.sets }, () => ({ exerciseId: lift.exerciseId, weightKg: 16, reps: lift.repRange.max, rir: lift.targetRir, circuit: true }));
+    const planned = prescribeLoad(exercise, asPlanned, rule);
+    // 더 했다 — 횟수를 3개씩 더(남은 힘도 더)
+    const moreReps = asPlanned.map((set) => ({ ...set, reps: set.reps + 3, rir: lift.targetRir + 2 }));
+    const more = prescribeLoad(exercise, moreReps, rule);
+    assert.ok(more.weightKg! > 16 && more.weightKg! >= planned.weightKg!, `${planned.weightKg} / ${more.weightKg}`);
+    // 무게를 올려서 했다 — 다음은 그 무게부터
+    const heavier = asPlanned.map((set) => ({ ...set, weightKg: 20 }));
+    assert.ok(prescribeLoad(exercise, heavier, rule).weightKg! > 20);
+  });
+});
+
+describe('서킷 — 빡세게', () => {
+  const today = '2026-11-30';
+  const past = (days: number) => new Date(Date.parse(today + 'T00:00:00Z') - days * 86400000).toISOString().slice(0, 10);
+  const session = buildCircuit({ level: 'intermediate', date: today, length: 45, format: 'emom', seed: 1, weekIndex: 4 });
+  const done = (days: number, extra: Partial<CircuitResult> = {}): CircuitResult => ({ ...recordCircuit({ ...session, date: past(days) }, { completed: true }, {}, `d${days}`), ...extra });
+  const six = [20, 18, 16, 12, 10, 8].map((days) => done(days));
+
+  it('고를 수 있는가 — 중급부터, 초보는 서킷 6번 · 최근 2주 아픈 날 없이', () => {
+    const gate = (level: TrainingLevel, history: CircuitResult[], painDays: string[] = []) =>
+      circuitHardGate({ level, history, painDays, today, painToday: false, wanted: 'hard' });
+    const fresh = gate('beginner', []);
+    assert.equal(fresh.available, false);
+    assert.equal(fresh.mode, 'base');
+    assert.equal(fresh.why, '서킷을 6번 마치면 고를 수 있습니다 (지금 0번)');
+    assert.equal(gate('beginner', six.slice(0, 5)).available, false);
+    assert.equal(gate('beginner', [...six.slice(0, 5), done(4, { strengthOnly: true })]).available, false, '근력 파트만 한 날은 마친 서킷이 아니다');
+    assert.equal(gate('beginner', six).available, true);
+    assert.equal(gate('beginner', six).mode, 'hard');
+    const sore = gate('beginner', six, [past(5)]);
+    assert.equal(sore.available, false);
+    assert.match(sore.why!, /2주 안에 아픈 날/);
+    assert.equal(gate('beginner', six, [past(20)]).available, true, '2주보다 전의 아픈 날은 괜찮다');
+    assert.equal(gate('intermediate', []).available, true);
+    assert.equal(gate('intermediate', []).mode, 'hard');
+    // 고르지 않았으면 기본
+    assert.equal(circuitHardGate({ level: 'intermediate', history: [], painDays: [], today, painToday: false, wanted: 'base' }).mode, 'base');
+  });
+
+  it('지난번 너무 힘들었어요 · 오늘 아픈 날은 기본으로(까닭 한 줄), 7일에 3번까지', () => {
+    const want = (history: CircuitResult[], painToday = false) => circuitHardGate({ level: 'advanced', history, painDays: [], today, painToday, wanted: 'hard' });
+    const tired = want([done(2, { intensity: 'hard' }), done(1, { intensity: 'tooHard' })]);
+    assert.equal(tired.mode, 'base');
+    assert.equal(tired.note, '지난번 너무 힘드셨다고 하셔서 오늘은 기본으로 합니다');
+    assert.equal(want([done(2, { intensity: 'tooHard' }), done(1, { intensity: 'right' })]).mode, 'hard', '그 다음이 괜찮았으면');
+    const sore = want([], true);
+    assert.equal(sore.mode, 'base');
+    assert.equal(sore.note, '오늘 아픈 곳이 있어 기본으로 합니다');
+    const three = [1, 3, 5].map((days) => done(days, { mode: 'hard' }));
+    const full = want(three);
+    assert.equal(full.mode, 'base');
+    assert.equal(full.recent, 3);
+    assert.match(full.note!, /최근 7일에 빡세게를 3번/);
+    assert.equal(want([done(1, { mode: 'hard' }), done(3, { mode: 'hard' }), done(8, { mode: 'hard' })]).mode, 'hard', '8일 전 것은 세지 않는다');
+  });
+
+  it('빡세게 서킷 — 본 운동은 단계 상한까지, 60 · 75분은 4~6분 전력 마무리, 분량 20% · 처음은 어렵게 · 준비 5초', () => {
+    const CAP: Record<TrainingLevel, number> = { beginner: 15, intermediate: 20, advanced: 25, expert: 25 };
+    for (const level of LEVELS) {
+      for (const length of circuitLengthsFor(level)) {
+        for (const [gym, equipmentIds] of Object.entries({ common: COMMON_EQUIPMENT_IDS, mat: ['floor'], home: ['floor', 'dumbbells', 'adjustable-bench'] })) {
+          for (const pain of [[], [{ joint: 'knee', score: 3 }]] as PainReport[][]) {
+            const plain = buildCircuit({ level, date: DATE, length, equipmentIds, pain, format: 'amrap', seed: 2, weekIndex: 6 });
+            const hard = buildCircuit({ level, date: DATE, length, equipmentIds, pain, format: 'amrap', seed: 2, weekIndex: 6, mode: 'hard' });
+            const label = `${level} ${length} ${gym} ${pain.length}`;
+            assert.equal(hard.mode, 'hard');
+            assert.equal(hard.defaultScale, 'hard');
+            assert.equal(hard.readySeconds, 5);
+            assert.equal(plain.readySeconds, 10);
+            assert.ok(hard.totalMinutes <= length && hard.totalMinutes >= length - 5, `${label}: ${hard.totalMinutes}`);
+            assert.ok(hard.main.minutes >= plain.main.minutes && hard.main.minutes <= CAP[level], `${label}: ${plain.main.minutes} → ${hard.main.minutes}`);
+            if (length >= 60) {
+              assert.ok(hard.finisher, `${label}: 전력 마무리가 없다`);
+              assert.equal(hard.finisher!.kind, 'sprint');
+              assert.equal(hard.finisher!.title, SPRINT_TITLE_KO);
+              assert.ok(hard.finisher!.minutes >= 4 && hard.finisher!.minutes <= 6, `${label}: ${hard.finisher!.minutes}`);
+              const sprint = paceFor({ minutes: hard.finisher!.minutes, format: 'intervals', workSeconds: hard.finisher!.workSeconds, restSeconds: hard.finisher!.restSeconds });
+              if (level === 'beginner') assert.notEqual(hard.finisher!.workSeconds, 20, '초보는 20초/10초가 없다');
+              else assert.equal(sprint, 'sprint');
+              for (const move of hard.finisher!.moves) {
+                if (level === 'beginner' || pain.length) assert.ok(!JUMP_MOVES.has(move.exerciseId), `${label}: ${move.exerciseId}`);
+                assert.notEqual(move.exerciseId, 'kettlebell-swing', '지친 채로 엉덩이 접기는 넣지 않는다');
+              }
+            } else {
+              assert.equal(hard.finisher ?? null, null, label);
+            }
+            // 분량 — 같은 동작끼리 20%
+            let now = 0;
+            let then = 0;
+            for (const item of hard.main.movements) {
+              const before = plain.main.movements.find((other) => other.scales.base.exerciseId === item.scales.base.exerciseId);
+              if (!before || before.scales.base.unit !== item.scales.base.unit) continue;
+              now += item.scales.base.amount;
+              then += before.scales.base.amount;
+            }
+            if (then > 0) assert.ok(Math.abs(now / then - 1.2) <= 0.08, `${label}: ${then} → ${now}`);
+            for (const id of exerciseMoves(hard)) assert.ok(!['barbell', 'smith'].includes(exerciseById(id)!.equipment) && !HEAVY_PULLS.has(id), id);
+          }
+        }
+      }
+    }
+    // 속도 한 줄 — 힘들지만 쉬지 않고 갈 속도가 세게 쪽으로, 처음부터 세게 · 꾸준히는 그대로
+    assert.equal(paceText('hard-steady', 'intermediate', 'hard'), PACE_HARD_TEXT_KO);
+    assert.equal(PACE_HARD_TEXT_KO, '숨이 차도 멈추지 않을 만큼 세게');
+    assert.equal(paceText('sprint', 'intermediate', 'hard'), PACE_TEXT_KO.sprint);
+    assert.equal(paceText('steady', 'intermediate', 'hard'), PACE_TEXT_KO.steady);
+    assert.equal(circuitPaceLine('gentle', 'hard-steady', 'intermediate', 'hard'), '시작하겠습니다. 숨이 차도 멈추지 않을 만큼 세게 가세요.');
+  });
+
+  it('기록 — 빡세게 딱지 · 전력 마무리 줄, 기본 서킷은 같은 강도끼리만 견주고 다르면 그렇다고 말한다', () => {
+    const hard = buildCircuit({ level: 'intermediate', date: DATE, length: 60, equipmentIds: COMMON_EQUIPMENT_IDS, format: 'amrap', seed: 1, weekIndex: 6, mode: 'hard' });
+    const result = withCircuitIntensity(recordCircuit(hard, { rounds: 6 }, {}, 'h', { finisherDone: true }), 'easy');
+    assert.equal(result.mode, 'hard');
+    assert.equal(result.intensity, 'easy');
+    assert.deepEqual(circuitResultTags(result), ['빡세게']);
+    assert.deepEqual(circuitResultTags(recordCircuit(session, { completed: true }, {}, 'b')), []);
+    assert.ok(isCircuitResult(result));
+    const lines = circuitBlockLines(result);
+    assert.ok(lines.findIndex((line) => line.label === SPRINT_TITLE_KO) === lines.findIndex((line) => line.label === '본 운동') + 1, lines.map((line) => line.label).join());
+    assert.match(lines.find((line) => line.label === SPRINT_TITLE_KO)!.text, /끝까지/);
+    // 기본 서킷 1 — 지난번 기본, 오늘 빡세게: 견주지 않고 한 줄
+    const bench = (mode: 'base' | 'hard', date: string, rounds: number) =>
+      recordCircuit(buildCircuit({ level: 'intermediate', date, length: 45, benchmark: 1, mode }), { rounds }, {}, `${mode}${date}`);
+    const then = bench('base', '2026-10-05', 7);
+    const now = bench('hard', '2026-11-02', 6);
+    const compared = compareCircuit(now, [then]);
+    assert.equal(compared.previous, undefined);
+    assert.equal(compared.modeChanged, true);
+    assert.equal(compared.text, '지난번 기본 서킷 1은 강도 기본으로 해서 오늘(빡세게)과 견주지 않습니다.');
+    // 같은 강도끼리는 견준다 · 바꾼 동작이 있으면 덧말
+    const again = bench('hard', '2026-11-30', 8);
+    assert.equal(compareCircuit(again, [then, now]).trend, 'better');
+    const swapped = compareCircuit({ ...again, swaps: [{ from: 'push-up', to: 'knee-push-up' }] }, [then, now]);
+    assert.equal(swapped.swapped, true);
+    assert.match(swapped.text, /기구가 차서 바꾼 동작이 있습니다/);
+  });
+});
+
+describe('서킷 — 75분', () => {
+  it('75분은 중급부터 — 몸 풀기 10 · 근력 파트 16~20 · 동작 연습 3~4 · 본 운동 20(단계 상한 안) · 두 번째 8~12 · 몸통 블록 · 스트레칭, 전체 ±5분', () => {
+    for (const level of ['intermediate', 'advanced', 'expert'] as const) {
+      for (const [gym, equipmentIds] of Object.entries({ common: COMMON_EQUIPMENT_IDS, full: [...COMMON_EQUIPMENT_IDS, 'rowing-machine', 'kettlebells', 'foam-roller'], mat: ['floor'], unknown: undefined })) {
+        for (const format of FORMATS) {
+          for (let seed = 0; seed < 3; seed += 1) {
+            const session = buildCircuit({ level, date: DATE, length: 75, equipmentIds, format, seed, weekIndex: 5 });
+            const label = `${level} ${gym} ${format} ${seed}`;
+            assert.equal(session.length, 75, label);
+            assert.ok(session.totalMinutes <= 75 && session.totalMinutes >= 70, `${label}: ${session.totalMinutes}`);
+            assert.ok(session.strength && session.strength.minutes >= 12 && session.strength.minutes <= 20, `${label}: ${session.strength?.minutes}`);
+            assert.ok(session.practice && session.practice.minutes >= 2 && session.practice.minutes <= 4, label);
+            assert.ok(session.main.minutes <= 20 && session.main.minutes >= 12, `${label}: ${session.main.minutes}`);
+            assert.ok(session.extra && session.extra.minutes >= 8 && session.extra.minutes <= 12, `${label}: ${session.extra?.minutes}`);
+            assert.ok(session.closer && session.closer.minutes >= 4 && session.closer.minutes <= 8 && session.closer.kind === 'core', `${label}: ${session.closer?.minutes}`);
+            assert.equal(session.longChipper, false);
+          }
+        }
+      }
+    }
+    // 초보는 75분이 없다 — 골라도 60분
+    assert.equal(buildCircuit({ level: 'beginner', date: DATE, length: 75 }).length, 60);
+    // 한 주 계획 · 바꾸기도 75분 — 서킷 위주 주에도 다른 날처럼 센다
+    const plan = circuitWeekPlan({ daysPerWeek: 4, level: 'intermediate', weekIndex: 5, style: 'circuit', length: 75 });
+    assert.ok(plan.days.filter((item) => item.kind === 'circuit').every((item) => item.length === 75));
+    assert.equal(plan.circuitDays + plan.strengthDays, 4);
+    assert.ok(circuitWeekPlan({ daysPerWeek: 4, level: 'beginner', weekIndex: 5, style: 'circuit', length: 75 }).days.filter((item) => item.kind === 'circuit').every((item) => item.length === 60));
+    const swap = swapCircuit({ level: 'advanced', date: DATE, length: 75, equipmentIds: COMMON_EQUIPMENT_IDS, seed: 2, weekIndex: 5, focusMuscles: ['chest', 'triceps'] });
+    assert.equal(swap.length, 75);
+    assert.ok(swap.totalMinutes >= 70 && swap.totalMinutes <= 75);
+    // 결과 · 기록에 몸통 블록 줄
+    const result = recordCircuit(buildCircuit({ level: 'intermediate', date: DATE, length: 75, format: 'amrap', seed: 1 }), { rounds: 5 }, {}, 'x', { extraDone: true, closerDone: true });
+    assert.equal(result.length, 75);
+    assert.deepEqual(circuitBlockLines(result).slice(-2).map((line) => line.text.endsWith('끝까지')), [true, true]);
+  });
+});
+
+describe('서킷 — 한자리(헬스장에서 걷지 않게)', () => {
+  const GYMS = {
+    common: COMMON_EQUIPMENT_IDS,
+    full: [...COMMON_EQUIPMENT_IDS, 'rowing-machine', 'stair-climber', 'kettlebells', 'resistance-bands'],
+    cable: ['floor', 'cable-station', 'chest-press-machine', 'leg-press-machine', 'treadmill', 'lat-pulldown-machine'],
+    unknown: undefined,
+  } as const;
+
+  it('헬스장 본 운동 — 근력 기계 0개, 동작이 전부 한 구역, 유산소 기계는 본 운동 밖(빨리 끝내기의 시작과 끝 · 긴 목록 첫 줄만)', () => {
+    let bookends = 0;
+    for (const [gym, equipmentIds] of Object.entries(GYMS)) {
+      for (const level of LEVELS) {
+        for (const length of circuitLengthsFor(level)) {
+          for (const format of FORMATS) {
+            for (let seed = 0; seed < 4; seed += 1) {
+              for (const mode of ['base', 'hard'] as const) {
+                const session = buildCircuit({ level, date: DATE, length, equipmentIds, format, seed, weekIndex: 6, mode, longChipper: seed === 3 });
+                const zone = circuitZone({ equipmentIds })!;
+                const label = `${gym} ${level} ${length} ${format} ${seed} ${mode}`;
+                assert.ok(zone, label);
+                assert.equal(session.zone, zone.kind);
+                const rows = session.main.movements.slice(session.longChipper ? 1 : 0);
+                for (const item of rows) {
+                  for (const scale of CIRCUIT_SCALES) {
+                    const id = item.scales[scale].exerciseId;
+                    if (isCircuitCardio(id)) assert.ok(!circuitCardioById(id)!.equipmentId, `${label}: 유산소 기계 ${id}`);
+                    else assert.notEqual(exerciseById(id)!.equipment, 'machine', `${label}: 근력 기계 ${id}`);
+                    if (session.main.transitionSeconds === undefined) assert.ok(inCircuitZone(id, zone), `${label}: 한 구역 밖 ${id}`);
+                  }
+                }
+                for (const move of session.finisher?.moves ?? []) assert.ok(inCircuitZone(move.exerciseId, zone), `${label}: ${move.exerciseId}`);
+                if (session.main.bookend) {
+                  bookends += 1;
+                  assert.equal(session.main.format, 'forTime');
+                  assert.ok(circuitCardioById(session.main.bookend.exerciseId)!.equipmentId, label);
+                  assert.match(session.main.title, /^빨리 끝내기/);
+                }
+                // 두 번째 블록 — 기계가 있으면 꾸준한 유산소(한 번 걷고 그 자리에서)
+                if (session.extra?.kind === 'piece') for (const move of session.extra.moves) assert.ok(!circuitCardioById(move.exerciseId)?.equipmentId, `${label}: ${move.exerciseId}`);
+              }
+            }
+          }
+        }
+      }
+    }
+    assert.ok(bookends > 0, '빨리 끝내기의 시작과 끝이 한 번도 안 나왔다');
+    // 시작과 끝 — 카드 분량은 한 번 분량의 두 배쯤(러닝머신 400m)
+    const run = Array.from({ length: 12 }, (_, seed) => buildCircuit({ level: 'intermediate', date: DATE, length: 45, equipmentIds: ['floor', 'dumbbells', 'bench-flat', 'treadmill'], format: 'forTime', seed, weekIndex: 6 }))
+      .find((session) => session.main.bookend)!;
+    assert.equal(run.main.bookend!.display, '400m');
+    assert.match(run.main.bookend!.note!, /시작과 끝에 한 번씩/);
+    assert.ok(run.cardioLogs.some((log) => log.block === 'main'), '시작과 끝의 달리기도 한 주 유산소에 든다');
+  });
+
+  it('준비물 — 처음 눌린 강도의 덤벨 동작 · 벤치 · 매트, 무게가 많이 다르면 두 쌍', () => {
+    for (let seed = 0; seed < 8; seed += 1) {
+      const session = buildCircuit({ level: 'intermediate', date: DATE, length: 45, equipmentIds: COMMON_EQUIPMENT_IDS, format: 'amrap', seed, weekIndex: 6 });
+      const kit = session.kit!;
+      const scale = session.defaultScale ?? 'base';
+      const moves = session.main.movements.map((item) => item.scales[scale]);
+      const dumbbell = moves.filter((move) => !move.cardio && exerciseById(move.exerciseId)!.equipment === 'dumbbell');
+      assert.deepEqual(kit.loads.map((load) => load.exerciseId).sort(), dumbbell.map((move) => move.exerciseId).sort(), `${seed}`);
+      const needsBench = moves.some((move) => !move.cardio && /bench|row|hip-thrust|step-up|seated-dumbbell|bulgarian/.test(move.exerciseId) && ['one-arm-dumbbell-row', 'dumbbell-hip-thrust', 'step-up', 'seated-dumbbell-press', 'bulgarian-split-squat', 'dumbbell-bench-press', 'incline-dumbbell-press'].includes(move.exerciseId));
+      assert.equal(kit.bench, needsBench, `${seed}: ${moves.map((move) => move.exerciseId)}`);
+      assert.ok(session.setupSeconds! >= 30 && session.setupSeconds! <= 60);
+    }
+    const kit = { zone: 'dumbbell' as const, loads: [{ exerciseId: 'goblet-squat', reps: 12, tool: 'dumbbell' as const }], bench: true, cable: false, bands: false, abWheel: false };
+    assert.equal(circuitKitText(kit, { dumbbell: [10] }), '준비물: 덤벨 한 쌍(10kg) · 벤치 1 · 매트 — 한곳에 모아 두고 시작하세요');
+    assert.equal(circuitKitText(kit, { dumbbell: [8, 14] }), '준비물: 덤벨 두 쌍(8kg · 14kg) · 벤치 1 · 매트 — 한곳에 모아 두고 시작하세요');
+    assert.equal(circuitKitText(kit), '준비물: 덤벨 한 쌍 · 벤치 1 · 매트 — 한곳에 모아 두고 시작하세요');
+    assert.deepEqual(kitPairs([10, 12, 11]), [10]);
+    assert.deepEqual(kitPairs([8, 16, 12]), [8, 16]);
+    assert.deepEqual(circuitKitItems({ ...kit, loads: [], bench: false }), ['매트']);
+    // 케이블 하나뿐인 헬스장 — 케이블 1 · 매트(근력 기계 · 러닝머신은 본 운동에 없다)
+    const cable = buildCircuit({ level: 'intermediate', date: DATE, length: 45, equipmentIds: GYMS.cable, format: 'amrap', seed: 1, weekIndex: 6 });
+    assert.equal(cable.zone, 'cable');
+  });
+
+  it('기구가 차 있어요 — 같은 자리의 한 구역 안 동작으로, 같은 배수로', () => {
+    let swapped = 0;
+    for (const level of LEVELS) {
+      for (const format of FORMATS) {
+        for (let seed = 0; seed < 4; seed += 1) {
+          const input = { level, date: DATE, length: 45 as const, equipmentIds: GYMS.full, format, seed, weekIndex: 6 };
+          const session = buildCircuit(input);
+          const zone = circuitZone(input)!;
+          for (const item of session.main.movements) {
+            const key = item.scales.base.exerciseId;
+            const other = circuitSwapOption(input, session, key);
+            if (!other) continue;
+            swapped += 1;
+            assert.equal(other.slot, item.slot, `${key} → ${other.scales.base.exerciseId}`);
+            assert.notEqual(other.scales.base.exerciseId, key);
+            assert.ok(!session.main.movements.some((movement) => movement.scales.base.exerciseId === other.scales.base.exerciseId));
+            for (const scale of CIRCUIT_SCALES) assert.ok(inCircuitZone(other.scales[scale].exerciseId, zone), other.scales[scale].exerciseId);
+            if (format === 'intervals') assert.equal(other.scales.base.display, `${session.main.workSeconds}초 동안`);
+            if (level === 'beginner') assert.ok(!JUMP_MOVES.has(other.scales.base.exerciseId));
+            const next = circuitWithSwap(session, key, other);
+            assert.equal(next.main.movements.length, session.main.movements.length);
+            assert.equal(next.signature, session.signature);
+          }
+        }
+      }
+    }
+    assert.ok(swapped > 20, `바꿀 수 있는 동작이 너무 적다: ${swapped}`);
+  });
+
+  it('근력 파트 — 헬스장이면 두 동작이 같은 자리(덤벨 + 벤치)로, 할 수 있을 때', () => {
+    let same = 0;
+    let total = 0;
+    for (const level of LEVELS) {
+      for (const length of [45, 60] as const) {
+        for (let seed = 0; seed < 6; seed += 1) {
+          const input = { level, date: DATE, length, equipmentIds: GYMS.common, seed, strengthTurn: seed, weekIndex: 6 };
+          const session = buildCircuit(input);
+          const zone = circuitZone(input)!;
+          const lifts = session.strength!.lifts;
+          total += 1;
+          if (lifts.every((lift) => inCircuitZone(lift.exerciseId, zone))) same += 1;
+        }
+      }
+    }
+    assert.ok(same / total >= 0.8, `${same}/${total}`);
+    // 초보 가슴 날 — 기계 둘(체스트 프레스 + 인클라인 머신)을 오가지 않는다
+    const chest = swapCircuit({ level: 'beginner', date: DATE, length: 45, equipmentIds: [...COMMON_EQUIPMENT_IDS, 'incline-chest-press-machine'], seed: 0, weekIndex: 6, focusMuscles: ['chest', 'triceps'] });
+    const machines = chest.strength!.lifts.filter((lift) => exerciseById(lift.exerciseId)!.equipment === 'machine');
+    assert.ok(machines.length <= 1, chest.strength!.lifts.map((lift) => lift.exerciseId).join());
+  });
+
+  it('집 · 맨몸은 그대로 — 집은 한자리 규칙 없이(로잉머신이 본 운동에), 매트뿐이면 맨몸 동작 · 준비물은 매트', () => {
+    assert.equal(circuitZone({ equipmentIds: ['floor', 'dumbbells', 'rowing-machine'], home: true }), null);
+    let rowInMain = false;
+    for (let seed = 0; seed < 30 && !rowInMain; seed += 1) {
+      const home = buildCircuit({ level: 'advanced', date: DATE, length: 30, equipmentIds: ['floor', 'dumbbells', 'rowing-machine'], format: 'amrap', seed, weekIndex: 4, home: true });
+      assert.equal(home.zone, undefined);
+      assert.equal(home.kit, undefined);
+      rowInMain = home.main.movements.some((item) => item.scales.base.cardio === 'row');
+    }
+    assert.ok(rowInMain, '집이면 로잉머신이 본 운동에 들어간다');
+    const mat = buildCircuit({ level: 'intermediate', date: DATE, length: 45, equipmentIds: ['floor'], format: 'amrap', seed: 1, weekIndex: 4 });
+    assert.equal(mat.zone, 'floor');
+    assert.ok(mat.main.movements.length >= 3);
+    assert.deepEqual(circuitKitItems(mat.kit!), ['매트']);
+    assert.equal(mat.setupSeconds, 0, '모을 것이 없으면 자리 만들기도 없다');
+  });
+});
+
+describe('서킷 — 새 말(빡세게 · 전력 마무리)', () => {
+  const STYLES = ['tough', 'energetic', 'gentle', 'fun'] as const;
+  it('빡센 코치만 반말, 나머지는 존댓말 · 전부 목소리 조각으로 덮인다', () => {
+    const first = { name: '마운틴 클라이머', amount: 20, unit: 'seconds' as const };
+    assert.equal(circuitSprintIntroLine('gentle', first), '전력 마무리입니다. 짧으니 있는 힘을 다해 갑니다. 첫 동작입니다. 마운틴 클라이머 20초.');
+    assert.doesNotMatch(circuitSprintIntroLine('tough', first) + circuitPaceLine('tough', 'hard-steady', 'intermediate', 'hard'), /(니다|요|죠)[.!?]/);
+    for (const style of ['energetic', 'gentle', 'fun'] as const) {
+      assert.match(circuitSprintIntroLine(style, first), /(니다|요)[.!?]/);
+      assert.match(circuitPaceLine(style, 'hard-steady', 'intermediate', 'hard'), /(니다|요)[.!?]$/);
+    }
+    for (const style of STYLES) {
+      const corpus = new Set(speechCorpus(style));
+      const lines = new Set<string>();
+      for (const level of LEVELS) {
+        for (const length of circuitLengthsFor(level)) {
+          for (const format of FORMATS) {
+            for (const [mode, step] of [['hard', 0], ['base', 3], ['base', -2], ['hard', 2]] as const) {
+              const session = buildCircuit({ level, date: DATE, length, format, seed: 2, weekIndex: 6, mode, intensityStep: step, equipmentIds: [...COMMON_EQUIPMENT_IDS, 'rowing-machine', 'kettlebells'] });
+              lines.add(circuitIntroLine(style, session.main.format, session.main.minutes));
+              lines.add(circuitPaceLine(style, paceFor(session.main), level, mode));
+              for (const item of session.main.movements) for (const scale of CIRCUIT_SCALES) lines.add(circuitNextLine(style, item.scales[scale]));
+              if (session.main.bookend) lines.add(circuitNextLine(style, session.main.bookend));
+              if (session.finisher) lines.add(circuitSprintIntroLine(style, session.finisher.moves[0]!));
+              for (const block of [session.finisher, session.extra, session.closer]) for (const move of block?.moves ?? []) lines.add(circuitNextLine(style, move));
+              if (session.extra?.kind === 'cardio') lines.add(circuitCardioIntroLine(style, session.extra.moves[0]!));
+              session.warmup.forEach((step2, at) => lines.add(mobilityLine(style, step2, at, session.warmup.length, session.warmupMinutes)));
+              const lifts = session.strength?.lifts ?? [];
+              if (lifts[0]) lines.add(circuitStrengthIntroLine(style, { name: lifts[0].name, amount: lifts[0].repRange.max, unit: 'reps' }));
+              for (const [at, set] of session.strength?.order ?? []) lines.add(restAnnounceLine(style, { seconds: session.strength!.restSeconds, nextSet: set + 1, nextName: lifts[at]!.name }));
+              // 기구가 차 있어요로 바꾼 동작도 다음 동작 말에
+              for (const item of session.main.movements) {
+                const other = circuitSwapOption({ level, date: DATE, length, format, seed: 2, weekIndex: 6, equipmentIds: [...COMMON_EQUIPMENT_IDS, 'rowing-machine', 'kettlebells'] }, session, item.scales.base.exerciseId);
+                if (other) for (const scale of CIRCUIT_SCALES) lines.add(circuitNextLine(style, other.scales[scale]));
               }
             }
           }

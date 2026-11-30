@@ -31,13 +31,16 @@ async function pickFormat(page, prefix) {
   throw new Error(prefix + ' 방식이 나오지 않습니다');
 }
 
-/** 몸 풀기를 건너뛰고 본 운동 바로 시작까지 — 45 · 60분이면 근력 파트도, 동작 연습도 건너뛴다 */
+/** 몸 풀기를 건너뛰고 본 운동 바로 시작까지 — 45 · 60분이면 근력 파트도, 자리 만들기(다 모았어요) · 동작 연습도 건너뛴다 */
 async function toMain(page) {
   await page.locator('.circuit-start').click();
   await page.waitForSelector('#focus:not([hidden])[data-phase="circuit-warm"]');
   await page.locator('.circuit-skip').click();
-  await page.waitForSelector('#focus[data-phase="circuit-ready"], #focus[data-phase="circuit-strength"], #focus[data-phase="circuit-practice"]');
+  const next = '#focus[data-phase="circuit-ready"], #focus[data-phase="circuit-strength"], #focus[data-phase="circuit-setup"], #focus[data-phase="circuit-practice"]';
+  await page.waitForSelector(next);
   if (await page.evaluate(() => document.getElementById('focus').dataset.phase) === 'circuit-strength') await page.locator('.circuit-skip').click();
+  await page.waitForSelector(next);
+  if (await page.evaluate(() => document.getElementById('focus').dataset.phase) === 'circuit-setup') await page.locator('.circuit-setup-done').click();
   await page.waitForSelector('#focus[data-phase="circuit-ready"], #focus[data-phase="circuit-practice"]');
   if (await page.evaluate(() => document.getElementById('focus').dataset.phase) === 'circuit-practice') await page.locator('.circuit-practice-skip').click();
   await page.waitForSelector('#focus[data-phase="circuit-ready"]');
