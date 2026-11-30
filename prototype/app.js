@@ -16298,7 +16298,10 @@
     if (kit.bands) items.push({ id: 'resistance-bands', name: '밴드' });
     if (kit.abWheel) items.push({ id: 'ab-wheel', name: '앱 휠' });
     items.push({ id: '', name: '매트' });
-    return el('div', { class: 'focus-still circuit-kit-pic n' + Math.min(items.length, 4), 'aria-hidden': 'true' }, items.slice(0, 6).map(function (item) {
+    // 오른쪽 아래는 숫자 배지 자리 — 셋까지는 2열, 넷부터는 3열에 넷까지(기구 셋 + 매트). 다 적은 줄은 그림 아래에 있다
+    var wide = items.length >= 4;
+    if (items.length > 4) items = items.slice(0, 3).concat([items[items.length - 1]]);
+    return el('div', { class: 'focus-still circuit-kit-pic' + (wide ? ' wide' : ''), 'aria-hidden': 'true' }, items.map(function (item) {
       var box = el('div', { class: 'circuit-kit-thumb' + (item.id ? '' : ' mat') });
       if (item.id) thumbInto(box, 'eq', item.id, 160, item.name);
       return el('div', { class: 'circuit-kit-tile' }, [box, el('span', { class: 'circuit-kit-name', text: item.name })]);

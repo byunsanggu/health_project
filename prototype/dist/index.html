@@ -2982,6 +2982,14 @@ button.focus-progress:active { background: var(--surface-2); }
 .focus-hero > .focus-motion { position: absolute; inset: 0; width: auto; max-height: none; aspect-ratio: auto; margin: 0; border: 0; border-radius: 0; }
 .focus-hero > .focus-motion .live-motion { position: absolute; inset: 0; }
 .focus-hero > .focus-still { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; }
+.circuit-kit-pic { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 14px; box-sizing: border-box; align-content: center; }
+.circuit-kit-pic.wide { grid-template-columns: 1fr 1fr 1fr; gap: 8px; padding: 12px; }
+.circuit-kit-pic.wide .circuit-kit-name { font-size: 13px; }
+.circuit-kit-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 0; background: var(--surface); border: 1px solid var(--line-soft); border-radius: 12px; padding: 6px; }
+.circuit-kit-thumb { width: 100%; flex: 1 1 auto; min-height: 0; aspect-ratio: 1 / 1; max-height: 34cqh; display: flex; align-items: center; justify-content: center; border-radius: 8px; }
+.circuit-kit-thumb .pic-img { width: 100%; height: 100%; object-fit: contain; }
+.circuit-kit-thumb.mat::before { content: ''; width: 78%; height: 22%; border-radius: 6px; background: var(--muted); opacity: 0.55; transform: skewX(-18deg); }
+.circuit-kit-name { font-size: 15px; font-weight: 700; color: var(--ink); }
 .focus-still .thumb-art { width: 46%; height: 36%; }
 .focus-still .thumb-body { width: 30%; height: 62%; }
 .focus-still .thumb-equip { right: 8px; bottom: 8px; width: 22%; height: 17%; }
@@ -24823,9 +24831,30 @@ var RestSound = (function () {
     var run = state.circuitRun;
     run.phase = 'setup';
     run.setup = { startedAt: Date.now(), finished: false };
-    state.coachLine = circuitKitLine(run.session);
-    pushLog('서킷', '자리 만들기 — ' + state.coachLine);
+    // 준비물 줄은 이름 아래에 이미 있다 — 자막으로 한 번 더 쓰지 않는다
+    state.coachLine = '';
+    pushLog('서킷', '자리 만들기 — ' + circuitKitLine(run.session));
     persist();
+  }
+
+  /** 자리 만들기 큰 그림 — 모을 것(덤벨 · 케틀벨 · 벤치 · 케이블 · 밴드 · 앱 휠)의 기구 그림 칸 + 매트 */
+  function circuitKitPic(kit) {
+    var items = [];
+    if (kit.loads.some(function (load) { return load.tool === 'dumbbell'; })) items.push({ id: 'dumbbells', name: '덤벨' });
+    if (kit.loads.some(function (load) { return load.tool === 'kettlebell'; })) items.push({ id: 'kettlebells', name: '케틀벨' });
+    if (kit.bench) items.push({ id: 'bench-flat', name: '벤치' });
+    if (kit.cable) items.push({ id: 'cable-station', name: '케이블' });
+    if (kit.bands) items.push({ id: 'resistance-bands', name: '밴드' });
+    if (kit.abWheel) items.push({ id: 'ab-wheel', name: '앱 휠' });
+    items.push({ id: '', name: '매트' });
+    // 오른쪽 아래는 숫자 배지 자리 — 셋까지는 2열, 넷부터는 3열에 넷까지(기구 셋 + 매트). 다 적은 줄은 그림 아래에 있다
+    var wide = items.length >= 4;
+    if (items.length > 4) items = items.slice(0, 3).concat([items[items.length - 1]]);
+    return el('div', { class: 'focus-still circuit-kit-pic' + (wide ? ' wide' : ''), 'aria-hidden': 'true' }, items.map(function (item) {
+      var box = el('div', { class: 'circuit-kit-thumb' + (item.id ? '' : ' mat') });
+      if (item.id) thumbInto(box, 'eq', item.id, 160, item.name);
+      return el('div', { class: 'circuit-kit-tile' }, [box, el('span', { class: 'circuit-kit-name', text: item.name })]);
+    }));
   }
 
   function circuitSetupDone() {
@@ -25556,7 +25585,8 @@ var RestSound = (function () {
     }
     var swapNow = circuitSwapFor(run);
     if (swapNow) {
-      options.push({ label: '기구가 차 있어요', hint: '같은 자리의 ' + swapNow.movement.scales.base.name + ' — 이 자리에서 바꿉니다', cls: 'circuit-menu-swap', run: function () {
+      var swapNowEx = index.get(swapNow.key);
+      options.push({ label: swapNowEx && swapNowEx.equipment === 'bodyweight' ? '다른 동작으로 바꾸기' : '기구가 차 있어요', hint: '같은 자리의 ' + swapNow.movement.scales.base.name + ' — 이 자리에서 바꿉니다', cls: 'circuit-menu-swap', run: function () {
         modal.close();
         circuitDoSwap();
       } });
@@ -25830,12 +25860,9 @@ var RestSound = (function () {
     } else if (run.phase === 'setup') {
       // 자리 만들기 — 준비물(덤벨 · 벤치 · 매트)을 한곳에 모은다. "다 모았어요"(안 누르면 정한 초 뒤에 저절로)
       var setupLeft = Math.max(0, Math.ceil((session.setupSeconds || 0) - ((paused ? run.pausedAt : Date.now()) - run.setup.startedAt) / 1000));
-      var firstMain = session.main.movements[0];
-      var firstMainMove = firstMain ? firstMain.scales[session.defaultScale || 'base'] : null;
-      var firstMainEx = firstMainMove && !firstMainMove.cardio ? index.get(firstMainMove.exerciseId) : null;
       view.kicker = '자리 만들기';
       view.name = '준비물 모으기';
-      view.pic = firstMainEx ? focusPic(firstMainEx, false, '') : null;
+      view.pic = circuitKitPic(session.kit);
       view.badge = focusBadge(badgeNum(String(Math.min(session.setupSeconds || 0, setupLeft))), paused ? '멈춤' : '초', paused, true);
       view.line = el('div', { class: 'focus-what cue circuit-setup-kit' }, [el('span', { text: circuitKitLine(session) })]);
       view.extraRow = el('p', { class: 'hint-line circuit-setup-why', text: '본 운동은 이 자리에서만 합니다. 기계 사이를 오가지 않습니다.' });
@@ -25944,7 +25971,7 @@ var RestSound = (function () {
       if (item && run.phase === 'main') view.chips = circuitScaleChips(run, item);
       view.next = bookendNow === 'out' ? '다음 · 끝' : (piece.movements.length > 1 || bookendNow) && nextMove ? '다음 · ' + nextMove.name + ' ' + nextMove.display : '';
       // 기구가 차 있어요 — 같은 자리의 한 구역 안 동작으로(헬스장에서 본 운동 중)
-      if (circuitSwapFor(run)) view.swap = true;
+      view.swap = circuitSwapFor(run);
       // 못 채운 바퀴의 횟수 — 끝나기 2분 전부터(그 전에는 +1 바퀴 하나면 된다). 끝난 뒤 숨 고르는 화면에서도 고친다
       if (format === 'amrap' && run.phase === 'main' && (clock.left <= 120 || run.extraReps > 0)) {
         view.extraRow = circuitRepsRow(run, '끝날 때 못 채운 바퀴에서 한 횟수');
@@ -26011,9 +26038,12 @@ var RestSound = (function () {
     ]));
     if (view.chips) focusHost.appendChild(view.chips);
     if (view.swap && !paused) {
+      // 맨몸 동작(푸시업 · 마운틴 클라이머 …)은 기구가 찰 일이 없다 — 그냥 "다른 동작으로"
+      var swapEx = index.get(view.swap.key);
+      var swapPlain = Boolean(swapEx && swapEx.equipment === 'bodyweight');
       focusHost.appendChild(el('button', {
-        type: 'button', class: 'link-btn circuit-swap-move', text: '기구가 차 있어요 · 다른 동작으로',
-        'aria-label': '기구가 차 있어요 — 같은 자리의 다른 동작으로 바꿉니다', onclick: circuitDoSwap,
+        type: 'button', class: 'link-btn circuit-swap-move', text: swapPlain ? '다른 동작으로 바꾸기' : '기구가 차 있어요 · 다른 동작으로',
+        'aria-label': swapPlain ? '같은 자리의 다른 동작으로 바꿉니다' : '기구가 차 있어요 — 같은 자리의 다른 동작으로 바꿉니다', onclick: circuitDoSwap,
       }));
     }
     if (view.next) focusHost.appendChild(el('p', { class: 'focus-next circuit-next', text: view.next }));
