@@ -18,7 +18,7 @@
  *
  * 이름은 전부 지어낸 일반 이름이다. 실제 대회 · 단체 이름이나 게임 등급 이름은 쓰지 않는다.
  */
-import { buildStreak, hasWorkout, type WeekResult } from './streak.ts';
+import { buildStreak, hasWorkout, workoutCountsByDate, type WeekResult } from './streak.ts';
 import { levelProfile } from './levels.ts';
 import { planGoals, type TrainingGoal } from './goals.ts';
 import { planComeback } from './comeback.ts';
@@ -264,14 +264,13 @@ export function seasonProgress(input: SeasonScoreInput): SeasonProgress {
     if (week.weekStart < window.start || week.weekStart > window.peak) continue;
 
     const end = addDays(week.weekStart, 6);
-    const dates = new Set(
-      input.sessions
-        .filter((session) => session.date >= week.weekStart && session.date <= end && isWorkingSession(session))
-        .map((session) => session.date),
-    );
+    // 운동 횟수로 — 하루 두 번 운동한 날의 두 번째 프로그램 날은 하나 더(약속 계산과 같은 workoutCount). 짧게 한 날은 그중 하나만 짧다
+    const counts = workoutCountsByDate(input.sessions.filter((session) => session.date >= week.weekStart && session.date <= end));
     let shortDays = 0;
-    for (const date of dates) if (shortSet.has(date)) shortDays += 1;
-    const fullDays = dates.size - shortDays;
+    let fullDays = 0;
+    for (const [date, count] of counts) {
+      if (shortSet.has(date)) { shortDays += 1; fullDays += count - 1; } else fullDays += count;
+    }
     const fullCredited = Math.min(fullDays, week.target);
     const shortCredited = Math.min(shortDays, week.target - fullCredited);
     const units = fullCredited + SHORT_SESSION_SHARE * shortCredited;

@@ -7,7 +7,7 @@ import type { ConsentId } from './consent.ts';
 import type { GymBook, GymEntry } from './gyms.ts';
 import type { OnboardingAnswers, TrainingProgram } from './onboarding.ts';
 import type { LifterProfile } from './strength.ts';
-import type { CardioEntry, CheckIn, Joint, PainReport, SessionLog, SetLog, TrainingLevel } from './types.ts';
+import type { CardioEntry, CheckIn, Joint, PainReport, SessionLog, SetLog, TrainingLevel, WorkoutPart, WorkoutPartKind } from './types.ts';
 
 /**
  * 백업 파일.
@@ -110,7 +110,27 @@ function readSet(raw: unknown): SetLog | null {
   // 서킷 근력 파트의 세트 — 되살려도 그날이 근력 운동 날로 바뀌지 않게
   if (raw.circuit === true) set.circuit = true;
   if (isText(raw.machine, 80)) set.machine = raw.machine;
+  // 하루 두 번 운동한 날의 두 번째 운동 — 없으면 첫 번째로 읽는다(dayParts.ts)
+  if (raw.part === 2) set.part = 2;
   return set;
+}
+
+const PART_KINDS: readonly string[] = ['strength', 'circuit', 'cardio'];
+
+/** 하루 두 번 운동한 날의 운동마다(아침 · 저녁) — 모양이 맞는 것만, 첫 번째 · 두 번째 하나씩. */
+function readParts(raw: unknown): WorkoutPart[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WorkoutPart[] = [];
+  for (const item of raw) {
+    if (!isPlain(item) || (item.part !== 1 && item.part !== 2) || !PART_KINDS.includes(item.kind as string)) continue;
+    if (out.some((part) => part.part === item.part)) continue;
+    const part: WorkoutPart = { part: item.part, kind: item.kind as WorkoutPartKind };
+    if (isNumber(item.startedAt, 0, 1e14)) part.startedAt = item.startedAt;
+    if (isNumber(item.endedAt, 0, 1e14)) part.endedAt = item.endedAt;
+    if (isText(item.name, 120)) part.name = item.name;
+    out.push(part);
+  }
+  return out.sort((a, b) => a.part - b.part);
 }
 
 function readCardio(raw: unknown): CardioEntry[] {
@@ -139,6 +159,8 @@ function readSession(raw: unknown, dropped: Backup['dropped']): SessionLog | nul
   if (cardio.length > 0) session.cardio = cardio;
   if (wod.length > 0) session.wod = wod;
   if (circuit.length > 0) session.circuit = circuit;
+  const parts = readParts(raw.parts);
+  if (parts.length > 0) session.parts = parts;
   return session;
 }
 

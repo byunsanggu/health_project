@@ -292,6 +292,17 @@ export interface WeekViewInput {
   target: number;
   /** 시작한 날 — 그 앞의 날은 "쉰 날"이 아니라 아직 없던 날이다 */
   startDate?: string;
+  /**
+   * 하루 두 번 운동한 날(dayParts.ts) — 날짜마다 운동 수(없으면 1). 칸은 날마다 하나 그대로고, 차례 · 남은 횟수만
+   * 그만큼 센다(약속이 두 번째 프로그램 날을 한 번 더 센다).
+   */
+  trainedCounts?: Readonly<Record<string, number>>;
+  /** 오늘 운동 수(오늘 했을 때) — 없으면 1 */
+  todayCount?: number;
+  /** 오늘 칸 이름 — 오늘 두 번 했으면 둘 다("상체 ① · 하체 ①"). 없으면 todayIndex의 날 이름 */
+  todayName?: string;
+  /** 다음 계획일의 차례 — 없으면 todayIndex + 1 */
+  nextIndex?: number;
 }
 
 function addDaysIso(date: string, days: number): string {
@@ -315,7 +326,9 @@ export function weekView(input: WeekViewInput): WeekCell[] {
   const names = input.templateNames.length > 0 ? input.templateNames : ['운동'];
   const nameAt = (order: number) => names[((order % names.length) + names.length) % names.length]!;
   const trained = [...input.trainedDates].sort();
-  const done = trained.length + (input.todayDone ? 1 : 0);
+  const countOf = (date: string) => Math.max(1, Math.round(input.trainedCounts?.[date] ?? 1));
+  const todayCount = Math.max(1, Math.round(input.todayCount ?? 1));
+  const done = trained.reduce((sum, date) => sum + countOf(date), 0) + (input.todayDone ? todayCount : 0);
   // 오늘 아직 안 했으면 오늘 한 번은 하는 것으로 본다 — 오늘 화면의 "다음 운동"과 같은 가정
   let remaining = Math.max(0, input.target - done - (input.todayDone ? 0 : 1));
 
@@ -330,8 +343,10 @@ export function weekView(input: WeekViewInput): WeekCell[] {
     if (cell.date >= input.today) break;
     if (trained.includes(cell.date)) {
       cell.kind = 'done';
-      cell.name = nameAt(order);
-      order += 1;
+      // 두 번 한 날은 두 날 이름 다
+      const count = countOf(cell.date);
+      cell.name = Array.from({ length: count }, (_, at) => nameAt(order + at)).join(' · ');
+      order += count;
     } else if (input.startDate && cell.date < input.startDate) {
       cell.kind = 'before';
       cell.name = '';
@@ -341,10 +356,11 @@ export function weekView(input: WeekViewInput): WeekCell[] {
   const todayCell = cells.find((cell) => cell.date === input.today);
   if (todayCell) {
     todayCell.kind = input.todayDone ? 'done' : 'today';
-    todayCell.name = nameAt(input.todayIndex);
+    todayCell.name = input.todayName || nameAt(input.todayIndex);
   }
 
-  let next = input.todayIndex + 1;
+  const firstNext = input.nextIndex ?? input.todayIndex + 1;
+  let next = firstNext;
   const future = cells.filter((cell) => cell.date > input.today);
   const fill = (cell: WeekCell) => {
     cell.kind = 'planned';
@@ -361,7 +377,7 @@ export function weekView(input: WeekViewInput): WeekCell[] {
     if (cell.kind === 'rest') fill(cell);
   }
   // 요일 순서대로 이름을 다시 붙인다 — 남은 날을 둘째 바퀴에서 채웠으면 순서가 섞인다
-  next = input.todayIndex + 1;
+  next = firstNext;
   for (const cell of future) {
     if (cell.kind === 'planned') { cell.name = nameAt(next); next += 1; }
   }

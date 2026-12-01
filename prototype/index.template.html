@@ -2526,6 +2526,24 @@ button.set-unit { padding: 2px 2px; border: 0; background: none; color: inherit;
 .done-card .cool-offer { display: block; width: 100%; min-height: 48px; margin-bottom: 8px; border: 1px solid var(--accent); background: none; color: var(--accent); font-size: 15px; font-weight: 600; text-align: center; }
 .done-links { display: flex; flex-direction: column; align-items: flex-start; }
 .done-links .closed-link { min-height: 44px; margin: 0; padding: 10px 4px; font-size: 15px; }
+/* 하루 두 번 운동 — 끝 카드의 조용한 링크 하나 · 두 운동 한 줄, 시트의 줄, 두 번째 운동 제목 위 한 줄 */
+.done-card .done-parts { margin: -2px 0 10px; color: var(--ink); }
+.done-second { border-bottom: 1px solid var(--line-soft); margin-bottom: 4px; }
+.done-second .second-open { display: block; min-height: 44px; margin: 0; padding: 10px 4px; border: 0; background: none; color: var(--accent); font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.second-list { margin-top: 2px; }
+.second-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; min-height: 56px; padding: 10px 14px; border: 0; border-top: 1px solid var(--line-soft); background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.second-row:first-child { border-top: 0; }
+.second-row:hover { background: var(--surface-2); }
+.second-row .plan-sets { font-family: inherit; font-size: 13px; overflow-wrap: anywhere; }
+.second-row .detail { font-size: 15px; color: var(--muted); }
+.second-row.second-off { cursor: default; grid-template-columns: minmax(0, 1fr); }
+.second-row.second-off:hover { background: var(--surface); }
+.second-row.second-off .name { color: var(--muted); }
+.second-row .second-why { font-size: 13px; line-height: 1.5; color: var(--ink); }
+.second-first { margin: 0 0 10px; }
+.second-kicker { margin: 0 0 2px; font-size: 12.5px; font-weight: 600; color: var(--accent); }
+.start-dock .second-why { margin: 8px 4px 0; text-align: center; }
+.summary-day { margin: 2px 0 10px; text-align: center; }
 .start-first-note { font-size: 13px; }
 /* 몸 풀기 카드 한 장 */
 .warm-card .warm-card-name { font-size: 20px; }
@@ -3405,6 +3423,10 @@ button.focus-progress:active { background: var(--surface-2); }
 .history-meta { grid-area: meta; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .history-row .detail { grid-area: go; color: var(--muted); }
 .history-more { border: 0; border-top: 1px solid var(--line-soft); background: none; padding: 11px 14px; color: var(--accent); font-size: 12.5px; text-align: left; }
+.history-parts { display: grid; gap: 1px; white-space: normal; }
+.history-part { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-part-head { margin: 4px 0 -2px; padding-top: 8px; border-top: 1px solid var(--line-soft); font-size: 13px; color: var(--accent); }
+.history-part-head:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .history-lift { display: grid; gap: 6px; }
 .history-lift b { font-size: 14px; }
 .history-sets { display: grid; gap: 2px; }

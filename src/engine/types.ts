@@ -116,6 +116,28 @@ export interface SetLog {
    * 손댈 필요가 없다 — 쓰는 쪽에서 machineOf()로 읽는다.
    */
   machine?: string;
+  /**
+   * 하루 두 번 운동한 날(아침 · 저녁)의 몇 번째 운동인가(dayParts.ts). 없으면 첫 번째다 —
+   * 이 칸이 생기기 전 기록은 그대로 첫 번째로 읽힌다(partOf).
+   */
+  part?: 1 | 2;
+}
+
+/** 하루 두 번째 운동의 종류 — 근력(프로그램 다음 날) · 서킷 · 유산소만 */
+export type WorkoutPartKind = 'strength' | 'circuit' | 'cardio';
+
+/**
+ * 하루에 한 운동 하나(아침 · 저녁) — 하루 기록(SessionLog) 안에 둘까지. 세트 · 서킷 결과 · 유산소는
+ * 자기 part 칸으로 어느 운동인지 가린다. 예전 기록에는 없다(그날 운동은 하나다).
+ */
+export interface WorkoutPart {
+  part: 1 | 2;
+  kind: WorkoutPartKind;
+  /** 시작 · 끝 시각(ms). 아침 · 낮 · 저녁 이름과 운동 분을 여기서 읽는다 */
+  startedAt?: number;
+  endedAt?: number;
+  /** 근력이면 프로그램 날 이름("상체 A"), 서킷이면 서킷 이름 */
+  name?: string;
 }
 
 /**
@@ -165,6 +187,13 @@ export interface SessionLog extends Syncable {
    * 한 주 약속 · 시즌 점수는 이것도 센다(streak.ts의 hasWorkout).
    */
   circuit?: unknown[];
+
+  /**
+   * 하루 두 번 운동한 날의 운동마다(아침 · 저녁, dayParts.ts) — 종류 · 시작 · 끝. 날짜 하나에 기록 하나는
+   * 그대로다. 없으면 그날 운동은 하나다(예전 기록). 한 주 약속은 두 번째가 근력(프로그램 다음 날)일 때만
+   * 한 번 더 센다(streak.ts의 workoutCount).
+   */
+  parts?: WorkoutPart[];
 }
 
 /**
@@ -180,6 +209,8 @@ export interface CardioEntry {
   distanceKm?: number;
   avgHr?: number;
   before?: boolean;
+  /** 하루 두 번 운동한 날의 몇 번째 운동인가 — 없으면 첫 번째(SetLog.part와 같다) */
+  part?: 1 | 2;
 }
 
 export interface PainReport {

@@ -1,4 +1,5 @@
 import type { SessionLog } from './types.ts';
+import { partOf } from './dayParts.ts';
 
 /**
  * 약속을 지킨 주.
@@ -25,10 +26,39 @@ export function hasWorkout(session: Pick<SessionLog, 'sets' | 'circuit'>): boole
     (Array.isArray(session.circuit) && session.circuit.length > 0);
 }
 
+/**
+ * 그날 운동 몇 번으로 세는가 — 0 · 1 · 2. 하루 두 번 운동한 날(dayParts.ts)은 두 번째가 근력(프로그램 다음 날을
+ * 미리 한 것)이고 첫 번째도 운동한 것일 때만 2다. 두 번째가 서킷 · 유산소면 이미 센 날을 또 세지 않는다.
+ * 한 주 약속 · 시즌 점수 · 프로그램 차례가 같은 셈을 쓴다. 칸이 없는 예전 기록은 hasWorkout 그대로(0 · 1).
+ */
+export function workoutCount(session: Pick<SessionLog, 'sets' | 'circuit' | 'parts'>): number {
+  if (!hasWorkout(session)) return 0;
+  const second = (session.parts ?? []).find((part) => part && part.part === 2);
+  if (!second || second.kind !== 'strength') return 1;
+  const sets = session.sets ?? [];
+  const circuits = Array.isArray(session.circuit) ? session.circuit : [];
+  const firstCounted = hasWorkout({
+    sets: sets.filter((set) => partOf(set) === 1),
+    circuit: circuits.filter((item) => partOf(item) === 1),
+  });
+  const secondCounted = sets.some((set) => partOf(set) === 2 && !set.warmup && !set.circuit && set.reps > 0);
+  return firstCounted && secondCounted ? 2 : 1;
+}
+
+/** 날짜마다 운동 수 — 같은 날짜 기록이 둘이면(오늘 것을 붙였을 때) 큰 쪽. */
+export function workoutCountsByDate(sessions: readonly Pick<SessionLog, 'date' | 'sets' | 'circuit' | 'parts'>[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const session of sessions) {
+    const count = workoutCount(session);
+    if (count > 0) out.set(session.date, Math.max(out.get(session.date) ?? 0, count));
+  }
+  return out;
+}
+
 export interface WeekResult {
   /** 그 주의 월요일 (YYYY-MM-DD) */
   weekStart: string;
-  /** 그 주에 운동한 날 수 */
+  /** 그 주에 운동한 횟수 — 운동한 날 수, 하루 두 번 운동한 날의 두 번째 프로그램 날은 하나 더(workoutCount) */
   days: number;
   /** 그 주에 하기로 한 횟수 */
   target: number;
@@ -116,12 +146,14 @@ function shiftDays(date: string, days: number): string {
 
 function weekOf(input: StreakInput, weekStart: string, startDate?: string): WeekResult {
   const weekEnd = shiftDays(weekStart, 6);
-  const days = new Set(
-    input.sessions
-      .filter((session) => session.date >= weekStart && session.date <= weekEnd)
-      .filter(hasWorkout)
-      .map((session) => session.date),
-  ).size;
+  /*
+   * 약속은 운동 횟수로 센다 — 보통은 운동한 날 수와 같고, 하루 두 번 운동한 날의 두 번째가 프로그램 다음 날이면
+   * 한 번 더(workoutCount). 서킷 · 유산소를 덧붙인 날은 그대로 한 번이다.
+   */
+  let days = 0;
+  for (const count of workoutCountsByDate(
+    input.sessions.filter((session) => session.date >= weekStart && session.date <= weekEnd),
+  ).values()) days += count;
 
   const deload = (input.deloadWeeks ?? []).includes(weekStart);
   const full = deload ? deloadTarget(input.target) : input.target;

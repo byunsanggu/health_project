@@ -727,6 +727,12 @@ export interface CircuitInput {
   focusWeights?: Readonly<Partial<Record<MuscleGroup, number>>>;
   /** 다음 운동 날이 주로 쓰는 부위 — 오늘 부위가 아니면 본 운동의 가벼운 자리 · 숨차기 자리에서 세게 쓰지 않는다 */
   avoidMuscles?: readonly MuscleGroup[];
+  /**
+   * 오늘 앞서 근력 운동으로 쓴 부위 — 하루 두 번째 운동으로 하는 서킷(dayParts.ts). 본 운동 동작은 이 부위를 세게(기여 0.5
+   * 이상) 쓰지 않고, 근력 파트는 두지 않는다(오늘 근력은 이미 했다). 숨차기 · 몸통 · 안 쓴 부위로 짠다. 전신을 한 날처럼
+   * 그래도 동작이 셋이 안 되면 그 부위 동작을 가볍게(분량을 줄여 "가볍게") 채운다.
+   */
+  restMuscles?: readonly MuscleGroup[];
   format?: CircuitFormat;
   shape?: CircuitShape;
   /** 이름 붙은 기본 서킷 — 정하면 방식 · 길이 · 동작이 그 서킷 것으로 고정된다 */
@@ -1126,6 +1132,19 @@ interface SlotEntry {
 }
 
 /**
+ * 하루 두 번째 서킷의 자리 차례 — 오늘 앞서 쓴 부위(rest)를 쓰는 자리는 빼고, 안 쓴 부위 자리(다음 운동 날 부위가 아닌 것)
+ * → 숨차기 · 몸통을 번갈아 → 다음 운동 날 부위 자리 순. 자리가 모자라면 뒤쪽이 예비다.
+ */
+function restSlots(rest: ReadonlySet<MuscleGroup>, avoid: ReadonlySet<MuscleGroup>): SlotEntry[] {
+  const hits = (slot: CircuitSlot, set: ReadonlySet<MuscleGroup>) => SLOT_MUSCLES[slot].some((muscle) => set.has(muscle));
+  const free = (['squat', 'push', 'hinge', 'pull', 'lunge', 'press'] as const).filter((slot) => !hits(slot, rest));
+  const clear = free.filter((slot) => !hits(slot, avoid));
+  const later = free.filter((slot) => hits(slot, avoid));
+  return [...clear, 'engine', 'core', 'engine', 'core', ...later, 'engine', 'core']
+    .map((slot): SlotEntry => ({ slot: slot as CircuitSlot }));
+}
+
+/**
  * 오늘 부위가 있는 날의 자리 차례 — 앞자리 1~2개(동작 넷부터 둘)가 오늘 부위, 그다음 숨차기(유산소 기계 · 맨몸) →
  * 몸통 → 겹치지 않는 다른 부위 가볍게. 다음 운동 날 부위는 가벼운 자리로도 쓰지 않는다(다 겹치면 그 자리 대신 숨차기 ·
  * 몸통을 하나 더). 뒤쪽은 자리를 못 채웠을 때의 예비다.
@@ -1288,11 +1307,29 @@ function pickedId(pick: Picked): string {
  * 동작부터 고르고, 오늘 부위 동작 둘은 떼어 놓는다.
  */
 function pickMovements(input: CircuitInput, pool: Pool, count: number, cardio: readonly CircuitCardio[] = []): Picked[] {
+  const picked = pickMovementsOnce(input, pool, count, cardio, false);
+  if (!(input.restMuscles?.length) || circuitFocusAreas(input).length || picked.length >= Math.min(count, 3)) return picked;
+  /*
+   * 하루 두 번째 서킷인데 오늘 쓴 부위(전신)를 빼고 나니 자리가 모자라다 — 그 부위 동작으로 채우되 가볍게(분량을 줄이고
+   * "가볍게" 표시). 쉬게 할 부위를 쓰지 않는 동작이 먼저다.
+   */
+  const taken = new Set(picked.map(pickedId));
+  const fill = pickMovementsOnce(input, pool, count, cardio, true)
+    .filter((pick) => !taken.has(pickedId(pick)))
+    .slice(0, count - picked.length)
+    .map((pick): Picked => (pick.exercise ? { ...pick, role: 'light' } : pick));
+  return [...picked, ...fill];
+}
+
+function pickMovementsOnce(input: CircuitInput, pool: Pool, count: number, cardio: readonly CircuitCardio[], softRest: boolean): Picked[] {
   const seed = input.benchmark ? 0 : Math.abs(Math.trunc(input.seed ?? 0));
   const areas = circuitFocusAreas(input);
   const leadMuscles = new Set<MuscleGroup>(areas.flatMap((area) => AREA_MUSCLES[area]));
   const avoid = avoidOf(input, areas);
-  const entries: SlotEntry[] = areas.length ? focusSlots(areas, count, avoid) : slotOrder(input, count).map((slot) => ({ slot }));
+  // 하루 두 번째 서킷 — 오늘 앞서 쓴 부위는 쉬게(오늘 부위가 있는 날의 다른 자리처럼 세게 쓰지 않는 동작부터)
+  const rest = new Set<MuscleGroup>(areas.length ? [] : input.restMuscles ?? []);
+  const entries: SlotEntry[] = areas.length ? focusSlots(areas, count, avoid)
+    : rest.size ? restSlots(rest, avoid) : slotOrder(input, count).map((slot) => ({ slot }));
   const picked: Picked[] = [];
   const used = new Set<string>();
   const usedPrimary = new Map<MuscleGroup, number>();
@@ -1324,10 +1361,12 @@ function pickMovements(input: CircuitInput, pool: Pool, count: number, cardio: r
       // 같은 부위가 셋째로 오지 않게 — 한 바퀴가 한 근육만 태우면 바퀴가 안 돈다
       if (primary && (usedPrimary.get(primary) ?? 0) >= 2) return false;
       if (role === 'lead') return !leadIds.some((id) => sameMove(id, pick.exercise!.id));
+      const heavy = Object.entries(pick.exercise.contribution).filter(([, share]) => (share ?? 0) >= 0.5).map(([muscle]) => muscle as MuscleGroup);
+      // 하루 두 번째 서킷 — 오늘 앞서 쓴 부위를 세게 쓰는 동작은 예비로도 넣지 않는다(그 자리는 건너뛴다)
+      if (rest.size && !softRest && heavy.some((muscle) => rest.has(muscle))) return false;
       // 오늘 부위가 있는 날의 다른 자리 — 오늘 부위 · 다음 운동 날 부위를 세게(기여 0.5 이상) 쓰지 않는 동작부터
-      if (!strict || areas.length === 0) return true;
-      return !Object.entries(pick.exercise.contribution)
-        .some(([muscle, share]) => (share ?? 0) >= 0.5 && (leadMuscles.has(muscle as MuscleGroup) || avoid.has(muscle as MuscleGroup)));
+      if (!strict || (areas.length === 0 && rest.size === 0)) return true;
+      return !heavy.some((muscle) => leadMuscles.has(muscle) || avoid.has(muscle));
     };
     const candidates = ordered.map((id): Picked => (id.startsWith(CARDIO_PREFIX) ? { slot, cardio: circuitCardioById(id)! } : { slot, exercise: pool.get(id)! }));
     const found = candidates.find((pick) => fits(pick, true)) ?? candidates.find((pick) => fits(pick, false));
@@ -2114,7 +2153,8 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   const coolBudget = longish ? 300 : layout === 'mid' ? 240 : budget >= 25 ? 180 : 120;
 
   // 근력 파트 길이를 먼저 — 본 운동이 남은 시간을 쓴다
-  const strengthLayout: StrengthLayout | null = layout === 'short' ? null : layout;
+  // 하루 두 번째 서킷(restMuscles)에는 근력 파트가 없다 — 오늘 근력 운동은 이미 했다
+  const strengthLayout: StrengthLayout | null = layout === 'short' || (input.restMuscles?.length ?? 0) > 0 ? null : layout;
   const strengthPool = strengthLayout ? poolFor(input, STRENGTH_CEILING) : null;
   const provisional = strengthPool && strengthLayout ? planStrength(input, strengthPool, strengthLayout, new Set(), zone) : null;
   const strengthPlan = provisional?.minutes ?? 0;
@@ -3192,6 +3232,8 @@ export function withCircuitIntensity(result: CircuitResult, answer: CircuitInten
    · 기술 · 무거운 동작을 실패까지 하지 않고, 지친 채 무겁게 엉덩이를 접지 않는 원래 규칙은 그대로다 */
 
 export const HARD_MIN_CIRCUITS = 6;
+/** 하루 두 번째 서킷(오늘 근력 운동을 한 날) — 빡세게를 못 고르는 까닭 한 줄 */
+export const SECOND_CIRCUIT_BASE_KO = '오늘 근력 운동을 해서 기본 강도로 합니다';
 export const HARD_PAIN_FREE_DAYS = 14;
 export const HARD_PER_WEEK = 3;
 
@@ -3215,13 +3257,16 @@ export function circuitHardGate(input: {
   today: string;
   painToday: boolean;
   wanted: CircuitMode;
+  /** 오늘 근력 운동을 이미 했다 — 하루 두 번째 운동으로 하는 서킷(dayParts.ts). 빡세게는 없다 */
+  strengthToday?: boolean;
 }): CircuitHardGate {
   const done = input.history.filter((item) => isCircuitResult(item) && !stoppedEarly(item)).length;
   const sorePast = input.painDays.some((date) => date <= input.today && daysBetween(date, input.today) < HARD_PAIN_FREE_DAYS);
-  const available = input.level !== 'beginner' || (done >= HARD_MIN_CIRCUITS && !sorePast && !input.painToday);
+  const available = !input.strengthToday && (input.level !== 'beginner' || (done >= HARD_MIN_CIRCUITS && !sorePast && !input.painToday));
   const why = available ? undefined
-    : done < HARD_MIN_CIRCUITS ? `서킷을 ${HARD_MIN_CIRCUITS}번 마치면 고를 수 있습니다 (지금 ${done}번)`
-      : '최근 2주 안에 아픈 날이 있어 아직 고를 수 없습니다';
+    : input.strengthToday ? SECOND_CIRCUIT_BASE_KO
+      : done < HARD_MIN_CIRCUITS ? `서킷을 ${HARD_MIN_CIRCUITS}번 마치면 고를 수 있습니다 (지금 ${done}번)`
+        : '최근 2주 안에 아픈 날이 있어 아직 고를 수 없습니다';
   const recent = input.history.filter((item) => item.mode === 'hard' && item.date <= input.today && daysBetween(item.date, input.today) < 7).length;
   const base = { available, ...(why ? { why } : {}), recent };
   if (input.wanted !== 'hard' || !available) return { ...base, mode: 'base' };
