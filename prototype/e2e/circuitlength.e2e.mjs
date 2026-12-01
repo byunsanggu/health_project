@@ -262,7 +262,9 @@ export default async function ({ page, url, shot }) {
   await page.waitForSelector('#focus[data-phase="circuit-extra"]');
   const extraTitle = await text(page, '.circuit-top-format');
   check(/두 번째 짧은 서킷|꾸준한 유산소/.test(extraTitle), '두 번째 블록 이름이 다릅니다: ' + extraTitle);
-  check(/\d+(초 동안|분)$/.test(await text(page, '.circuit-amount-num')), '두 번째 블록 분량이 없습니다');
+  // 두 번째 짧은 서킷의 근력 · 맨몸 동작은 구간 안 개수("9개" · 덧붙임 "40초 안에"), 유산소 · 버티는 동작은 시간
+  check(/\d+(초 동안|분|개)$/.test(await text(page, '.circuit-amount-num')), '두 번째 블록 분량이 없습니다: ' + await text(page, '.circuit-amount-num'));
+  if (/개$/.test(await text(page, '.circuit-amount-num'))) check(/^\d+초 안에/.test(await text(page, '#focus .circuit-amount .focus-what-tail')), '두 번째 블록 개수 옆에 "N초 안에"가 없습니다');
   if (extraTitle === '꾸준한 유산소') check(/유산소/.test(await said(page)), '유산소 소개 말이 없습니다');
   await shot('4-extra');
   await page.clock.fastForward(extraMinutes * 60 * 1000);

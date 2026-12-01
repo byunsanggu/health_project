@@ -3182,8 +3182,24 @@ button.focus-progress:active { background: var(--surface-2); }
 /* 준비물 — 한자리에 모아 둘 것 */
 .circuit-kit { margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--accent-soft); font-size: 14px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
 .circuit-setup-kit span { overflow-wrap: anywhere; }
-.circuit-swap-move, .circuit-intensity-reset { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.circuit-swap-move { display: flex; margin: 0 auto; }
+.circuit-intensity-reset { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+/* 없는 기구가 있어요 — 준비물 줄 밑 · 자리 만들기의 조용한 글자 링크. 누르면 오늘 쓰는 기구마다 "없어요" */
+.circuit-gear-link { display: inline-flex; align-items: center; justify-self: start; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.circuit-setup-extra { display: grid; justify-items: center; }
+.circuit-setup-extra .circuit-setup-why { margin: 0; }
+.circuit-setup-extra .circuit-gear-link { justify-self: center; min-height: 40px; }
+.circuit-gear-list { display: grid; margin: 8px 0; border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; }
+.circuit-gear-row { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 10px; border-top: 1px solid var(--line-soft); background: var(--surface); }
+.circuit-gear-row:first-child { border-top: 0; }
+.circuit-gear-row.off { background: var(--accent-soft); }
+.circuit-gear-row.off .circuit-gear-name { color: var(--muted); text-decoration: line-through; }
+.circuit-gear-main { display: grid; gap: 2px; min-width: 0; }
+.circuit-gear-name { font-size: 15px; }
+.circuit-gear-where { font-size: 12.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.circuit-gear-toggle { min-height: 40px; min-width: 64px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.circuit-gear-toggle[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.circuit-gear-actions { margin: 4px 0; }
+.circuit-gear-actions .finish { flex: 1 1 auto; }
 /* 결과 화면 — 오늘 강도는 어땠나요?(두 줄) · 빡세게 딱지 */
 .circuit-intensity-ask { margin: 10px 0 4px; }
 .circuit-intensity-q { margin: 0 0 6px; font-size: 16px; font-weight: 700; }

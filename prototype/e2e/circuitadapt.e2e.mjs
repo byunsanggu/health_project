@@ -1,7 +1,8 @@
 // 서킷 — 사람마다 강도 · 빡세게 · 75분 · 한자리.
 //   중급: 카드에 길이 넷(75분까지)과 강도 기본 · 빡세게. 75분을 고르면 흐름 줄에 두 번째 블록 · 몸통 마무리.
 //   빡세게를 처음 고르면 설명 한 장(한 번만), 흐름 줄에 전력 마무리, 준비 5초. 준비물 줄 → 자리 만들기("다 모았어요") →
-//   본 운동 중 "기구가 차 있어요"로 같은 자리의 다른 동작. 끝나면 결과에 빡세게 딱지와 "오늘 강도는 어땠나요?" —
+//   본 운동 중 동작 옆 바꾸기 버튼은 없고 ⋯에 "다른 동작으로 바꾸기" 하나(같은 자리의 다른 동작, 그 자리에서),
+//   기구를 쓰는 동작이면 "이 기구가 없어요"도. 끝나면 결과에 빡세게 딱지와 "오늘 강도는 어땠나요?" —
 //   쉬웠어요를 고르면 다음 날 카드에 "조금 더 세게" 한 줄(강도 되돌리기로 지운다). 기록에 빡세게.
 //   초보: 75분 칸이 없고, 빡세게는 흐리게 + 까닭 한 줄. 360×640 · 390×844에서 가로로 밀리지 않는다.
 import { check, freshStorage, onboard, tab } from './lib.mjs';
@@ -118,22 +119,40 @@ export default async function ({ page, url, shot }) {
   await page.waitForSelector('#focus[data-phase="circuit-main"]');
   check(/숨이 차도 멈추지 않을 만큼 세게/.test(await said(page)), '빡세게 속도 말이 없습니다: ' + await said(page));
 
-  // 5) 기구가 차 있어요 — 같은 자리의 다른 동작으로(그 자리에서), ⋯에도 있다
-  await page.locator('.circuit-menu').click();
-  check(await page.locator('dialog[open] .circuit-menu-swap').count() === 1, '⋯에 기구가 차 있어요가 없습니다');
-  await page.locator('dialog[open] .modal-close').click();
+  // 5) 동작 옆 바꾸기 버튼은 없다 — ⋯에 "다른 동작으로 바꾸기" 하나(아프거나 맞지 않을 때), "기구가 차 있어요"는 없다
+  check(await page.locator('.circuit-swap-move').count() === 0, '동작 옆에 바꾸기 버튼이 남아 있습니다');
   const before = await text(page, '.focus-name-text');
-  // 맨몸 동작이면 "다른 동작으로 바꾸기", 기구를 쓰는 동작이면 "기구가 차 있어요 · 다른 동작으로"
-  const swapText = await text(page, '.circuit-swap-move');
-  check(swapText === '기구가 차 있어요 · 다른 동작으로' || swapText === '다른 동작으로 바꾸기', '동작 옆에 바꾸기 버튼이 없습니다: ' + swapText);
-  if (before === '푸시업') check(swapText === '다른 동작으로 바꾸기', '맨몸 동작인데 "기구가 차 있어요"라고 합니다');
-  await shot('4a-swap-before');
-  await page.locator('.circuit-swap-move').click();
+  await page.locator('.circuit-menu').click();
+  await page.locator('dialog[open] .circuit-menu-swap').waitFor();
+  check(await page.locator('dialog[open] .circuit-menu-swap').count() === 1, '⋯에 다른 동작으로 바꾸기가 하나가 아닙니다');
+  check((await text(page, 'dialog[open] .circuit-menu-swap .name')) === '다른 동작으로 바꾸기', '⋯ 바꾸기 이름이 다릅니다: ' + await text(page, 'dialog[open] .circuit-menu-swap .name'));
+  check(/^아프거나 맞지 않을 때 — .+ 이 자리에서 바꿉니다$/.test(await text(page, 'dialog[open] .circuit-menu-swap .plan-sets')), '⋯ 바꾸기 설명이 다릅니다: ' + await text(page, 'dialog[open] .circuit-menu-swap .plan-sets'));
+  check(await page.locator('dialog[open] .menu-row', { hasText: '기구가 차 있어요' }).count() === 0, '⋯에 "기구가 차 있어요"가 남아 있습니다');
+  await shot('4a-menu-swap');
+  await page.locator('dialog[open] .circuit-menu-swap').click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
   const after = await text(page, '.focus-name-text');
-  check(after !== before, '기구가 차 있어요를 눌렀는데 동작이 그대로입니다: ' + before);
+  check(after !== before, '다른 동작으로 바꾸기를 눌렀는데 동작이 그대로입니다: ' + before);
   check((await said(page)).includes(after), '바꾼 동작을 말하지 않았습니다: ' + after);
+  check(await page.locator('.circuit-swap-move').count() === 0, '바꾼 뒤에 동작 옆 버튼이 생겼습니다');
   await shot('4-swap');
   await bothSizes(page, '본 운동', null, '');
+
+  // 기구를 쓰는 동작이면 ⋯에 "이 기구가 없어요" — 맨몸 동작이면 없다. 덤벨 · 케틀벨 동작이 나올 때까지 "다음 동작 ›"
+  let gearMenu = 0;
+  for (let guard = 0; guard < 6 && !gearMenu; guard += 1) {
+    await page.locator('.circuit-menu').click();
+    await page.locator('dialog[open] .circuit-menu-stop').waitFor();
+    gearMenu = await page.locator('dialog[open] .circuit-menu-nogear').count();
+    if (gearMenu) break;
+    await page.locator('dialog[open] .modal-close').click();
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    await page.locator('.circuit-skip').click();
+  }
+  check(gearMenu === 1, '덤벨 · 케틀벨 동작인데 ⋯에 "이 기구가 없어요"가 없습니다');
+  check(/ — 내 헬스장 기구에서 빼고 이 자리에서 바꿉니다$/.test(await text(page, 'dialog[open] .circuit-menu-nogear .plan-sets')), '이 기구가 없어요 설명이 다릅니다');
+  await page.locator('dialog[open] .modal-close').click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
 
   // 6) 본 운동 끝 → 전력 마무리(소개 말) → 건너뛰기로 나머지 블록 → 스트레칭 건너뛰고 결과
   const minutes = Number((await text(page, '.circuit-top-format')).match(/(\d+)분/)[1]);

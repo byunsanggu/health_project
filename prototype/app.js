@@ -15227,12 +15227,11 @@
     if (!state.program || !state.answers || !state.lifter || state.customRoutine) return null;
     // 서킷 위주 — 서킷 날이 숨찬 운동이다. 짧은 근력 날에는 마무리 운동을 붙이지 않는다
     if (circuitFocusOn()) return null;
-    var gym = currentGymEntry();
     var plan = E.weeklyConditioningPlan({
       goals: state.answers.goals || [],
       level: state.lifter.level,
       templates: state.program.templates.map(withExclusions),
-      equipmentIds: gym ? gym.equipmentIds : undefined,
+      equipmentIds: circuitEquipmentIds(),
       weekInBlock: state.plan ? state.plan.weekInBlock : 1,
       deload: Boolean(state.plan && state.plan.phase === 'deload'),
     });
@@ -15247,13 +15246,14 @@
     if (!spec) return null;
     var gym = currentGymEntry();
     var pain = activePain();
-    var key = [state.todayDate, spec.dayIndex, spec.title, gym ? gym.id : '', pain.length, state.lifter.level].join('|');
+    // 기구를 고치면(없는 기구를 빼면) 다시 짠다
+    var key = [state.todayDate, spec.dayIndex, spec.title, gym ? gym.id : '', circuitEquipmentIds().join(','), pain.length, state.lifter.level].join('|');
     if (!state.finisherBuilt || state.finisherBuilt.key !== key) {
       state.finisherBuilt = {
         key: key,
         value: E.buildFinisher(spec, {
           level: state.lifter.level,
-          equipmentIds: gym ? gym.equipmentIds : undefined,
+          equipmentIds: circuitEquipmentIds(),
           home: isHomeGym(gym),
           pain: pain,
           bodyweightKg: state.lifter.bodyweightKg,
@@ -15633,12 +15633,23 @@
     });
   }
 
+  /**
+   * 서킷 · 마무리 운동이 쓰는 기구 — 근력 운동과 같은 목록: 헬스장이 있으면 그 헬스장, 없으면 처음 설정에서 고른 기구,
+   * 그것도 없으면 흔한 헬스장. 비워 두지 않는다 — 엔진은 목록이 없으면 동작을 더 넓게 열었다(케틀벨 · 케이블이 나왔다).
+   */
+  function circuitEquipmentIds() {
+    var gym = currentGymEntry();
+    if (gym && gym.equipmentIds) return gym.equipmentIds.slice();
+    var answered = state.answers && state.answers.gym && state.answers.gym.equipmentIds;
+    return (answered || E.COMMON_EQUIPMENT_IDS).slice();
+  }
+
   /** 서킷을 만들 때 공통으로 넣는 것 — 단계 · 기구 · 아픈 곳 · 집인지 · 강도 단계 · 그날 강도 */
   function circuitBaseInput(length) {
     var gym = currentGymEntry();
     return {
       level: state.lifter.level, date: state.todayDate,
-      equipmentIds: gym ? gym.equipmentIds : undefined, pain: activePain(), home: isHomeGym(gym),
+      equipmentIds: circuitEquipmentIds(), pain: activePain(), home: isHomeGym(gym),
       length: length, minutes: length, weekIndex: circuitWeekIndex(), seed: dateSeed(state.todayDate || todayISO()),
       intensityStep: circuitIntensityNow().step, mode: circuitHardNow().mode,
     };
@@ -15725,6 +15736,11 @@
   function circuitSessionToday() {
     var run = state.circuitRun;
     if (run && run.date === state.todayDate && run.session) return run.session;
+    return circuitPlanToday();
+  }
+
+  /** 오늘 조건으로 새로 짠 서킷 — 시작한 것과 상관없이(자리 만들기에서 기구를 뺐을 때 다시 짜는 데도 쓴다) */
+  function circuitPlanToday() {
     var day = circuitDayToday();
     if (!day) return null;
     var gym = currentGymEntry();
@@ -15733,8 +15749,9 @@
     var plan = day.kind === 'plan' ? day.day : null;
     var length = circuitLengthToday(day);
     var input = circuitBaseInput(length);
+    // 기구 목록 전부를 열쇠에 — 없는 기구를 빼면(개수가 같아도) 다시 짠다
     var key = [state.todayDate, day.kind, turn, plan ? [plan.benchmark, plan.format, plan.shape, plan.focus, plan.longChipper, plan.strengthTurn].join(',') : '',
-      gym ? gym.id + ':' + gym.equipmentIds.length + ':' + input.home : '', pain.map(function (p) { return p.joint + p.score; }).join(','),
+      (gym ? gym.id : '') + ':' + input.equipmentIds.join(',') + ':' + input.home, pain.map(function (p) { return p.joint + p.score; }).join(','),
       state.lifter.level, length, day.kind === 'swap' ? swapFocusKey() : '', input.intensityStep, input.mode].join('|');
     if (state.circuitBuilt && state.circuitBuilt.key === key) return state.circuitBuilt.session;
     input.longChipper = Boolean(plan && plan.longChipper && !turn);
@@ -16003,6 +16020,11 @@
     // 준비물 — 본 운동을 한자리(덤벨 · 벤치 · 매트)에서 하도록 모아 둘 것과 무게
     var kitLine = circuitKitLine(session);
     if (kitLine && !last) body.push(el('p', { class: 'circuit-kit' }, [el('span', { class: 'circuit-kit-text', text: kitLine })]));
+    // 없는 기구가 있어요 — 준비물 줄 밑 조용한 글자 링크(시작 전에만). 누르면 오늘 쓰는 기구마다 "없어요"
+    if (!running && !last) {
+      var gearLink = circuitGearLink('card');
+      if (gearLink) body.push(gearLink);
+    }
     var blocks = Boolean(session.strength || session.practice || (session.extra && session.extra.kind !== 'core'));
     if (session.strength) {
       body.push(el('div', { class: 'list-label circuit-strength-label', text: '근력 파트 · ' + session.strength.minutes + '분' }));
@@ -16194,7 +16216,7 @@
       stepIndex: 0, stepStartedAt: now, switched: false, readyEndsAt: null, pieceStartedAt: null,
       paused: false, pausedAt: null, rounds: 0, extraReps: 0, moveIndex: 0, cueAt: 0, lastSegment: -1,
       scales: {}, result: null, startedAt: now,
-      // 본 운동 뒤 블록 차례 · 빨리 끝내기 시작과 끝('in' · 'out') · 기구가 차서 바꾼 동작 · 자리 만들기
+      // 본 운동 뒤 블록 차례 · 빨리 끝내기 시작과 끝('in' · 'out') · 다른 동작으로 바꾼 것 · 자리 만들기
       afterAt: 0, bookend: null, swaps: [], setup: null,
     };
     state.coachLine = '';
@@ -16925,9 +16947,10 @@
     render();
   }
 
-  /* ── 기구가 차 있어요 ───────────────────────────
-     쓰려던 벤치 · 케이블이 차 있으면 같은 자리(무릎 굽히기 · 밀기 · 당기기 …)의 다른 동작으로 그 자리에서 바꾼다
-     (엔진 circuitSwapOption — 한 구역 안, 단계 · 아픈 곳 규칙 그대로). 바꾼 것은 기록에 남고, 기본 서킷을 견줄 때 그렇다고 말한다. */
+  /* ── 다른 동작으로 바꾸기 ─────────────────────────
+     동작이 아프거나 맞지 않으면 ⋯ › 다른 동작으로 바꾸기 — 같은 자리(무릎 굽히기 · 밀기 · 당기기 …)의 다른 동작으로 그 자리에서
+     (엔진 circuitSwapOption — 한 구역 안, 단계 · 아픈 곳 규칙 그대로). 한자리 서킷은 준비물을 모아 두고 시작해서 동작 옆
+     버튼("기구가 차 있어요")은 두지 않는다. 바꾼 것은 기록에 남고, 기본 서킷을 견줄 때 그렇다고 말한다. */
 
   /** 지금 할 본 운동 동작 자리 — 1분마다 · 하고 쉬기는 시계가, 나머지는 누른 자리. 준비 중이면 첫 동작 */
   function circuitCurrentIndex(run) {
@@ -16937,9 +16960,9 @@
     return run.moveIndex || 0;
   }
 
-  /** 지금 동작을 바꿀 수 있으면 { key, movement } — 헬스장(한자리)에서 본 운동 · 준비 중일 때만 */
+  /** 지금 동작을 바꿀 수 있으면 { key, movement } — 본 운동 · 준비 중일 때만(시작과 끝의 유산소 한 번은 빼고) */
   function circuitSwapFor(run) {
-    if (!run || (run.phase !== 'main' && run.phase !== 'ready') || run.bookend || !run.session.zone || !state.lifter) return null;
+    if (!run || (run.phase !== 'main' && run.phase !== 'ready') || run.bookend || !state.lifter) return null;
     var item = run.session.main.movements[circuitCurrentIndex(run)];
     if (!item) return null;
     var key = item.scales.base.exerciseId;
@@ -16960,11 +16983,197 @@
       delete run.scales[swap.key];
     }
     state.circuitTrack = null;
-    pushLog('서킷', '기구가 차 있어 <b>' + withParticleJs(next.name, '으로/로') + '</b> 바꿨습니다.');
+    pushLog('서킷', '<b>' + withParticleJs(next.name, '으로/로') + '</b> 바꿨습니다.');
     var move = circuitMove(run, run.session.main, circuitCurrentIndex(run));
     if (move && run.phase === 'main') circuitSay(E.circuitNextLine(state.coach.style, move));
     persist();
     render();
+  }
+
+  /* ── 없는 기구가 있어요 ─────────────────────────
+     "서킷에서 케틀벨 이런 게 없을 수 있잖아" — 등록할 때 고른 유형(대형 · 프랜차이즈는 기구 전부)이 실제와 다를 수 있다.
+     오늘 서킷이 쓰는 기구(본 운동 준비물 + 몸 풀기 · 근력 파트 · 시작과 끝 · 두 번째 블록의 기계)를 한 장에 보여 주고,
+     "없어요"를 누른 것은 내 헬스장 기구에서 뺀다(setEquipmentIds — 근력 운동도 같이 바뀐다). 어디서 눌렀는지에 따라:
+       · 카드(시작 전): 서킷을 새로 짠다
+       · 자리 만들기: 본 운동 전이라 그 자리에서 다시 짜고(한 근력 파트 · 몸 풀기는 그대로) 새 준비물로 자리 만들기를 잇는다
+       · 본 운동 중 ⋯ › 이 기구가 없어요: 시계는 그대로 두고 그 기구를 쓰는 동작만 같은 자리의 다른 동작으로(circuitRefit)
+     어느 쪽이든 알림에 "되돌리기"가 있다. */
+
+  /** 기구 목록을 바꾼다 — 헬스장이 있으면 그 헬스장, 없으면 처음 설정의 기구. 고치는 범위(equipScope)는 잠깐만 바꾼다 */
+  function circuitSetEquipment(next) {
+    var gym = currentGymEntry();
+    var was = state.equipScope;
+    state.equipScope = gym ? 'gym' : 'answers';
+    setEquipmentIds(next.slice());
+    state.equipScope = was;
+    if (!gym) {
+      // 헬스장 없이(처음 설정의 기구) — 근력 운동이 보는 기구도 같이
+      state.gym = E.gymFromCatalog(state.answers.gym);
+      if (state.program && state.plan) rebuildSession();
+    }
+    state.circuitBuilt = null;
+    state.finisherBuilt = null;
+    persist();
+  }
+
+  /** 기구를 빼는 곳의 이름 — 헬스장이면 "내 헬스장 기구", 집이면 "집 기구" */
+  function circuitGearPlace() {
+    return isHomeGym(currentGymEntry()) ? '집 기구' : '내 헬스장 기구';
+  }
+
+  /** "케틀벨 · 벤치를 내 헬스장 기구에서 뺐습니다" */
+  function circuitGearDropText(ids) {
+    var names = ids.map(function (id) { return E.circuitGearName(id); });
+    var head = names.slice(0, -1).concat([withParticleJs(names[names.length - 1], '을/를')]).join(' · ');
+    return head + ' ' + circuitGearPlace() + '에서 뺐습니다';
+  }
+
+  /** 지금 동작(본 운동 · 준비 중)에 쓰는 기구 — ⋯ › 이 기구가 없어요. 시작과 끝의 유산소 한 번 · 맨몸 동작은 빈 목록 */
+  function circuitMoveGearNow(run) {
+    if (!run || (run.phase !== 'main' && run.phase !== 'ready') || run.bookend) return [];
+    var move = circuitMove(run, run.session.main, circuitCurrentIndex(run));
+    return move ? E.circuitMoveGear(move, circuitEquipmentIds()) : [];
+  }
+
+  /**
+   * 없는 기구를 빼고 다시 짠다 — where: 'card'(시작 전) · 'setup'(자리 만들기) · 'move'(본 운동 중 그 동작의 기구).
+   * 되돌리기는 기구 목록과(시작했으면) 그때의 서킷을 되살린다.
+   */
+  function circuitDropGear(where, ids) {
+    if (!ids || !ids.length) return;
+    var before = circuitEquipmentIds();
+    var run = state.circuitRun;
+    var keep = run ? { session: run.session, swaps: (run.swaps || []).slice(), scales: run.scales, phase: run.phase } : null;
+    circuitSetEquipment(before.filter(function (id) { return ids.indexOf(id) < 0; }));
+    var text = circuitGearDropText(ids);
+    pushLog('기구 없음', text + '. 내 정보 › 헬스장에서 다시 켤 수 있습니다.');
+    if (where === 'setup' && run && run.phase === 'setup') {
+      // 본 운동 전 — 다시 짜되 이미 한 몸 풀기 · 근력 파트는 그대로(근력 파트 세트 기록이 그 동작에 묶여 있다)
+      var fresh = circuitPlanToday();
+      run.session = fresh
+        ? Object.assign({}, fresh, { strength: run.session.strength, warmup: run.session.warmup, warmupMinutes: run.session.warmupMinutes })
+        : E.circuitRefit(circuitBaseInput(run.session.length || 45), run.session, null).session;
+      circuitRestartSetup(run);
+    } else if (where === 'move' && run) {
+      var out = E.circuitRefit(circuitBaseInput(run.session.length || 45), run.session, circuitPlanToday());
+      run.session = out.session;
+      run.swaps = (run.swaps || []).concat(out.swaps);
+      if (out.swaps.length && run.scales) {
+        run.scales = Object.assign({}, run.scales);
+        out.swaps.forEach(function (swap) { delete run.scales[swap.from]; });
+      }
+      state.circuitTrack = null;
+      var move = circuitMove(run, run.session.main, circuitCurrentIndex(run));
+      if (move && run.phase === 'main' && !run.paused) circuitSay(E.circuitNextLine(state.coach.style, move));
+    }
+    persist();
+    render();
+    ptToast(text, '되돌리기', function () {
+      circuitSetEquipment(before);
+      var now = state.circuitRun;
+      // 서킷도 되살린다 — 뺄 때와 같은 단계일 때만(자리 만들기에서 다시 짠 뒤 본 운동으로 넘어갔으면 시계가 그 구성으로 돈다)
+      var samePhase = keep && now && (now.phase === keep.phase || (/^(ready|main)$/.test(now.phase) && /^(ready|main)$/.test(keep.phase)));
+      if (samePhase && now === run) {
+        now.session = keep.session;
+        now.swaps = keep.swaps;
+        now.scales = keep.scales;
+        if (now.phase === 'setup') circuitRestartSetup(now);
+        state.circuitTrack = null;
+      }
+      pushLog('기구 없음', '되돌렸습니다.');
+      persist();
+      render();
+    }, 6000);
+  }
+
+  /** 자리 만들기를 새 준비물로 처음부터 — 모을 것이 매트뿐이어도 한 번 보고 넘어가게(20초) */
+  function circuitRestartSetup(run) {
+    if (!(run.session.setupSeconds > 0)) run.session = Object.assign({}, run.session, { setupSeconds: 20 });
+    run.phase = 'setup';
+    run.setup = { startedAt: Date.now(), finished: false };
+    if (run.paused) { run.paused = false; run.pausedAt = null; }
+    state.coachLine = '';
+  }
+
+  /**
+   * "없는 기구가 있어요" 한 장 — 오늘 서킷이 쓰는 기구마다 "없어요" 칸, 아래 "빼고 다시 짜기".
+   * where: 'card' · 'setup' · 'move'(그 동작의 기구만 — only). 자리 만들기에서 열면 그동안 시계를 멈춘다.
+   */
+  function openCircuitGear(where, only) {
+    var session = circuitSessionToday();
+    if (!session) return;
+    var rows = E.circuitGear(session, circuitEquipmentIds());
+    if (only) rows = rows.filter(function (row) { return only.indexOf(row.id) >= 0; });
+    if (!rows.length) return;
+    var run = state.circuitRun;
+    var paused = false;
+    if (where === 'setup' && run && !run.paused) { circuitPause(); paused = true; }
+    var picked = [];
+    var apply = el('button', { type: 'button', class: 'finish circuit-gear-apply', text: '빼고 다시 짜기', onclick: function () {
+      if (!picked.length) return;
+      modal.close();
+      circuitDropGear(where, picked.slice());
+    } });
+    apply.disabled = true;
+    var list = el('div', { class: 'circuit-gear-list' }, rows.map(function (row) {
+      var toggle = el('button', {
+        type: 'button', class: 'circuit-gear-toggle', 'aria-pressed': 'false', 'data-gear': row.id, text: '없어요',
+        'aria-label': row.name + ' 없어요',
+      });
+      var line = el('div', { class: 'circuit-gear-row', 'data-gear': row.id }, [
+        equipArt(row.id, row.name),
+        el('span', { class: 'circuit-gear-main' }, [
+          el('b', { class: 'circuit-gear-name', text: row.name }),
+          el('span', { class: 'circuit-gear-where', text: row.where.join(' · ') }),
+        ]),
+        toggle,
+      ]);
+      toggle.addEventListener('click', function () {
+        var at = picked.indexOf(row.id);
+        if (at >= 0) picked.splice(at, 1); else picked.push(row.id);
+        toggle.setAttribute('aria-pressed', String(at < 0));
+        line.classList.toggle('off', at < 0);
+        apply.disabled = picked.length === 0;
+      });
+      return line;
+    }));
+    var place = circuitGearPlace();
+    var lead = (isHomeGym(currentGymEntry()) ? '집에' : '헬스장에') + ' 없는 것을 눌러 주세요. ' + place + '에서 빼고';
+    openModal('없는 기구가 있어요', where === 'move' ? '이 동작' : '오늘 서킷', [
+      el('p', { class: 'asset-note circuit-gear-note', text: where === 'move'
+        ? lead + ', 이 자리에서 다른 동작으로 바꿉니다.'
+        : where === 'setup'
+          ? lead + ', 지금 자리에서 본 운동을 다시 짭니다.'
+          : lead + ' 다시 짭니다. 근력 운동도 같이 맞춥니다.' }),
+      list,
+      el('div', { class: 'chip-row circuit-gear-actions' }, [
+        apply,
+        el('button', { type: 'button', class: 'finish quiet circuit-gear-cancel', text: '닫기', onclick: function () {
+          modal.close();
+          if (paused) circuitResume();
+        } }),
+      ]),
+      el('p', { class: 'asset-note', text: '잘못 빼도 됩니다 — 알림의 되돌리기나 내 정보 › 헬스장에서 다시 켤 수 있습니다.' }),
+    ]);
+    // 자리 만들기에서 멈췄으면 ×로 닫아도 다시 간다(빼고 다시 짜면 자리 만들기를 새로 시작한다)
+    if (paused) {
+      var resumeOnClose = function () {
+        modal.removeEventListener('close', resumeOnClose);
+        var now = state.circuitRun;
+        if (now && now === run && now.phase === 'setup' && now.paused) circuitResume();
+      };
+      modal.addEventListener('close', resumeOnClose);
+    }
+  }
+
+  /** "없는 기구가 있어요" 글자 링크 — 카드의 준비물 줄 밑 · 자리 만들기 */
+  function circuitGearLink(where) {
+    var session = circuitSessionToday();
+    if (!session || !E.circuitGear(session, circuitEquipmentIds()).length) return null;
+    return el('button', {
+      type: 'button', class: 'link-btn circuit-gear-link', text: '없는 기구가 있어요',
+      'aria-label': '없는 기구가 있어요 — 헬스장에 없는 기구를 빼고 다시 짭니다', onclick: function () { openCircuitGear(where); },
+    });
   }
 
   /** ⋯ › 그만하기 — 본 운동 중이면 여기까지 기록하고, 아니면 기록 없이 오늘 화면으로 */
@@ -17034,12 +17243,21 @@
     if (run.phase === 'main' || run.phase === 'ready' || run.phase === 'warm' || run.phase === 'breath' || run.phase === 'practice') {
       options.push({ label: '강도 바꾸기', hint: '동작마다 쉽게 · 기본 · 어렵게', cls: 'circuit-menu-scale', run: function () { openCircuitScales(); } });
     }
+    // 다른 동작으로 바꾸기 — 아프거나 맞지 않을 때(같은 자리의 다른 동작, 이 자리에서). 지금 동작에 기구가 있으면 이 기구가 없어요
     var swapNow = circuitSwapFor(run);
     if (swapNow) {
-      var swapNowEx = index.get(swapNow.key);
-      options.push({ label: swapNowEx && swapNowEx.equipment === 'bodyweight' ? '다른 동작으로 바꾸기' : '기구가 차 있어요', hint: '같은 자리의 ' + swapNow.movement.scales.base.name + ' — 이 자리에서 바꿉니다', cls: 'circuit-menu-swap', run: function () {
+      options.push({ label: '다른 동작으로 바꾸기', hint: '아프거나 맞지 않을 때 — ' + withParticleJs(swapNow.movement.scales.base.name, '으로/로') + ' 이 자리에서 바꿉니다', cls: 'circuit-menu-swap', run: function () {
         modal.close();
         circuitDoSwap();
+      } });
+    }
+    var gearNow = circuitMoveGearNow(run);
+    if (gearNow.length) {
+      var gearNames = gearNow.map(function (id) { return E.circuitGearName(id); }).join(' · ');
+      options.push({ label: '이 기구가 없어요', hint: gearNames + ' — ' + circuitGearPlace() + '에서 빼고 이 자리에서 바꿉니다', cls: 'circuit-menu-nogear', run: function () {
+        // 기구가 하나면 바로, 여럿이면(덤벨 · 벤치) 무엇이 없는지 고른다
+        if (gearNow.length === 1) { modal.close(); circuitDropGear('move', gearNow.slice()); return; }
+        openCircuitGear('move', gearNow);
       } });
     }
     options.push({
@@ -17225,7 +17443,7 @@
     state.motionWanted = null;
     var paused = run.paused;
     var piece = circuitPiece(run);
-    var view = { kicker: '', name: '', line: null, pic: null, zoom: null, badge: null, clock: null, chips: null, next: '', extraRow: null, go: null, skip: null, swap: false };
+    var view = { kicker: '', name: '', line: null, pic: null, zoom: null, badge: null, clock: null, chips: null, next: '', extraRow: null, go: null, skip: null };
     var resume = { text: '▶ 계속', cls: 'pt-pause pt-resume circuit-resume', run: circuitResume };
     var badgeNum = function (text, cls) { return el('b', { class: 'focus-num' + (cls ? ' ' + cls : ''), id: 'circuit-badge-num', text: text }); };
 
@@ -17316,7 +17534,11 @@
       view.pic = circuitKitPic(session.kit);
       view.badge = focusBadge(badgeNum(String(Math.min(session.setupSeconds || 0, setupLeft))), paused ? '멈춤' : '초', paused, true);
       view.line = el('div', { class: 'focus-what cue circuit-setup-kit' }, [el('span', { text: circuitKitLine(session) })]);
-      view.extraRow = el('p', { class: 'hint-line circuit-setup-why', text: '본 운동은 이 자리에서만 합니다. 기계 사이를 오가지 않습니다.' });
+      // 없는 기구가 있으면 여기서 빼고 그 자리에서 다시 짠다(본 운동 전이다)
+      view.extraRow = el('div', { class: 'circuit-setup-extra' }, [
+        el('p', { class: 'hint-line circuit-setup-why', text: '본 운동은 이 자리에서만 합니다. 기계 사이를 오가지 않습니다.' }),
+        paused ? null : circuitGearLink('setup'),
+      ]);
       var setupThen = circuitPracticePending(run) ? '동작 연습' : '본 운동';
       view.next = '다음 · ' + setupThen;
       view.go = paused ? resume : { text: '다 모았어요', cls: 'circuit-setup-done', aria: '다 모았어요 — ' + withParticleJs(setupThen, '으로/로'), run: circuitSetupDone };
@@ -17421,15 +17643,14 @@
       ]) : null;
       if (item && run.phase === 'main') view.chips = circuitScaleChips(run, item);
       view.next = bookendNow === 'out' ? '다음 · 끝' : (piece.movements.length > 1 || bookendNow) && nextMove ? '다음 · ' + nextMove.name + ' ' + nextMove.display : '';
-      // 기구가 차 있어요 — 같은 자리의 한 구역 안 동작으로(헬스장에서 본 운동 중)
-      view.swap = circuitSwapFor(run);
       // 못 채운 바퀴의 횟수 — 끝나기 2분 전부터(그 전에는 +1 바퀴 하나면 된다). 끝난 뒤 숨 고르는 화면에서도 고친다
       if (format === 'amrap' && run.phase === 'main' && (clock.left <= 120 || run.extraReps > 0)) {
         view.extraRow = circuitRepsRow(run, '끝날 때 못 채운 바퀴에서 한 횟수');
       }
       // 저절로 넘어가는 방식 — 무엇을 하면 되는지 한마디
       if (format === 'emom' && view.line) view.line.appendChild(el('span', { class: 'focus-what-tail circuit-auto-hint', text: '· 하고 남는 시간은 쉽니다' }));
-      if (format === 'intervals' && view.line && !resting) view.line.appendChild(el('span', { class: 'focus-what-tail circuit-auto-hint', text: '· 쉬지 말고 계속' }));
+      // 하고 쉬기 — 개수로 하는 동작은 일찍 끝내면 남은 시간도 쉰다, 시간으로 하는 동작(플랭크 · 유산소)은 쉬지 말고
+      if (format === 'intervals' && view.line && !resting) view.line.appendChild(el('span', { class: 'focus-what-tail circuit-auto-hint', text: move && move.within ? '· 다 하면 남은 시간은 쉽니다' : '· 쉬지 말고 계속' }));
       if (format === 'intervals' && view.line && resting) view.line.appendChild(el('span', { class: 'focus-what-tail circuit-auto-hint', text: '· 쉬면서 다음 동작 준비' }));
       if (paused) view.go = resume;
       else if (run.phase === 'main' && format === 'amrap') view.go = { text: '+1 바퀴', cls: 'circuit-round', run: circuitRound };
@@ -17453,7 +17674,7 @@
       el('span', { class: 'circuit-top-format', text: run.phase === 'warm' ? '몸 풀기' : run.phase === 'cool' ? '스트레칭' : run.phase === 'strength' ? '근력 파트' : run.phase === 'setup' ? '자리 만들기' : run.phase === 'practice' ? '동작 연습' : run.phase === 'extra' ? piece.title : session.main.title }),
       el('button', {
         type: 'button', class: 'demo-open lift-more stage-more focus-menu circuit-menu', text: '⋯',
-        'aria-label': '더 보기 — 강도 · 소리 · 화면 켜 두기 · 그만하기', onclick: openCircuitMenu,
+        'aria-label': '더 보기 — 강도 · 동작 바꾸기 · 소리 · 화면 켜 두기 · 그만하기', onclick: openCircuitMenu,
       }),
     ]));
     var trouble = !circuitQuiet() ? voiceTrouble() : '';
@@ -17488,15 +17709,6 @@
       view.line,
     ]));
     if (view.chips) focusHost.appendChild(view.chips);
-    if (view.swap && !paused) {
-      // 맨몸 동작(푸시업 · 마운틴 클라이머 …)은 기구가 찰 일이 없다 — 그냥 "다른 동작으로"
-      var swapEx = index.get(view.swap.key);
-      var swapPlain = Boolean(swapEx && swapEx.equipment === 'bodyweight');
-      focusHost.appendChild(el('button', {
-        type: 'button', class: 'link-btn circuit-swap-move', text: swapPlain ? '다른 동작으로 바꾸기' : '기구가 차 있어요 · 다른 동작으로',
-        'aria-label': swapPlain ? '같은 자리의 다른 동작으로 바꿉니다' : '기구가 차 있어요 — 같은 자리의 다른 동작으로 바꿉니다', onclick: circuitDoSwap,
-      }));
-    }
     if (view.next) focusHost.appendChild(el('p', { class: 'focus-next circuit-next', text: view.next }));
     if (view.extraRow) focusHost.appendChild(view.extraRow);
     if (paused) focusHost.appendChild(el('p', { class: 'focus-note circuit-paused', role: 'status', text: '멈췄습니다. 계속을 누르면 이 자리에서 잇습니다.' }));
