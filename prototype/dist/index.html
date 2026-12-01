@@ -25609,7 +25609,7 @@ var RestSound = (function () {
     if (!ids || !ids.length) return;
     var before = circuitEquipmentIds();
     var run = state.circuitRun;
-    var keep = run ? { session: run.session, swaps: (run.swaps || []).slice(), scales: run.scales } : null;
+    var keep = run ? { session: run.session, swaps: (run.swaps || []).slice(), scales: run.scales, phase: run.phase } : null;
     circuitSetEquipment(before.filter(function (id) { return ids.indexOf(id) < 0; }));
     var text = circuitGearDropText(ids);
     pushLog('기구 없음', text + '. 내 정보 › 헬스장에서 다시 켤 수 있습니다.');
@@ -25637,7 +25637,9 @@ var RestSound = (function () {
     ptToast(text, '되돌리기', function () {
       circuitSetEquipment(before);
       var now = state.circuitRun;
-      if (keep && now && now === run && now.phase !== 'done') {
+      // 서킷도 되살린다 — 뺄 때와 같은 단계일 때만(자리 만들기에서 다시 짠 뒤 본 운동으로 넘어갔으면 시계가 그 구성으로 돈다)
+      var samePhase = keep && now && (now.phase === keep.phase || (/^(ready|main)$/.test(now.phase) && /^(ready|main)$/.test(keep.phase)));
+      if (samePhase && now === run) {
         now.session = keep.session;
         now.swaps = keep.swaps;
         now.scales = keep.scales;
