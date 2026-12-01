@@ -16,7 +16,7 @@ import {
 import * as L from './motionsLower.ts';
 import * as U from './motionsUpper.ts';
 import { stretchMotionFor } from './motionsStretch.ts';
-import { BODY, normalize, type ArmSpec, type LegSpec, type Pose3, type Vec3 } from './rig.ts';
+import { BODY, cross, dot, normalize, scale, sub, type ArmSpec, type LegSpec, type Pose3, type Vec3 } from './rig.ts';
 
 type KeyList = [number, string | undefined, Pose3][];
 
@@ -483,7 +483,7 @@ const piked = (p: Pose3): Pose3 => ({ ...p, pelvis: [p.pelvis[0], p.pelvis[1] + 
 function mountainClimber(id: string, fault?: string): Clip {
   const base = handsPlank();
   const drive = (side: 1 | -1): LegSpec => ({
-    ankle: [side * 0.1, 0.16, base.pelvis[2] + 0.04], fwd: normalize([0, -0.55, 1]), up: normalize([0, 1, 0.55]), pole: [0, 0.15, 1],
+    ankle: [side * 0.1, 0.15, base.pelvis[2] + 0.02], fwd: normalize([0, -0.55, 1]), up: normalize([0, 1, 0.55]), pole: [0, 0.15, 1],
   });
   const change = fault === 'hips-up' ? piked : (p: Pose3) => p;
   const right = change({ ...base, legR: drive(-1) });
@@ -501,7 +501,8 @@ function mountainClimber(id: string, fault?: string): Clip {
     [0, label ?? '오른 무릎 당기기', right], [0.125, undefined, swing(-1)], [0.25, undefined, flat], [0.375, undefined, swing(1)],
     [0.5, label ? undefined : '왼 무릎 당기기', left], [0.625, undefined, swing(1)], [0.75, undefined, flat], [0.875, undefined, swing(-1)], [1, undefined, right],
   ];
-  return { id, cycle: 1.4, view: [70, 12], keys: keys(...list), scene: [mat([0, 0, -0.35], 0.8, 1.9)], work: [0, 1], fault };
+  // smooth — 발이 떠서 오가는 키(swing)에서 허공에 멈칫하지 않고 이어 달린다
+  return { id, cycle: 1.4, view: [70, 12], keys: keys(...list), scene: [mat([0, 0, -0.35], 0.8, 1.9)], work: [0, 1], smooth: true, fault };
 }
 
 /** 팔 — fk 면 90(옆), raise 0이면 늘어뜨림 · 170이면 머리 위 */
@@ -525,7 +526,8 @@ function jumpingJack(id: string, fault?: string): Clip {
     [0.45, heelLand ? '뒤꿈치로 쿵' : cave ? '무릎이 모임' : '앞꿈치로 내려앉기', open],
     [0.72, '다시 모으기', air(0.2, 95)], [1, undefined, closed],
   ];
-  return { id, cycle: 1.4, view: [20, 8], keys: keys(...list), scene: [mat([0, 0, 0], 1.0, 1.2)], work: [0, 1], fault };
+  // smooth — 뛰어오른 키(air)는 팔이 어깨 높이를 지나가는 도중이다. 거기서 멈추면 팔이 옆으로 든 채 서 버린다
+  return { id, cycle: 1.4, view: [20, 8], keys: keys(...list), scene: [mat([0, 0, 0], 1.0, 1.2)], work: [0, 1], smooth: true, fault };
 }
 
 /** 스쿼트 점프 — 맨몸 스쿼트로 앉았다가 바닥을 밀어 뛰고, 무릎을 굽히며 내려앉는다 */
@@ -550,7 +552,10 @@ function squatJump(id: string, fault?: string): Clip {
 /** 스텝백 버피 — 쪼그려 손을 짚고, 한 발씩 뒤로 빼 판자 자세, 한 발씩 당겨 와 일어선다 */
 function stepBackBurpee(id: string, fault?: string): Clip {
   const handZ = 0.34;
-  const plankPose = handsPlank(handZ);
+  // 짚은 손 — 손바닥이 바닥을 보게 손잡이 축(hand)도 적어 둔다(아래 pointed와 같은 방식)
+  const planted = handsPlank(handZ);
+  const flatHand = (spec: ArmSpec): ArmSpec => ({ ...spec, hand: cross(normalize(spec.point!), [0, -1, 0]) });
+  const plankPose: Pose3 = { ...planted, armL: flatHand(planted.armL!), armR: flatHand(planted.armR!) };
   const feet = { legL: plant(0.15, 0, 14), legR: plant(-0.15, 0, 14) };
   // 선 자세의 팔도 닿을 곳(ik)으로 — 손 짚는 자세와 푸는 방식이 같아야 이어진다
   const hang = (side: 1 | -1): ArmSpec => ({ ik: [side * 0.24, STAND_HEIGHT - 0.08, 0.02], pole: [side * 0.3, 0, -1], hand: [0, 0, 1] });
@@ -587,12 +592,31 @@ function stepBackBurpee(id: string, fault?: string): Clip {
   const halfBody: Pose3 = { ...stand, pelvis: [0, (stand.pelvis[1] + crouch.pelvis[1]) / 2, -0.06], pitch: ((crouch.pitch ?? 0) + 2) / 2, spine: (crouch.spine ?? 0) / 2 };
   const hs = shoulderMid(halfBody);
   const reachDown = (side: 1 | -1): ArmSpec => ({ ik: [side * 0.22, hs[1] - PRESS_REACH * 0.85, hs[2] + 0.18], pole: [side * 0.4, 0, -1], hand: [0, 0, 1] });
-  const between: Pose3 = { ...halfBody, armL: reachDown(1), armR: reachDown(-1) };
+  /*
+   * 선 손 · 내리는 손도 짚은 손과 같은 방식(point · hand)으로 적는다. 선 손만 point 없이 두면 짚는 키와 이어지는 순간
+   * 손목 풀이가 바뀌어 손이 6.6cm 튀고 손바닥이 105° 돌았다(t 0.10 · 0.88). 손가락 방향은 지금 그림 그대로(아래팔 방향),
+   * 손바닥은 허벅지 쪽 — point 방식은 손바닥이 위를 보면 뒤집으므로 살짝 뒤아래로 눕힌다
+   */
+  const pointed = (pose: Pose3): Pose3 => {
+    const solved = solvePose(pose);
+    const arm = (side: 'L' | 'R'): ArmSpec => {
+      const fore = solved.bones[side === 'L' ? 'forearmL' : 'forearmR'];
+      const dir = normalize(sub(fore.b, fore.a));
+      const inward: Vec3 = [side === 'L' ? -1 : 1, 0, 0];
+      const p0 = normalize(sub(inward, scale(dir, dot(inward, dir))));
+      const q = normalize(cross(dir, p0));
+      const palm = Math.abs(q[1]) > 0.05 ? normalize(sub(p0, scale(q, (p0[1] + 0.03) / q[1]))) : p0;
+      return { ...(side === 'L' ? pose.armL : pose.armR)!, point: dir, hand: cross(dir, palm) };
+    };
+    return { ...pose, armL: arm('L'), armR: arm('R') };
+  };
+  const between: Pose3 = pointed({ ...halfBody, armL: reachDown(1), armR: reachDown(-1) });
+  const standPointed = pointed(stand);
   const list: KeyList = [
-    [0, '쪼그려 손 짚기', stand], [0.1, undefined, between], [0.2, round ? '등이 말림' : undefined, crouch],
+    [0, '쪼그려 손 짚기', standPointed], [0.1, undefined, between], [0.2, round ? '등이 말림' : undefined, crouch],
     [0.3, '한 발씩 뒤로', mid(crouch, plankPose, 'R')], [0.42, '푸시업 자세', plankPose],
     [0.48, fault === 'hips-sag' ? '허리가 처짐' : undefined, plankShown], [0.54, undefined, plankPose], [0.64, '한 발씩 당겨 오기', mid(crouch, plankPose, 'L')],
-    [0.76, '일어서기', crouch], [0.88, undefined, between], [1, undefined, stand],
+    [0.76, '일어서기', crouch], [0.88, undefined, between], [1, undefined, standPointed],
   ];
   return { id, cycle: 4.2, view: [75, 14], keys: keys(...list), scene: [mat([0, 0, -0.2], 0.8, 1.9)], work: [0, 1], fault };
 }
@@ -638,7 +662,8 @@ function bearCrawl(id: string, fault?: string): Clip {
     [0, tag ?? '오른손 · 왼발 앞으로', still], [0.12, undefined, rUp], [0.25, undefined, rOut], [0.38, undefined, rUp],
     [0.5, tag ? undefined : '왼손 · 오른발 앞으로', still], [0.62, undefined, lUp], [0.75, undefined, lOut], [0.88, undefined, lUp], [1, undefined, still],
   ];
-  return { id, cycle: 3, view: [80, 16], keys: keys(...list), scene: [mat([0, 0, 0.1], 0.8, 1.5)], work: [0, 1], fault };
+  // smooth — 손발을 든 키(Up)는 내딛는 도중이다. 거기서 멈추면 손발이 허공에서 멈칫한다
+  return { id, cycle: 3, view: [80, 16], keys: keys(...list), scene: [mat([0, 0, 0.1], 0.8, 1.5)], work: [0, 1], smooth: true, fault };
 }
 
 /* ── 표 ──────────────────────────────────────────── */

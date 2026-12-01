@@ -340,6 +340,74 @@ describe('종목별 동작이 그 종목답다', () => {
     assert.ok(b.R.grip[1] - a.R.grip[1] > 0.25);
   });
 
+  it('케틀벨 스윙 — 곧은 팔로 다리 사이 뒤에서 가슴 높이 앞까지, 두 끝 말고는 멈추지 않는 시계추', () => {
+    // 예전엔 키마다 멈췄다 가서 종이 허벅지 앞 허공에서 두 번 섰고(t 0.22 · 0.75), 키 사이를 곧게 가느라 팔이 66°까지 접혔다
+    for (const fault of [undefined, 'squat-swing', 'arms-lift', 'round-back']) {
+      const clip = clipOf('kettlebell-swing', fault);
+      const N = 96;
+      const all = Array.from({ length: N + 1 }, (_, i) => clipFrame(clip, i / N));
+      const bell = all.map((frame) => frame.moving.find((item) => item.kind === 'kettlebell')!);
+      const speed = bell.slice(1).map((item, i) => len(sub(item.p, bell[i]!.p)));
+      const fast = Math.max(...speed);
+      // 느려지는 곳은 뒤 끝과 앞 끝 두 곳뿐이다 (빠르기가 가장 빠를 때의 35% 밑으로 떨어지는 구간을 센다)
+      const slow = speed.filter((v, i) => v < fast * 0.35 && !(speed[(i + N - 1) % N]! < fast * 0.35)).length;
+      assert.equal(slow, 2, `${fault ?? '바른 동작'}: 멈칫하는 곳 ${slow}곳`);
+      for (const frame of all) {
+        const b = frame.solved.bones;
+        const shoulders: Vec3 = [(b.upperArmL.a[0] + b.upperArmR.a[0]) / 2, (b.upperArmL.a[1] + b.upperArmR.a[1]) / 2, (b.upperArmL.a[2] + b.upperArmR.a[2]) / 2];
+        const item = frame.moving.find((m) => m.kind === 'kettlebell')!;
+        for (const side of ['L', 'R'] as const) {
+          const elbow = angle(sub(b[`upperArm${side}`].b, b[`upperArm${side}`].a), sub(b[`forearm${side}`].b, b[`forearm${side}`].a));
+          assert.ok(elbow <= 26, `${fault ?? '바른 동작'}: 팔꿈치 ${elbow.toFixed(0)}°`);
+          assert.ok(len(sub(frame.solved.hands[side].grip, item.p)) < 0.05, '두 손이 한 손잡이에');
+        }
+        // 종 몸통은 팔 줄을 따라 손 너머로 (손잡이 위쪽 = 어깨 쪽)
+        assert.ok(angle(item.y, sub(shoulders, item.p)) < 12, '종이 팔 줄에서 꺾였다');
+      }
+    }
+    const clip = clipOf('kettlebell-swing');
+    const back = clipFrame(clip, 0);
+    const top = clipFrame(clip, 0.5);
+    const handle = (frame: ReturnType<typeof clipFrame>) => frame.moving.find((m) => m.kind === 'kettlebell')!.p;
+    // 뒤 끝: 손잡이가 무릎 뒤, 무릎 높이쯤 다리 사이 / 앞 끝: 가슴 높이에서 몸 앞으로 팔 길이만큼
+    assert.ok(handle(back)[2] < back.solved.bones.shinL.a[2] - 0.05 && handle(back)[1] < 0.65, `뒤 끝 ${handle(back).map((v) => v.toFixed(2))}`);
+    assert.ok(handle(top)[1] > 1.15 && handle(top)[1] < 1.4 && handle(top)[2] > 0.4, `앞 끝 ${handle(top).map((v) => v.toFixed(2))}`);
+    assert.ok(top.solved.bones.chest.b[1] - back.solved.bones.chest.b[1] > 0.25, '밑에서는 엉덩이를 접어 상체를 숙이고, 위에서는 다 펴고 선다');
+  });
+
+  it('지나가는 키에서 허공에 멈칫하지 않는다 — 점핑 잭 · 마운틴 클라이머 · 베어 크롤 (smooth)', () => {
+    // 예전엔 키마다 멈춰서 점핑 잭은 팔이 어깨 높이에서, 마운틴 클라이머 · 베어 크롤은 든 발 · 손이 허공에서 섰다 (4 · 6 · 4번)
+    for (const id of ['jumping-jack', 'mountain-climber', 'bear-crawl']) {
+      const clip = clipOf(id);
+      assert.equal(clip.smooth, true, id);
+      const N = 120;
+      const all = Array.from({ length: N + 1 }, (_, i) => clipFrame(clip, i / N).solved.bones);
+      const speed = all.slice(1).map((b, i) => Math.max(...Object.keys(b).map((k) => len(sub(b[k as keyof typeof b].b, all[i]![k as keyof typeof b].b)))));
+      const fast = Math.max(...speed);
+      const stops = speed.filter((v, i) => v < fast * 0.12 && !(speed[(i + N - 1) % N]! < fast * 0.12)).length;
+      assert.ok(stops <= 2, `${id}: 멈칫하는 곳 ${stops}곳`);
+      // 키 자세는 그대로 지난다
+      for (const key of clip.keys) assert.equal(JSON.stringify(clipPose(clip, key.t).pose), JSON.stringify(key.pose), `${id} t=${key.t}`);
+    }
+  });
+
+  it('스텝백 버피 — 손 짚는 키를 넘는 순간 손이 튀지 않는다 (선 손도 짚은 손과 같은 방식으로 푼다)', () => {
+    // 예전엔 t 0.10 · 0.88에서 손끝이 6.6cm 튀고 손바닥이 105° 돌았다
+    for (const fault of [undefined, 'hips-sag', 'round-back']) {
+      const clip = clipOf('step-back-burpee', fault);
+      let prev = clipFrame(clip, 0).solved;
+      for (let i = 1; i <= 1000; i += 1) {
+        const now = clipFrame(clip, i / 1000).solved;
+        for (const side of ['L', 'R'] as const) {
+          const tip = len(sub(now.bones[`hand${side}`].b, prev.bones[`hand${side}`].b));
+          assert.ok(tip < 0.015, `${fault ?? '바른 동작'} t=${i / 1000}: 손끝 ${(tip * 100).toFixed(1)}cm`);
+          assert.ok(angle(now.hands[side].palm, prev.hands[side].palm) < 10, `${fault ?? '바른 동작'} t=${i / 1000}: 손바닥이 돌았다`);
+        }
+        prev = now;
+      }
+    }
+  });
+
   it('같은 시점이면 같은 그림 — 매 프레임 같은 값을 내고, 한 바퀴 돌면 처음으로', () => {
     const clip = clipOf('kettlebell-swing');
     assert.deepEqual(clipFrame(clip, 0.37), clipFrame(clip, 0.37));

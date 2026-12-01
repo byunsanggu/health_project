@@ -840,8 +840,8 @@
           return;
         case 'kettlebell':
           g = movers.sub('kettlebell', function (grp) { kettlebellGroup(grp, kit); });
-          // 손잡이 축은 손, 몸통은 아래로
-          setGroup(g, item.p, item.x, [0, 1, 0]);
+          // 손잡이 축은 손, 몸통은 y의 반대쪽 — 흔드는 종은 엔진이 팔 줄을 따라 손 너머로 준다
+          setGroup(g, item.p, item.x, item.y || [0, 1, 0]);
           return;
         case 'dHandle':
           g = movers.sub('dHandle', function (grp) { handleGroup(grp, kit); });
@@ -1330,7 +1330,8 @@
           ctx.arc(c[0], c[1], 0.03 * unit, 0, Math.PI * 2);
           ctx.fill();
         } else if (item.kind === 'dumbbell' || item.kind === 'kettlebell') {
-          var d = project(item.p);
+          // 케틀벨은 손잡이 아래(y 반대쪽)의 종 몸통에 그린다
+          var d = project(item.kind === 'kettlebell' && item.y ? sub3(item.p, mul3(item.y, 0.13)) : item.p);
           ctx.fillStyle = hex(colors.plate);
           ctx.beginPath();
           ctx.arc(d[0], d[1], 0.06 * unit, 0, Math.PI * 2);

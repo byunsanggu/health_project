@@ -5,8 +5,8 @@
  * 골반을 너무 낮게 잡으면 다리가 못 미치고, 테스트가 그걸 잡는다.
  */
 import {
-  STAND_HEIGHT, armsCrossed, ballAt, block, flatBench, footOn, handsOnHips, hangingArms, hipHinge, keys, machineFrame, mat,
-  placeShoulders, plant, rack, seatBench, seated, setKey, shoulderMid, solvePose, standing,
+  ARM_REACH, STAND_HEIGHT, armsCrossed, ballAt, block, flatBench, footOn, handsOnHips, hangingArms, hipHinge, keys, machineFrame, mat,
+  pelvisFromLegs, placeShoulders, plant, rack, seatBench, seated, setKey, shoulderMid, solvePose, standing,
   type Clip, type Link, type Prim,
 } from './motionKit.ts';
 import { BODY, add, cross, madd, normalize, scale, sub, type ArmSpec, type LegSpec, type Pose3, type Vec3 } from './rig.ts';
@@ -628,32 +628,81 @@ function pullThrough(id: string, fault?: string): Clip {
   };
 }
 
+/** 스윙 한 주기의 몸 — 무릎 굽힘(°) · 골반 z · 상체 기울기 · 등 굽음 · 목 · 어깨 으쓱 */
+interface SwingBody { knee: number; back: number; pitch: number; spine: number; neck: number; shrug: number }
+
+/**
+ * 케틀벨 스윙 — 시계추처럼 끊김 없이 한 번에.
+ *
+ * 예전엔 키 다섯 개(뒤 · 앞 · 위 · 앞 · 뒤)를 키마다 멈췄다 가는 곡선으로 이어서 종이 허벅지 앞(t 0.22 · 0.75)에서
+ * 허공에 두 번 멈췄고, 키 사이를 곧은 줄로 가느라 팔이 60° 넘게 접혔다 펴졌다(앞으로 드는 동작처럼). 종은 늘
+ * 손잡이 밑으로만 매달려 가슴 높이에서도 양동이를 든 그림이었다. 이제는 한 주기를 식으로 정한다.
+ *   팔 — 어깨에서 거의 다 편 길이로 매달린 시계추. 각도만 바뀐다(다리 사이 뒤 → 앞 가슴 높이). 멈추는 곳은 두 끝뿐이고,
+ *        밑에서는 엉덩이가 밀어 빨리 떠나고 위에서는 잠깐 떠 있는다.
+ *   몸 — 종이 다리 사이를 빠져나오며 엉덩이를 재빨리 펴고(튕기기), 종이 떨어져 팔뚝이 골반에 닿을 즈음에야 접는다.
+ * 이 식을 32칸으로 촘촘히 찍어 키로 두고 키 사이는 등속(linear)으로 잇는다 — 빠르기는 키 간격이 이미 담고 있다.
+ * 종 몸통은 팔 줄을 따라 손 너머로 뻗는다(clipFrame이 어깨 쪽을 손잡이 위로 준다).
+ */
 function kettlebellSwing(id: string, fault?: string): Clip {
-  const legs = { legL: plant(0.19, 0, 12), legR: plant(-0.19, 0, 12) };
-  const bell = (side: 1 | -1): ArmSpec => ({ bar: side * 0.035, pole: [side * 0.3, -0.2, -1] });
-  const base: Pose3 = { pelvis: [0, 0.8, -0.2], pitch: 30, spine: 2, neck: 0, ...legs, armL: bell(1), armR: bell(-1) };
-  const back = hipHinge({ ...base, neck: -24 }, { knee: 18, back: -0.22, barY: 0.52, grip: 0.035, ahead: 0.24 });
-  const down = hipHinge({ ...base, neck: -14 }, { knee: 14, back: -0.12, barY: 0.74, grip: 0.035, ahead: -0.16 });
-  const upBody: Pose3 = { ...base, pelvis: [0, STAND_HEIGHT, -0.02], pitch: -3, spine: 0 };
-  const s = shoulderMid(upBody);
-  const up: Pose3 = { ...upBody, bar: { at: [0, s[1] - 0.06, s[2] + 0.58] } };
-  const list: KeyList = [[0, '엉덩이 접기', back], [0.22, '엉덩이 튕기기', down], [0.5, '가슴 높이', up], [0.75, undefined, down], [1, undefined, back]];
+  // 어깨너비보다 조금 넓게, 발끝은 살짝 밖으로 — 종이 무릎 사이를 지나갈 자리
+  const legs = { legL: plant(0.23, 0, 18), legR: plant(-0.23, 0, 18) };
+  const grip = 0.035;
+  // 팔꿈치는 흔드는 호의 안쪽(뒤 · 아래)으로 — 팔 줄과 늘 직각이라 머리 위로 들어도(arms-lift) 팔꿈치가 뒤집히지 않는다
+  const bell = (side: 1 | -1, arm: number): ArmSpec => ({ bar: side * grip, pole: [side * 0.3, -Math.sin(arm), -Math.cos(arm)] });
+  // 어깨 가운데에서 손잡이까지 — 팔꿈치는 아주 살짝만 풀린 채(곧은 팔)
+  const lateral = BODY.shoulder[0] - grip;
+  const reach = Math.sqrt((ARM_REACH * 0.985) ** 2 - lateral * lateral);
+  let hinged: SwingBody = { knee: 26, back: -0.25, pitch: 60, spine: 4, neck: -22, shrug: 0 };
+  const tall: SwingBody = { knee: 3, back: -0.03, pitch: -2, spine: 0, neck: 0, shrug: 0 };
+  let top = tall;
+  // 팔 각도 — 0 = 어깨 바로 밑, + = 앞. 뒤 끝은 손이 사타구니 밑, 종은 무릎 뒤 다리 사이. 앞 끝은 가슴 높이
+  let armBack = -26;
+  let armTop = 80;
+  // 말이 바뀌는 때 — 튕기기(t 0) · 떠오르기(0.25) · 접기(0.71)
+  let labels: Record<string, string> = { snap: '엉덩이 튕기기', rise: '가슴 높이', fold: '엉덩이 접기' };
   if (fault === 'squat-swing') {
-    const squatty = hipHinge({ ...base, neck: -10 }, { knee: 82, back: -0.15, barY: 0.4, grip: 0.035, ahead: 0.12 });
-    setKey(list, 0, '스쿼트처럼 앉음', squatty);
-    setKey(list, 4, undefined, squatty);
+    // 엉덩이를 뒤로 빼지 않고 무릎으로 주저앉는다 — 상체는 서고 종은 무릎 사이로 떨어진다
+    hinged = { knee: 84, back: -0.14, pitch: 30, spine: 2, neck: -10, shrug: 0 };
+    armBack = -4;
+    labels = { ...labels, snap: '스쿼트처럼 앉음' };
   } else if (fault === 'arms-lift') {
-    const lifted: Pose3 = { ...upBody, pitch: -12, spine: -10, scap: [0.9, 0] };
-    const t = shoulderMid(lifted);
-    setKey(list, 2, '팔로 들어 올림', { ...lifted, bar: { at: [0, t[1] + 0.32, t[2] + 0.5] } });
+    // 엉덩이 대신 팔로 — 어깨를 으쓱하고 몸을 젖혀 종을 머리 높이 위로 들어 올린다
+    top = { ...tall, pitch: -12, spine: -10, shrug: 0.9 };
+    armTop = 122;
+    labels = { ...labels, rise: '팔로 들어 올림' };
   } else if (fault === 'round-back') {
-    const round = hipHinge({ ...base, neck: -8 }, { knee: 18, back: -0.22, barY: 0.52, grip: 0.035, ahead: 0.24, spine: 40 });
-    setKey(list, 0, '등이 말림', round);
-    setKey(list, 4, undefined, round);
+    hinged = { ...hinged, pitch: 46, spine: 40, neck: -8 };
+    labels = { ...labels, snap: '등이 말림' };
   }
+  const STEPS = 32;
+  const say: Record<number, string> = { 0: labels.snap!, [Math.round(0.25 * STEPS)]: labels.rise!, [Math.round(0.71 * STEPS)]: labels.fold! };
+  const smooth = (a: number, b: number, x: number) => { const s = Math.min(1, Math.max(0, (x - a) / (b - a))); return s * s * (3 - 2 * s); };
+  const mix = (a: SwingBody, b: SwingBody, s: number): SwingBody => ({
+    knee: a.knee + (b.knee - a.knee) * s, back: a.back + (b.back - a.back) * s, pitch: a.pitch + (b.pitch - a.pitch) * s,
+    spine: a.spine + (b.spine - a.spine) * s, neck: a.neck + (b.neck - a.neck) * s, shrug: a.shrug + (b.shrug - a.shrug) * s,
+  });
+  const at = (t: number): Pose3 => {
+    // 접힌 정도: 종이 다리 사이를 빠져나오는 0.04~0.27에 펴고, 0.71~0.96에 다시 접는다 — 펴는 동안 종이
+    // 허벅지 사이에 끼지 않고, 두 끝 근처에서 빠르기 0이라 이음매(t 0 = 1)가 튀지 않는다
+    const fold = t < 0.5 ? 1 - smooth(0.04, 0.27, t) : smooth(0.71, 0.96, t);
+    const crest = t > 0.22 && t < 0.78 ? Math.sin((Math.PI * (t - 0.22)) / 0.56) ** 2 : 0;
+    const b = mix(mix(tall, top, crest), hinged, fold);
+    // 시계추(코사인)에 밑에서 빨리 떠나고 위에서 잠깐 뜨는 맛을 조금
+    const swing = 1 - (1 - (1 - Math.cos(2 * Math.PI * t)) / 2) ** 1.3;
+    const arm = (armBack + (armTop - armBack) * swing) * DEG;
+    const body: Pose3 = {
+      pelvis: pelvisFromLegs(legs.legL, b.knee, b.back), pitch: b.pitch, spine: b.spine, neck: b.neck, scap: [b.shrug, 0],
+      ...legs, armL: bell(1, arm), armR: bell(-1, arm),
+    };
+    const s = shoulderMid(body);
+    return { ...body, bar: { at: [0, s[1] - reach * Math.cos(arm), s[2] + reach * Math.sin(arm)] } };
+  };
+  const list: KeyList = [];
+  for (let i = 0; i <= STEPS; i += 1) list.push([i / STEPS, i < STEPS ? say[i] : undefined, i < STEPS ? at(i / STEPS) : list[0]![2]]);
   return {
     id, cycle: 1.8, view: [70, 10], keys: keys(...list), scene: [mat([0, 0, 0.1], 1.1, 1.4)],
-    bar: { kind: 'kettlebell' }, work: [0.12, 0.5], fault,
+    // 힘쓰는 구간 — 엉덩이를 튕겨 펴고, 종이 뜬 동안 엉덩이를 조인 채 선다
+    bar: { kind: 'kettlebell' }, work: [0.02, 0.56], linear: true, fault,
   };
 }
 

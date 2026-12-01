@@ -116,6 +116,12 @@ export interface Clip {
   walk?: number;
   /** 키 사이를 등속으로 (걷기 — 디딘 발이 바닥과 같은 빠르기로 뒤로 가야 미끄러지지 않는다) */
   linear?: boolean;
+  /**
+   * 지나가는 키에서 멈추지 않게 — 기본은 키마다 멈췄다 가는 곡선이라 도중의 키(팔이 어깨 높이를 지나는 점핑 잭,
+   * 발이 떠서 오가는 마운틴 클라이머)에서 동작이 허공에 멈칫한다. smooth면 앞뒤 키를 보고 빠르기를 이어 간다.
+   * 값마다 단조 3차 곡선(Fritsch–Carlson)이라 되돌아오는 끝 · 머무는 자세에서는 그대로 멈추고 넘어가지 않는다.
+   */
+  smooth?: boolean;
   /** 흔한 실수를 보여 주는 동작이면 그 실수 id */
   fault?: string;
   /**
@@ -142,7 +148,56 @@ export function clipPose(clip: Clip, t: number): { pose: Pose3; label?: string }
   const s = span <= 0 ? 0 : Math.min(1, Math.max(0, (at - from.t) / span));
   let label: string | undefined;
   for (const key of keys) if (key.t <= at + 1e-9 && key.label) label = key.label;
+  if (clip.smooth && keys.length > 2 && span > 0) {
+    // 한 바퀴로 이어진 키 — 마지막 키(1)는 처음(0)과 같은 자세다
+    const n = keys.length - 1;
+    const prev = i > 0 ? keys[i - 1]! : { ...keys[n - 1]!, t: keys[n - 1]!.t - 1 };
+    const next = i + 2 <= n ? keys[i + 2]! : { ...keys[1]!, t: keys[1]!.t + 1 };
+    return { pose: hermite(prev.pose, from.pose, to.pose, next.pose, [prev.t, from.t, to.t, next.t], s), label };
+  }
   return { pose: blend(from.pose, to.pose, clip.linear ? s : ease(s)), label };
+}
+
+/** 단조 3차 곡선의 키 기울기 — 앞뒤 기울기의 부호가 다르거나 한쪽이 0이면(되돌아오는 끝 · 머묾) 0 */
+function slope(d0: number, d1: number, h0: number, h1: number): number {
+  if (d0 * d1 <= 0) return 0;
+  return (3 * (h0 + h1)) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1);
+}
+
+/** p1 → p2 구간을 앞뒤 키(p0 · p3)까지 보고 섞는다. 한쪽에만 있는 값은 blend처럼 있는 쪽을 쓴다 */
+function hermite<T>(p0: T, p1: T, p2: T, p3: T, t: [number, number, number, number], s: number): T {
+  if (typeof p1 === 'number' && typeof p2 === 'number') {
+    const a = typeof p0 === 'number' ? p0 : p1;
+    const d = typeof p3 === 'number' ? p3 : p2;
+    const h0 = t[1] - t[0];
+    const h = t[2] - t[1];
+    const h2 = t[3] - t[2];
+    const d1 = (p2 - p1) / h;
+    const m1 = slope((p1 - a) / h0, d1, h0, h);
+    const m2 = slope(d1, (d - p2) / h2, h, h2);
+    const s2 = s * s;
+    const s3 = s2 * s;
+    return ((2 * s3 - 3 * s2 + 1) * p1 + (s3 - 2 * s2 + s) * h * m1 + (-2 * s3 + 3 * s2) * p2 + (s3 - s2) * h * m2) as unknown as T;
+  }
+  if (Array.isArray(p1) && Array.isArray(p2)) {
+    const a = Array.isArray(p0) ? p0 : p1;
+    const d = Array.isArray(p3) ? p3 : p2;
+    return p1.map((value, k) => hermite(a[k] ?? value, value, p2[k] ?? value, d[k] ?? p2[k] ?? value, t, s)) as unknown as T;
+  }
+  if (p1 && p2 && typeof p1 === 'object' && typeof p2 === 'object') {
+    const out: Record<string, unknown> = {};
+    const get = (o: unknown, key: string) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[key] : undefined);
+    const names = new Set([...Object.keys(p1 as object), ...Object.keys(p2 as object)]);
+    for (const key of names) {
+      const left = get(p1, key);
+      const right = get(p2, key);
+      if (right === undefined) out[key] = left;
+      else if (left === undefined) out[key] = right;
+      else out[key] = hermite(get(p0, key) ?? left, left, right, get(p3, key) ?? right, t, s);
+    }
+    return out as T;
+  }
+  return p1;
 }
 
 /** 근육이 일하는 정도 0~1 — work 구간에서 1, 밖에서는 0.3. 경계는 부드럽게. */
@@ -216,6 +271,10 @@ export function clipFrame(clip: Clip, t: number): ClipFrame {
       const along = normalize(sub(c, clip.bar.pivot));
       const len = distance(c, clip.bar.pivot) + (kind === 'landmine' ? 0.06 : 0.32);
       moving.push({ kind, p: madd(clip.bar.pivot, along, len / 2), size: [0.014, len, clip.bar.plates ?? 0.2], x: along, y: normalize(perpendicular(up, along), [0, 0, 1]) });
+    } else if (kind === 'kettlebell') {
+      // 흔드는 종은 팔 줄을 따라 손 너머로 뻗는다 — y(손잡이 위쪽)는 손잡이에서 두 어깨 가운데 쪽
+      const shoulders = scale(add(solved.bones.upperArmL.a, solved.bones.upperArmR.a), 0.5);
+      moving.push({ kind, p: c, size: [0.014, 0, 0], x, y: normalize(perpendicular(normalize(sub(shoulders, c)), x), up) });
     } else {
       moving.push({ kind, p: c, size: [0.014, 0, clip.bar.plates ?? 0], x, y: normalize(perpendicular(up, x), [0, 0, 1]) });
     }
@@ -310,6 +369,8 @@ export function clipPoints(clip: Clip): Vec3[] {
       // 바는 원판 끝까지가 아니라 손 바깥 조금까지만 — 바 끝을 다 넣으면 사람이 작아진다
       const reach = item.kind === 'barbell' || item.kind === 'smith' ? 0.75 : item.kind === 'landmine' || item.kind === 'tbar' ? 0.2 : 0.1;
       points.push(madd(item.p, item.x, reach), madd(item.p, item.x, -reach));
+      // 케틀벨 몸통은 손잡이에서 y 반대쪽으로 한 뼘 — 머리 위로 흔들면 화면 위로 잘리지 않게
+      if (item.kind === 'kettlebell') points.push(madd(item.p, item.y, -0.24));
     }
   }
   return points;
