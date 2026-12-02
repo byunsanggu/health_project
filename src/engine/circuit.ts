@@ -7,7 +7,7 @@ import { withParticle } from './korean.ts';
 import { cooldownFor, mobilityFor, type CooldownStep, type MobilityStep } from './ptSession.ts';
 import type { CardioMode } from './cardio.ts';
 import type { CoachStyle } from './coach.ts';
-import type { Exercise, Joint, MuscleGroup, PainReport, TrainingLevel } from './types.ts';
+import type { Exercise, Joint, MuscleGroup, PainReport, SessionLog, TrainingLevel } from './types.ts';
 
 /**
  * 서킷 운동 — 헬스장 세트가 지루한 사람을 위한, 시계를 보며 도는 하루 운동.
@@ -180,7 +180,8 @@ const SLOT_MOVES: Readonly<Record<CircuitSlot, readonly string[]>> = {
   hinge: ['kettlebell-swing', 'dumbbell-hip-thrust', 'glute-bridge', 'cable-pull-through', 'back-extension', 'machine-hip-thrust'],
   push: ['push-up', 'knee-push-up', 'dumbbell-floor-press', 'incline-push-up', 'trx-chest-press', 'machine-chest-press'],
   press: ['seated-dumbbell-press', 'standing-dumbbell-press', 'machine-shoulder-press'],
-  pull: ['one-arm-dumbbell-row', 'trx-row', 'band-row', 'inverted-row', 'seated-cable-row', 'lat-pulldown', 'machine-high-row'],
+  // 풀업은 맨 뒤 — 풀업 바가 있고 할 수 있다고 보인 사람만 후보에 든다(pullUpReady · poolFor). 그 밖에는 목록이 예전과 같다
+  pull: ['one-arm-dumbbell-row', 'trx-row', 'band-row', 'inverted-row', 'seated-cable-row', 'lat-pulldown', 'machine-high-row', 'pull-up'],
   core: ['dead-bug', 'plank', 'mountain-climber', 'bird-dog', 'reverse-crunch', 'side-plank', 'crunch', 'hanging-leg-raise', 'ab-wheel-rollout'],
   // 숨차기 — 한자리에서 하는 동작만(케틀벨이 있으면 스윙). 덤벨 스러스터 · 덤벨 스윙 · 푸시 프레스는 종목 목록 · 시연이 없어 넣지 않는다
   engine: ['step-back-burpee', 'mountain-climber', 'bear-crawl', 'jumping-jack', 'squat-jump', 'kettlebell-swing'],
@@ -204,6 +205,8 @@ const EASIER: Readonly<Record<string, readonly string[]>> = {
   'back-extension': ['glute-bridge'],
   'inverted-row': ['trx-row', 'band-row'],
   'trx-row': ['band-row'],
+  // 풀업의 쉽게 — 인버티드 로우 · 밴드 로우가 있으면 그것, 없으면 다른 당기기
+  'pull-up': ['inverted-row', 'band-row', 'trx-row', 'one-arm-dumbbell-row', 'seated-cable-row', 'lat-pulldown'],
   'seated-dumbbell-press': ['band-lateral-raise'],
   'standing-dumbbell-press': ['seated-dumbbell-press'],
   'step-back-burpee': ['bodyweight-squat'],
@@ -253,6 +256,8 @@ const MOVE_REPS: Readonly<Record<string, number>> = {
   'squat-jump': 10, 'step-back-burpee': 8, 'dead-bug': 12, 'bird-dog': 12, 'plank': 30, 'side-plank': 20,
   'bear-crawl': 20, 'leg-press': 15, 'back-extension': 12, 'band-row': 15, 'crunch': 15, 'reverse-crunch': 12,
   'captains-chair-knee-raise': 10, 'band-lateral-raise': 12,
+  // 풀업 — 적게(중급 4 · 고급 5). 지친 채 매달리는 동작이라 횟수를 늘리기보다 자세를 지킨다
+  'pull-up': 4,
 };
 
 const LEVEL_FACTOR: Readonly<Record<TrainingLevel, number>> = { beginner: 0.8, intermediate: 1, advanced: 1.2, expert: 1.3 };
@@ -267,7 +272,7 @@ const SECONDS_PER_REP: Readonly<Record<string, number>> = {
   'dumbbell-reverse-lunge': 2.5, 'bodyweight-reverse-lunge': 2.2, 'step-up': 2.2, 'walking-lunge': 2.2, 'bulgarian-split-squat': 2.8,
   'kettlebell-swing': 1.6, 'dumbbell-hip-thrust': 2.2, 'glute-bridge': 1.8, 'back-extension': 2.2, 'cable-pull-through': 2.2,
   'seated-dumbbell-press': 2.5, 'standing-dumbbell-press': 2.5, 'band-lateral-raise': 2,
-  'one-arm-dumbbell-row': 2.2, 'trx-row': 2.2, 'band-row': 2, 'inverted-row': 2.5,
+  'one-arm-dumbbell-row': 2.2, 'trx-row': 2.2, 'band-row': 2, 'inverted-row': 2.5, 'pull-up': 3,
   'dead-bug': 2, 'bird-dog': 2.5, 'reverse-crunch': 2, 'crunch': 1.8, 'hanging-leg-raise': 3, 'ab-wheel-rollout': 3.5,
   'captains-chair-knee-raise': 2.5, 'mountain-climber': 1, 'step-back-burpee': 4, 'jumping-jack': 1,
 };
@@ -294,8 +299,17 @@ const FASTEST_SHARE = 0.6;
 function windowReps(exercise: Exercise, seconds: number, level: TrainingLevel, factor: number, slot?: CircuitSlot, share = 1): number {
   const per = SECONDS_PER_REP[exercise.id] ?? (slot ? SLOT_SECONDS_PER_REP[slot] : 2.5);
   const sides = exercise.unilateral ? 2 : 1;
-  return tidyReps((seconds / (per * sides)) * LEVEL_FACTOR[level] * factor * share, seconds / (per * sides * FASTEST_SHARE));
+  const scale = LEVEL_FACTOR[level] * factor * share;
+  const cap = WINDOW_MOST[exercise.id];
+  const most = Math.min(seconds / (per * sides * FASTEST_SHARE), cap ? cap * scale : Infinity);
+  return tidyReps((seconds / (per * sides)) * scale, most);
 }
+
+/**
+ * 구간이 길어도 이보다 많이 하지 않는 동작(중급 · 기본 강도 기준, 단계 · 강도 배수는 곱한다) — 풀업은 40초 구간이면 한 번에 3초로
+ * 13개가 나오지만, 5개를 할 수 있다고 보인 사람이 지친 채 13개를 하지 못한다. 매달려 버티다 반동이 나온다.
+ */
+const WINDOW_MOST: Readonly<Record<string, number>> = { 'pull-up': 6 };
 
 /** 관절 부하 상한 — 피로한 채로 하는 동작이라 근력 세션보다 낮게 */
 const JOINT_CEILING: Readonly<Record<TrainingLevel, number>> = { beginner: 0.5, intermediate: 0.65, advanced: 0.7, expert: 0.7 };
@@ -753,6 +767,23 @@ export interface CircuitInput {
   mode?: CircuitMode;
   /** 집이다 — 한자리 규칙 없이(한 방 안이다). 아니면 헬스장으로 보고 본 운동을 한 구역에서 */
   home?: boolean;
+  /**
+   * 풀업을 서킷에 넣어도 되는가(pullUpReady) — 최근 8주 안에 맨몸 풀업 · 친업을 한 세트 5개 이상 했거나 고급 이상. 풀업 바가
+   * 있어야 하고 초보는 늘 아니다. 없으면 풀업 · 친업은 서킷 후보에 없다(본 운동 · 근력 파트 · 두 번째 블록 다)
+   */
+  pullUpReady?: boolean;
+  /**
+   * 같은 서킷 다시 하기(다시 도전) — 지난 기록의 본 운동을 그대로(방식 · 분 · 바퀴 · 동작 · 분량). 주면 본 운동을 새로 짜지 않고
+   * 이것을 쓰고, 견주는 열쇠(signature)도 그 기록 것을 쓴다. 몸 풀기 · 근력 파트 · 스트레칭은 오늘 조건으로 짠다.
+   * 앱은 circuitRetryOk로 오늘 그대로 할 수 있는지 먼저 본다
+   */
+  retry?: CircuitRetry;
+}
+
+/** 같은 서킷 다시 하기에 쓰는 것 — 지난 기록의 본 운동과 견주는 열쇠 */
+export interface CircuitRetry {
+  main: CircuitMain;
+  signature: string;
 }
 
 function round5(value: number): number {
@@ -778,6 +809,30 @@ export function jumpsAllowed(level: TrainingLevel, pain: readonly PainReport[] =
   return level !== 'beginner' && !pain.some((report) => report.score >= 1);
 }
 
+/** 매달려 하는 맨몸 당기기 — 할 수 있다고 보인 사람만(pullUpReady) */
+const PULL_UPS: ReadonlySet<string> = new Set(['pull-up', 'chin-up']);
+
+/** 풀업을 넣어도 되는가 — 할 수 있다고 보였고(pullUpReady) 초보가 아니다. 풀업 바는 기구 목록이 본다 */
+function pullUpsOpen(input: Pick<CircuitInput, 'level' | 'pullUpReady'>): boolean {
+  return Boolean(input.pullUpReady) && input.level !== 'beginner';
+}
+
+/** 풀업을 할 수 있다고 보인 세트 — 맨몸 풀업 · 친업 한 세트에 이만큼, 최근 이만큼(일) 안에 */
+export const PULL_UP_PROOF_REPS = 5;
+export const PULL_UP_PROOF_DAYS = 56;
+
+/**
+ * 서킷에 풀업을 넣어도 되는가 — 고급 이상이거나, 최근 8주 안에 맨몸 풀업 · 친업을 한 세트 5개 이상 한 기록이 있다(어시스트
+ * 풀업은 다른 종목이라 세지 않는다). 초보는 늘 아니다. 지친 채 매달려 하는 동작이라, 한 번에 5개를 못 하는 사람에게 넣으면
+ * 반동으로 하거나 매달려 있기만 한다. 풀업 바가 있는지는 서킷의 기구 목록이 본다.
+ */
+export function pullUpReady(input: { level: TrainingLevel; history: readonly Pick<SessionLog, 'date' | 'sets'>[]; today: string }): boolean {
+  if (input.level === 'beginner') return false;
+  if (input.level === 'advanced' || input.level === 'expert') return true;
+  return input.history.some((session) => session.date <= input.today && daysBetween(session.date, input.today) <= PULL_UP_PROOF_DAYS &&
+    (session.sets ?? []).some((set) => PULL_UPS.has(set.exerciseId) && !set.warmup && set.reps >= PULL_UP_PROOF_REPS));
+}
+
 interface Pool {
   ok: (id: string) => boolean;
   get: (id: string) => Exercise | undefined;
@@ -796,6 +851,7 @@ function poolFor(input: CircuitInput, ceilings: Readonly<Record<TrainingLevel, n
     const exercise = exerciseById(id);
     const pass = Boolean(exercise) && reachable.has(id) &&
       exercise!.equipment !== 'barbell' && exercise!.equipment !== 'smith' && !HEAVY_PULLS.has(id) &&
+      (!PULL_UPS.has(id) || pullUpsOpen(input)) &&
       (jumps || !JUMP_MOVES.has(id)) &&
       !(input.level === 'beginner' && HARD_FOR_BEGINNER.has(id)) &&
       Math.max(0, ...Object.values(exercise!.jointStress)) <= ceiling &&
@@ -830,10 +886,11 @@ export interface CircuitZone {
 }
 
 /** 오늘 본 운동의 한 구역 — 집이면 null(규칙 없음). 기구 목록을 모르면 흔한 헬스장(덤벨 · 벤치가 있다)으로 본다 */
-export function circuitZone(input: Pick<CircuitInput, 'equipmentIds' | 'home'>): CircuitZone | null {
+export function circuitZone(input: Pick<CircuitInput, 'equipmentIds' | 'home'> & Partial<Pick<CircuitInput, 'level' | 'pullUpReady'>>): CircuitZone | null {
   if (input.home) return null;
   const owned = new Set(input.equipmentIds ?? COMMON_EQUIPMENT_IDS);
-  const portable = PORTABLE_IDS.filter((id) => owned.has(id));
+  // 풀업 바 — 들고 오지 못하니 그 옆에 자리를 잡는다. 풀업을 할 수 있다고 보인 사람만(아니면 구역에 없다)
+  const portable = [...PORTABLE_IDS.filter((id) => owned.has(id)), ...(owned.has('pull-up-bar') && input.level && pullUpsOpen({ level: input.level, pullUpReady: input.pullUpReady }) ? ['pull-up-bar'] : [])];
   if (owned.has('dumbbells') || owned.has('kettlebells')) {
     const tools = ['dumbbells', 'kettlebells', 'bench-flat', 'bench-incline'].filter((id) => owned.has(id));
     return { kind: 'dumbbell', equipment: [...tools, 'floor', ...portable] };
@@ -865,6 +922,8 @@ export interface CircuitKit {
   cable: boolean;
   bands: boolean;
   abWheel: boolean;
+  /** 풀업 바 — 들고 오지 못하니 그 옆에 자리를 잡는다. 예전에 저장된 준비물에는 없다 */
+  bar?: boolean;
 }
 
 function kitFor(zone: CircuitZone, moves: readonly CircuitMove[]): CircuitKit {
@@ -878,6 +937,7 @@ function kitFor(zone: CircuitZone, moves: readonly CircuitMove[]): CircuitKit {
     if (needs.includes('cable-station')) kit.cable = true;
     if (needs.includes('resistance-bands')) kit.bands = true;
     if (needs.includes('ab-wheel')) kit.abWheel = true;
+    if (needs.includes('pull-up-bar')) kit.bar = true;
     const tool = needs.includes('kettlebells') ? 'kettlebell' : exercise.equipment === 'dumbbell' ? 'dumbbell' : null;
     if (tool && !kit.loads.some((load) => load.exerciseId === exercise.id)) {
       // 구간 안 개수(하고 쉬기)는 빠르게 여러 번 하는 것이라 12회 무게로(예전 시간 동작과 같다)
@@ -917,6 +977,7 @@ export function circuitKitItems(kit: CircuitKit, weights: { dumbbell?: readonly 
   if (kit.cable) items.push('케이블 1');
   if (kit.bands) items.push('밴드');
   if (kit.abWheel) items.push('앱 휠');
+  if (kit.bar) items.push('풀업 바');
   items.push('매트');
   return items;
 }
@@ -928,7 +989,7 @@ export function circuitKitText(kit: CircuitKit, weights: { dumbbell?: readonly n
 /** 자리 만들기 — 준비물을 모으는 30~60초. 덤벨 · 벤치 · 케이블처럼 가져올 것이 있을 때만 */
 function setupSecondsFor(kit: CircuitKit | null): number {
   if (!kit) return 0;
-  const things = (kit.loads.length ? 1 : 0) + (kit.bench ? 1 : 0) + (kit.cable ? 1 : 0) + (kit.bands ? 1 : 0) + (kit.abWheel ? 1 : 0);
+  const things = (kit.loads.length ? 1 : 0) + (kit.bench ? 1 : 0) + (kit.cable ? 1 : 0) + (kit.bands ? 1 : 0) + (kit.abWheel ? 1 : 0) + (kit.bar ? 1 : 0);
   return things === 0 ? 0 : clamp(30 + things * 10, 30, 60);
 }
 
@@ -1432,6 +1493,76 @@ export function circuitFormatsFor(level: TrainingLevel, weekIndex = 0, step = 0)
   ];
   if (step >= 2) list.splice(2, 0, { format: 'intervals', shape: 'rounds' });
   return list;
+}
+
+/* ── 방식 고르기 ─────────────────────────────────
+   "이거 20분 동안 계속될 때까지 횟수 하는 거지? 기록 측정도 있으면 좋을 것 같긴 해. 최대한 빨리 끝내려는 것도 방법이고."
+   방식은 날마다 돌지만 카드에서 직접 고를 수 있다. 줄마다 오늘 숫자로 한 줄(무엇을 하고 무엇이 남는지). 단계 규칙이 막는
+   방식(초보의 빨리 끝내기 · 처음 2주의 시간 안에 최대한)도 흐린 줄로 보여 준다 — 있는 줄은 알게. 규칙 자체는 그대로다. */
+
+export interface CircuitFormatOption {
+  format: CircuitFormat;
+  shape: CircuitShape;
+  /** 줄 이름 — "하고 쉬기" · "시간 안에 최대한" · "빨리 끝내기" · "1분마다" · "한 바퀴마다 늘리기" · "긴 목록 한 번에" */
+  name: string;
+  /** 오늘 고를 수 있는가 — 단계 규칙(allowedFormat)이 막으면 false */
+  allowed: boolean;
+  /** 막은 까닭 한 줄 */
+  why?: string;
+  /** 기록(바퀴 수 · 걸린 시간)이 남는 방식인가 */
+  record: boolean;
+}
+
+/** 초보가 못 고르는 방식의 까닭 */
+export const FORMAT_LOCKED_KO = {
+  forTime: '빨리 하려다 자세가 무너지기 쉬워 중급부터 합니다',
+  amrapEarly: '처음 2주는 정한 개수로 익히고 3주째부터 합니다',
+} as const;
+
+/**
+ * 방식 고르기의 줄 — 하고 쉬기 · 시간 안에 최대한 · 빨리 끝내기 · 1분마다(중급부터 한 바퀴마다 늘리기 · 긴 목록 한 번에).
+ * 초보는 빨리 끝내기가, 처음 2주에는 시간 안에 최대한도 흐린 줄(까닭 한 줄)이다 — allowedFormat과 같은 규칙.
+ */
+export function circuitFormatOptions(level: TrainingLevel, weekIndex = 0): CircuitFormatOption[] {
+  const beginner = level === 'beginner';
+  const early = beginner && weekIndex < 2;
+  const rows: CircuitFormatOption[] = [
+    { format: 'intervals', shape: 'rounds', name: CIRCUIT_FORMAT_NAMES_KO.intervals, allowed: true, record: false },
+    { format: 'amrap', shape: 'rounds', name: CIRCUIT_FORMAT_NAMES_KO.amrap, allowed: !early, ...(early ? { why: FORMAT_LOCKED_KO.amrapEarly } : {}), record: true },
+    { format: 'forTime', shape: 'rounds', name: CIRCUIT_FORMAT_NAMES_KO.forTime, allowed: !beginner, ...(beginner ? { why: FORMAT_LOCKED_KO.forTime } : {}), record: true },
+    { format: 'emom', shape: 'rounds', name: CIRCUIT_FORMAT_NAMES_KO.emom, allowed: true, record: false },
+  ];
+  if (!beginner) {
+    rows.push({ format: 'amrap', shape: 'ladder', name: CIRCUIT_SHAPE_NAMES_KO.ladder, allowed: true, record: true });
+    rows.push({ format: 'forTime', shape: 'chipper', name: CIRCUIT_SHAPE_NAMES_KO.chipper, allowed: true, record: true });
+  }
+  return rows;
+}
+
+/**
+ * 방식 줄의 한 줄 — 오늘 짠 본 운동의 숫자로, 무엇을 하고 무엇이 남는지. "15분 동안 바퀴를 최대한 많이 · 몇 바퀴 했는지
+ * 남깁니다" · "3바퀴를 최대한 빨리 · 걸린 시간을 남깁니다 · 제한 18분" · "20초 안에 정한 개수 · 남는 시간은 쉬기 · 20분".
+ */
+export function circuitFormatLine(main: Pick<CircuitMain, 'format' | 'shape' | 'minutes' | 'rounds' | 'workSeconds' | 'restSeconds' | 'ladderStep' | 'movements'>): string {
+  if (main.shape === 'ladder') return `한 바퀴마다 ${main.ladderStep ?? 2}개씩 늘리기 · ${main.minutes}분 · 몇 바퀴까지 갔는지 남깁니다`;
+  if (main.shape === 'chipper') return `긴 목록을 한 번에 · 걸린 시간을 남깁니다 · 제한 ${main.minutes}분`;
+  switch (main.format) {
+    case 'amrap':
+      return `${main.minutes}분 동안 바퀴를 최대한 많이 · 몇 바퀴 했는지 남깁니다`;
+    case 'forTime':
+      return `${main.rounds ?? 3}바퀴를 최대한 빨리 · 걸린 시간을 남깁니다 · 제한 ${main.minutes}분`;
+    case 'emom':
+      return `매 분 시작에 정한 개수 · 남는 시간은 쉬기 · ${main.minutes}분`;
+    case 'intervals':
+      return main.movements.some((item) => item.scales.base.within)
+        ? `${main.workSeconds ?? 30}초 안에 정한 개수 · 남는 시간은 쉬기 · ${main.minutes}분`
+        : `${main.workSeconds ?? 30}초 하고 ${main.restSeconds ?? 30}초 쉬기 · ${main.minutes}분`;
+  }
+}
+
+/** 기본 서킷 날 방식 고르기의 한 줄 — 다른 방식을 고르면 오늘은 견주지 않는다 */
+export function benchmarkPickNote(name: string): string {
+  return `오늘은 ${name}입니다. 다른 방식을 고르면 오늘은 지난번과 견주지 않습니다.`;
 }
 
 /* ── 이름 붙은 기본 서킷 ───────────────────────────── */
@@ -2134,9 +2265,11 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   const longish = layout === 'long' || layout === 'xlong';
   const [mainMin, mainMax] = MAIN_MINUTES[level];
   const benchmark = input.benchmark ?? null;
-  const spec = benchmark ? benchmarkSpec(level, benchmark) : null;
+  // 같은 서킷 다시 하기 — 본 운동은 지난 기록 그대로(새로 짜지 않는다)
+  const retry = input.retry && input.retry.main && Array.isArray(input.retry.main.movements) && input.retry.main.movements.length > 0 ? input.retry : null;
+  const spec = benchmark && !retry ? benchmarkSpec(level, benchmark) : null;
   const advanced = level === 'advanced' || level === 'expert';
-  const longChipper = Boolean(input.longChipper) && advanced && layout === 'long' && !benchmark;
+  const longChipper = Boolean(input.longChipper) && advanced && layout === 'long' && !benchmark && !retry;
   const hard = input.mode === 'hard';
   // 강도 단계 — 기본 서킷(4주마다 견주는 잣대)에는 쓰지 않는다. 빡세게는 기본 서킷에도 쓰고, 견줄 때 그렇다고 말한다
   const step = benchmark ? 0 : clamp(Math.round(input.intensityStep ?? 0), MIN_INTENSITY_STEP, MAX_INTENSITY_STEP);
@@ -2159,14 +2292,18 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   const provisional = strengthPool && strengthLayout ? planStrength(input, strengthPool, strengthLayout, new Set(), zone) : null;
   const strengthPlan = provisional?.minutes ?? 0;
 
-  const wanted = longChipper
-    ? { format: 'forTime' as const, shape: 'chipper' as const }
-    : spec ?? allowedFormat(level, week, input.format ?? circuitFormatsFor(level, week, step)[0]!.format, input.shape ?? 'rounds');
-  const fixed = allowedFormat(level, week, wanted.format, wanted.shape);
+  const wanted = retry
+    ? { format: retry.main.format, shape: retry.main.shape }
+    : longChipper
+      ? { format: 'forTime' as const, shape: 'chipper' as const }
+      : spec ?? allowedFormat(level, week, input.format ?? circuitFormatsFor(level, week, step)[0]!.format, input.shape ?? 'rounds');
+  const fixed = retry ? wanted : allowedFormat(level, week, wanted.format, wanted.shape);
   const format = fixed.format;
   const shape = fixed.shape;
-  // 하고 쉬기 — 단계 · 빡세게로 운동이 길고 쉬기가 짧아진다(기본 서킷은 늘 같은 시간)
-  const timing = format === 'intervals' ? (spec ? intervalTiming(level, week) : intervalTiming(level, week, step, hard)) : null;
+  // 하고 쉬기 — 단계 · 빡세게로 운동이 길고 쉬기가 짧아진다(기본 서킷은 늘 같은 시간, 다시 하기는 지난번 시간)
+  const timing = format !== 'intervals' ? null
+    : retry ? { workSeconds: retry.main.workSeconds ?? 30, restSeconds: retry.main.restSeconds ?? 30 }
+      : spec ? intervalTiming(level, week) : intervalTiming(level, week, step, hard);
 
   // 본 운동 길이 — 기본 서킷은 늘 같은 길이(견줄 수 있게)
   const warmMinutesPlan = Math.ceil(warmBudget / 60);
@@ -2183,18 +2320,20 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   const low = longish ? Math.max(mainMin, 12) : mainMin;
   // 75분의 본 운동은 20분(단계 상한 안) — 길이는 블록을 더해서 채운다
   const top = layout === 'xlong' ? Math.min(mainMax, 20) : mainMax;
-  let minutes = spec
-    ? spec.minutes
-    : longChipper ? clamp(rest, 25, 35) : clamp(rest, low, top);
+  let minutes = retry
+    ? retry.main.minutes
+    : spec
+      ? spec.minutes
+      : longChipper ? clamp(rest, 25, 35) : clamp(rest, low, top);
   const plainMinutes = minutes;
-  if (!spec && !longChipper) {
+  if (!spec && !longChipper && !retry) {
     // 강도 — 단계 +1 · +2는 본 운동 1 · 2분 더, 빡세게는 단계 상한까지(그날 길이 안에서 — 동작 연습 · 75분 두 번째 블록을 조금 줄여서)
     const room = rest + Math.max(0, practicePlan - 2) + (layout === 'xlong' ? secondPlan - 8 : 0);
     if (hard) minutes = Math.max(minutes, Math.min(mainMax, room));
     else if (step > 0) minutes = Math.max(minutes, Math.min(mainMax, minutes + Math.min(2, step), room));
     else if (step < 0) minutes = Math.max(low, minutes - Math.min(2, -step));
   }
-  if (!spec && !longChipper && format === 'emom') {
+  if (!spec && !longChipper && !retry && format === 'emom') {
     // 1분마다는 동작 수의 배수로 — 동작마다 같은 바퀴 수. 단계를 올렸는데 배수로 맞추다 오히려 짧아지면 원래 길이로
     const fit = (value: number) => {
       const n = value >= 12 && value % 4 === 0 ? 4 : 3;
@@ -2209,8 +2348,8 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
 
   const count = longChipper ? 6 : moveCount({ format, shape, minutes });
   const pickInput = { ...input, focus: input.focus ?? 'full', focusMuscles: benchmark ? [] : input.focusMuscles };
-  let picks = pickMovements(pickInput, mainPool, count, mainCardio);
-  if (zone && picks.length < Math.min(3, count)) {
+  let picks = retry ? retryPicks(retry.main) : pickMovements(pickInput, mainPool, count, mainCardio);
+  if (!retry && zone && picks.length < Math.min(3, count)) {
     // 한 구역 동작이 모자라면(케이블 하나뿐인데 아픈 곳이 많다 등) 밖의 동작으로 채운다 — 근력 기계는 그래도 넣지 않는다.
     // 그만큼 바퀴마다 걷는 시간을 더한다(transitionSeconds)
     const noMachines: Pool = { ok: (id) => pool.ok(id) && exerciseById(id)?.equipment !== 'machine', get: pool.get };
@@ -2231,7 +2370,7 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   const factor = (longChipper ? 3 : shape === 'chipper' ? 2.5 : format === 'emom' ? 0.9 : 1) * adapt;
   const cardioFactor = (shape === 'chipper' ? 2 : format === 'emom' ? 0.6 : 1) * adapt;
   const mainShape = { format, shape, workSeconds: timing?.workSeconds, adapt, level };
-  let movements: CircuitMovement[] = picks.map((pick) => {
+  let movements: CircuitMovement[] = retry ? retryMovements(retry.main, mainPool) : picks.map((pick) => {
     const moveFactor = pick.role === 'light' && !pick.cardio ? factor * LIGHT_FACTOR : factor;
     const scales = pick.cardio
       ? cardioScales(pick.cardio, level, cardioFactor, cardio)
@@ -2248,28 +2387,30 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
   });
 
   let ladderStep: number | undefined;
-  if (shape === 'ladder') ladderStep = 2;
+  if (shape === 'ladder') ladderStep = retry?.main.ladderStep ?? 2;
 
   // 빨리 끝내기의 시작과 끝 — 헬스장에서 유산소 기계를 바퀴마다 오가지 않고 시작과 끝에 한 번씩(이틀에 한 번쯤)
-  const machines = zone && !benchmark ? cardio.filter((item) => item.equipmentId) : [];
-  let bookend: CircuitMove | undefined;
+  const machines = zone && !benchmark && !retry ? cardio.filter((item) => item.equipmentId) : [];
+  let bookend: CircuitMove | undefined = retry?.main.bookend ? { ...retry.main.bookend } : undefined;
   if (format === 'forTime' && shape === 'rounds' && machines.length > 0 && seed % 2 === 0) {
     const item = machines[Math.floor(seed / 2) % machines.length]!;
     bookend = cardioMove(item, cardioAmount(item, level, 2 * adapt), BOOKEND_NOTE_KO);
   }
-  // 한 구역 밖 동작이 바퀴 안에 남았으면 한 바퀴에 20초씩 걷는다고 본다
-  const outside = zone ? movements.some((item) => !inCircuitZone(item.scales.base.exerciseId, zone)) : false;
-  const transitionSeconds = outside ? TRANSITION_SECONDS : 0;
+  // 한 구역 밖 동작이 바퀴 안에 남았으면 한 바퀴에 20초씩 걷는다고 본다(다시 하기는 지난번 그대로)
+  const outside = zone && !retry ? movements.some((item) => !inCircuitZone(item.scales.base.exerciseId, zone)) : false;
+  const transitionSeconds = retry ? Math.max(0, retry.main.transitionSeconds ?? 0) : outside ? TRANSITION_SECONDS : 0;
+  const mainAdapt = retry ? retry.main.adapt ?? 1 : adapt;
 
   const draft: CircuitMain = {
     format, shape, minutes, movements, ladderStep, title: '', how: '',
     ...(timing ?? {}),
     ...(bookend ? { bookend } : {}),
     ...(transitionSeconds ? { transitionSeconds } : {}),
-    ...(adapt !== 1 ? { adapt } : {}),
+    ...(mainAdapt !== 1 ? { adapt: mainAdapt } : {}),
   };
   if (format === 'forTime') {
     if (shape === 'chipper') draft.rounds = 1;
+    else if (retry) draft.rounds = retry.main.rounds ?? 3;
     else {
       const each = roundSeconds(movements) + transitionSeconds;
       const bookendSeconds = bookend ? 2 * (bookend.amount * (circuitCardioById(bookend.cardio!)?.secondsPer ?? 1) + TRANSITION_SECONDS) : 0;
@@ -2423,8 +2564,40 @@ function buildOnce(input: CircuitInput, warmCool?: number): CircuitSession {
     notes,
     signature: '',
   };
-  session.signature = signatureOf(session);
+  // 다시 하기는 지난 기록의 열쇠 그대로 — 같은 구성이라 견준다(그때 바꾼 동작이 있으면 견줄 때 그렇다고 말한다)
+  session.signature = retry ? retry.signature : signatureOf(session);
   return session;
+}
+
+/** 다시 하기 — 지난 본 운동의 동작 자리(근력 파트 · 몸 풀기가 같은 동작을 피하고 같은 부위를 데우게) */
+function retryPicks(main: CircuitMain): Picked[] {
+  const out: Picked[] = [];
+  for (const item of main.movements) {
+    const base = item.scales.base;
+    if (base.cardio) {
+      const cardio = circuitCardioById(base.cardio);
+      if (cardio) out.push({ slot: item.slot, cardio });
+      continue;
+    }
+    const exercise = exerciseById(base.exerciseId);
+    if (exercise) out.push({ slot: item.slot, exercise });
+  }
+  return out;
+}
+
+/**
+ * 다시 하기 — 지난 본 운동의 동작 그대로(분량까지). 쉽게 · 어렵게 동작을 오늘 못 하면(아픈 곳 · 기구) 그 칸은 기본 동작으로 둔다.
+ */
+function retryMovements(main: CircuitMain, pool: Pool): CircuitMovement[] {
+  return main.movements.map((item) => {
+    const base = { ...item.scales.base };
+    const keep = (move: CircuitMove) => (move.cardio || pool.ok(move.exerciseId) ? { ...move } : { ...base });
+    return {
+      slot: item.slot,
+      scales: { easy: keep(item.scales.easy ?? base), base, hard: keep(item.scales.hard ?? base) },
+      ...(item.factor !== undefined ? { factor: item.factor } : {}),
+    };
+  });
 }
 
 /** 빨리 끝내기 시작과 끝 덧붙임 */
@@ -2469,8 +2642,8 @@ function shapeScales(input: Record<CircuitScale, CircuitMove>, slot: CircuitSlot
 }
 
 /**
- * 오늘 근력 운동 대신 — 같은 부위를 쓰는 비슷한 길이의 서킷. 방식은 날마다 돌고, 고르면 그것으로.
- * "다른 방식으로 바꾸기"(turn)를 누르면 방식과 함께 동작도 한 번 돈다(같은 동작만 계속 나오지 않게).
+ * 오늘 근력 운동 대신 — 같은 부위를 쓰는 비슷한 길이의 서킷. 방식은 날마다 돌고, 고르면(format · shape — 카드의 "방식 고르기")
+ * 그것으로. turn을 주면 방식과 함께 동작도 한 번 돈다(같은 동작만 계속 나오지 않게 — 앱은 지금 0만 쓴다).
  * 오늘 부위(focusMuscles · focusWeights)를 주면 근력 파트가 그 부위 동작이고, 본 운동은 그 부위 동작 1~2개로 시작해
  * 숨차기 · 몸통 · 다른 부위 가볍게로 채운다(circuitFocusAreas · focusSlots). 다음 운동 날 부위(avoidMuscles)는 가볍게도 피한다.
  */
@@ -2978,24 +3151,19 @@ export function circuitBlockLines(result: CircuitResult): { label: string; text:
   return out;
 }
 
-function clockText(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
-
-/** 기록 한 줄 — "7바퀴 + 12회" · "12:34" · "12분 끝까지" */
+/** 기록 한 줄 — "7바퀴 + 12개" · "12분 34초" · "12분 끝까지"(결과 화면의 큰 숫자와 같은 말 — circuitScoreText) */
 export function circuitResultText(result: Pick<CircuitResult, 'format' | 'rounds' | 'extraReps' | 'seconds' | 'capped' | 'completed' | 'stoppedAtSecond' | 'minutes'> & Partial<Pick<CircuitResult, 'strengthOnly' | 'strength'>>): string {
   if (result.strengthOnly) {
     const sets = (result.strength ?? []).reduce((sum, lift) => sum + lift.sets.length, 0);
     return `근력 파트만 · ${sets}세트`;
   }
-  const rounds = (r: number | undefined, extra: number | undefined) => `${r ?? 0}바퀴${extra ? ` + ${extra}회` : ''}`;
+  const rounds = (r: number | undefined, extra: number | undefined) => roundsText(r, extra);
   const stoppedAt = result.stoppedAtSecond === undefined ? '' : `${Math.max(1, Math.floor(result.stoppedAtSecond / 60))}분에서 멈춤`;
   if (result.format === 'amrap') return rounds(result.rounds, result.extraReps) + (stoppedAt ? ` · ${stoppedAt}` : '');
   if (result.format === 'forTime') {
     if (stoppedAt) return `${rounds(result.rounds, result.extraReps)} · ${stoppedAt}`;
-    if (result.capped) return `제한 ${clockText(result.minutes * 60)} · ${rounds(result.rounds, result.extraReps)}`;
-    return clockText(result.seconds ?? 0);
+    if (result.capped) return `제한 ${result.minutes}분 · ${rounds(result.rounds, result.extraReps)}`;
+    return minutesSecondsText(result.seconds ?? 0);
   }
   if (result.completed === false) return stoppedAt || '1분에서 멈춤';
   return `${result.minutes}분 끝까지`;
@@ -3074,6 +3242,179 @@ export function benchmarkHistory(history: readonly CircuitResult[], number: numb
   return history
     .filter((item) => item.benchmark === number && !item.strengthOnly)
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+/* ── 기록 숫자 · 견주는 한 줄 ─────────────────────────
+   시간 안에 최대한은 바퀴 수, 빨리 끝내기는 걸린 시간이 그날의 기록이다. 결과 화면에 크게("7바퀴 + 5개" · "12분 40초"),
+   같은 구성 · 같은 그날 강도의 지난 기록이 있으면 한 줄로 견준다("지난번보다 1바퀴 더" · "48초 빨라졌습니다"). */
+
+/** 분 · 초 — "12분 40초" · "48초" · "13분" */
+export function minutesSecondsText(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  if (m === 0) return `${r}초`;
+  return r === 0 ? `${m}분` : `${m}분 ${r}초`;
+}
+
+/** 바퀴 · 개 — "7바퀴 + 5개" · "7바퀴" */
+function roundsText(rounds: number | undefined, extra: number | undefined): string {
+  return `${rounds ?? 0}바퀴${extra ? ` + ${extra}개` : ''}`;
+}
+
+/**
+ * 결과 화면의 큰 숫자 — 시간 안에 최대한은 "7바퀴 + 5개", 빨리 끝내기는 "12분 40초"(제한 시간에 닿았으면 그때까지 한
+ * "2바퀴 + 5개"). 1분마다 · 하고 쉬기 · 근력 파트만 한 날은 기록 숫자가 없다(null).
+ */
+export function circuitScoreText(result: Pick<CircuitResult, 'format' | 'rounds' | 'extraReps' | 'seconds' | 'capped'> & Partial<Pick<CircuitResult, 'strengthOnly'>>): string | null {
+  if (result.strengthOnly) return null;
+  if (result.format === 'amrap') return roundsText(result.rounds, result.extraReps);
+  if (result.format === 'forTime') return result.capped ? roundsText(result.rounds, result.extraReps) : minutesSecondsText(result.seconds ?? 0);
+  return null;
+}
+
+/**
+ * 같은 구성의 지난 기록과 견주는 한 줄 — "지난번보다 1바퀴 더" · "지난번보다 3개 덜" · "48초 빨라졌습니다" · "12초 느려졌습니다" ·
+ * "이번에는 제한 시간 안에 끝냈습니다" · "지난번과 같습니다". 기록 숫자가 없는 방식이면 null. previous는 compareCircuit이 고른 것.
+ */
+export function circuitScoreDelta(current: CircuitResult, previous: CircuitResult | undefined): string | null {
+  if (!previous || current.strengthOnly || previous.strengthOnly || current.format !== previous.format) return null;
+  const byRounds = (a: CircuitResult, b: CircuitResult): string => {
+    const rounds = (a.rounds ?? 0) - (b.rounds ?? 0);
+    if (rounds !== 0) return `지난번보다 ${Math.abs(rounds)}바퀴 ${rounds > 0 ? '더' : '덜'}`;
+    const reps = (a.extraReps ?? 0) - (b.extraReps ?? 0);
+    if (reps !== 0) return `지난번보다 ${Math.abs(reps)}개 ${reps > 0 ? '더' : '덜'}`;
+    return '지난번과 같습니다';
+  };
+  if (current.format === 'amrap') return byRounds(current, previous);
+  if (current.format !== 'forTime') return null;
+  if (current.capped && previous.capped) return byRounds(current, previous);
+  if (!current.capped && previous.capped) return '이번에는 제한 시간 안에 끝냈습니다';
+  if (current.capped && !previous.capped) return '지난번에는 제한 시간 안에 끝냈습니다';
+  const diff = (previous.seconds ?? 0) - (current.seconds ?? 0);
+  if (diff === 0) return '지난번과 같습니다';
+  return `${minutesSecondsText(Math.abs(diff))} ${diff > 0 ? '빨라졌습니다' : '느려졌습니다'}`;
+}
+
+/** 둘 중 더 나은 기록인가 — 빨리 끝내기는 작을수록, 나머지는 클수록 */
+function beats(a: CircuitResult, b: CircuitResult): boolean {
+  return a.format === 'forTime' ? scoreOf(a) < scoreOf(b) : scoreOf(a) > scoreOf(b);
+}
+
+export interface CircuitRecordBook {
+  /** 기본 서킷마다 — 지난번 · 같은 구성(같은 그날 강도) 중 가장 좋은 것 · 한 번 수 */
+  benchmarks: { number: 1 | 2 | 3; last: CircuitResult; best: CircuitResult; count: number }[];
+  /** 최근 기록이 남는 서킷(시간 안에 최대한 · 빨리 끝내기, 기본 서킷 빼고) — 최근 것부터 */
+  recent: CircuitResult[];
+}
+
+/**
+ * 서킷 기록 한 곳 — 기본 서킷 1 · 2 · 3의 지난번과 최고, 최근 바퀴 수 · 걸린 시간 기록. 최고는 지난번과 같은 구성 ·
+ * 같은 그날 강도끼리만 고른다(동작이 다르면 숫자를 견줘도 거짓말이다).
+ */
+export function circuitRecordBook(history: readonly CircuitResult[], recentLimit = 5): CircuitRecordBook {
+  const benchmarks: CircuitRecordBook['benchmarks'] = [];
+  for (const number of [1, 2, 3] as const) {
+    const list = benchmarkHistory(history, number);
+    if (list.length === 0) continue;
+    const last = list[0]!;
+    const mode = circuitResultMode(last);
+    const best = list
+      .filter((item) => item.signature === last.signature && circuitResultMode(item) === mode)
+      .reduce((top, item) => (beats(item, top) ? item : top), last);
+    benchmarks.push({ number, last, best, count: list.length });
+  }
+  const recent = history
+    .filter((item) => !item.benchmark && !item.strengthOnly && (item.format === 'amrap' || item.format === 'forTime'))
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+    .slice(0, Math.max(0, recentLimit));
+  return { benchmarks, recent };
+}
+
+/* ── 같은 서킷 다시 하기(다시 도전) ─────────────────────
+   시간 안에 최대한 · 빨리 끝내기를 한 뒤 다른 날 같은 본 운동을 그대로 다시 해서 숫자를 견준다. 기록(CircuitResult)만으로는
+   본 운동을 되살릴 수 없어(동작 한 줄 글뿐이다) 마친 서킷의 본 운동을 이 폰에 따로 남긴다(앱의 circuitSpecs — 서버 설정
+   묶음에 싣지 않는다). 남긴 것이 있는 기록에만 "같은 서킷 다시 하기"가 뜬다. */
+
+export interface CircuitRetrySpec extends CircuitRetry {
+  /** 기본 서킷이면 그 번호 — 다시 해도 같은 기본 서킷 기록으로 남는다 */
+  benchmark: 1 | 2 | 3 | null;
+  /** 그때 고른 길이(30 · 45 · 60 · 75분) */
+  length?: CircuitLength;
+  /** 그날 강도 — 빡세게로 했으면 오늘도 빡세게를 고를 수 있을 때만 다시 한다 */
+  mode: CircuitMode;
+  /** 그때 강도 단계(근력 파트 · 뒤 블록의 분량) */
+  step: number;
+}
+
+/** 마친 서킷에서 다시 하기에 남길 것 — 시간 안에 최대한 · 빨리 끝내기(근력 파트만 한 날 빼고)만. 아니면 null */
+export function circuitRetrySpec(session: Pick<CircuitSession, 'main' | 'benchmark' | 'length' | 'mode' | 'intensityStep'>, result: Pick<CircuitResult, 'format' | 'signature' | 'strengthOnly'>): CircuitRetrySpec | null {
+  if (result.strengthOnly || (result.format !== 'amrap' && result.format !== 'forTime')) return null;
+  if (!session.main || session.main.format !== result.format || !session.main.movements.length) return null;
+  return {
+    main: JSON.parse(JSON.stringify(session.main)) as CircuitMain,
+    signature: result.signature,
+    benchmark: session.benchmark ?? null,
+    ...(session.length ? { length: session.length } : {}),
+    mode: circuitModeOf(session.mode),
+    step: Math.round(session.intensityStep ?? 0),
+  };
+}
+
+const MOVE_UNITS: readonly string[] = ['reps', 'seconds', 'meters', 'calories', 'minutes'];
+const SLOTS: readonly string[] = ['squat', 'lunge', 'hinge', 'push', 'press', 'pull', 'core', 'engine'];
+
+function readMove(raw: unknown): CircuitMove | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const move = raw as Record<string, unknown>;
+  if (typeof move.exerciseId !== 'string' || typeof move.name !== 'string' || typeof move.display !== 'string') return null;
+  if (typeof move.amount !== 'number' || !Number.isFinite(move.amount) || move.amount < 0 || move.amount > 10000) return null;
+  if (!MOVE_UNITS.includes(move.unit as string)) return null;
+  if (move.cardio !== undefined && !circuitCardioById(String(move.cardio))) return null;
+  if (!move.cardio && !exerciseById(move.exerciseId)) return null;
+  return move as unknown as CircuitMove;
+}
+
+/** 이 폰에 남긴 다시 하기를 믿을 수 있는 모양으로 읽는다 — 틀리면 null(그 기록에는 다시 하기가 뜨지 않는다) */
+export function readCircuitRetrySpec(value: unknown): CircuitRetrySpec | null {
+  if (!value || typeof value !== 'object') return null;
+  const spec = value as Record<string, unknown>;
+  const main = spec.main as Record<string, unknown> | undefined;
+  if (!main || typeof main !== 'object' || typeof spec.signature !== 'string') return null;
+  if (main.format !== 'amrap' && main.format !== 'forTime') return null;
+  if (!['rounds', 'ladder', 'chipper'].includes(main.shape as string)) return null;
+  if (typeof main.minutes !== 'number' || !(main.minutes > 0) || main.minutes > 120) return null;
+  if (!Array.isArray(main.movements) || main.movements.length === 0 || main.movements.length > 12) return null;
+  for (const raw of main.movements) {
+    const item = raw as Record<string, unknown> | null;
+    const scales = item && (item.scales as Record<string, unknown> | undefined);
+    if (!item || !SLOTS.includes(item.slot as string) || !scales || !readMove(scales.base)) return null;
+    if ((scales.easy !== undefined && !readMove(scales.easy)) || (scales.hard !== undefined && !readMove(scales.hard))) return null;
+  }
+  if (main.bookend !== undefined && !readMove(main.bookend)) return null;
+  const benchmark = spec.benchmark === 1 || spec.benchmark === 2 || spec.benchmark === 3 ? spec.benchmark : null;
+  return {
+    main: main as unknown as CircuitMain,
+    signature: spec.signature,
+    benchmark,
+    ...(CIRCUIT_LENGTHS.includes(spec.length as CircuitLength) ? { length: spec.length as CircuitLength } : {}),
+    mode: circuitModeOf(spec.mode),
+    step: typeof spec.step === 'number' && Number.isFinite(spec.step) ? clamp(Math.round(spec.step), MIN_INTENSITY_STEP, MAX_INTENSITY_STEP) : 0,
+  };
+}
+
+/**
+ * 오늘 그 본 운동을 그대로 할 수 있는가 — 단계 규칙이 그 방식을 허락하고, 동작마다 오늘 기구 · 아픈 곳 · 단계로 할 수 있고
+ * (유산소 동작은 그 기구가 있고), 풀업은 할 수 있다고 보였을 때. 아니면 다시 하기를 내놓지 않는다.
+ */
+export function circuitRetryOk(input: CircuitInput, main: CircuitMain): boolean {
+  if (!main || !Array.isArray(main.movements) || main.movements.length === 0) return false;
+  const fixed = allowedFormat(input.level, Math.max(0, Math.trunc(input.weekIndex ?? 0)), main.format, main.shape);
+  if (fixed.format !== main.format || fixed.shape !== main.shape) return false;
+  const pool = poolFor(input);
+  const cardio = new Set<string>(circuitCardioOptions(input).map((item) => item.id));
+  const moves = [...main.movements.map((item) => item.scales?.base), ...(main.bookend ? [main.bookend] : [])];
+  return moves.every((move) => Boolean(move) && (move!.cardio ? cardio.has(move!.cardio) : pool.ok(move!.exerciseId)));
 }
 
 /** 저장소에서 읽은 기록이 모양이 맞는가 — 백업 · 동기화로 들어온 것을 믿지 않는다. */
@@ -3338,7 +3679,7 @@ const GEAR_NAMES_KO: Readonly<Record<string, string>> = {
 };
 
 /** 준비물 차례 — 카드의 준비물 줄과 같은 차례로 먼저 */
-const GEAR_KIT_ORDER: readonly string[] = ['dumbbells', 'kettlebells', 'bench-flat', 'bench-incline', 'cable-station', 'resistance-bands', 'ab-wheel'];
+const GEAR_KIT_ORDER: readonly string[] = ['dumbbells', 'kettlebells', 'bench-flat', 'bench-incline', 'cable-station', 'resistance-bands', 'ab-wheel', 'pull-up-bar'];
 
 export function circuitGearName(id: string): string {
   return GEAR_NAMES_KO[id] ?? equipmentItem(id)?.name ?? id;

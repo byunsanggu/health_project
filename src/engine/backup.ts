@@ -128,6 +128,8 @@ function readParts(raw: unknown): WorkoutPart[] {
     if (isNumber(item.startedAt, 0, 1e14)) part.startedAt = item.startedAt;
     if (isNumber(item.endedAt, 0, 1e14)) part.endedAt = item.endedAt;
     if (isText(item.name, 120)) part.name = item.name;
+    // 보충 운동(다른 날 고르기) — 차례 · 약속에 세지 않는다
+    if (item.extra === true && item.kind === 'strength' && item.part === 2) part.extra = true;
     out.push(part);
   }
   return out.sort((a, b) => a.part - b.part);

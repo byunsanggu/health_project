@@ -28,13 +28,13 @@ export function hasWorkout(session: Pick<SessionLog, 'sets' | 'circuit'>): boole
 
 /**
  * 그날 운동 몇 번으로 세는가 — 0 · 1 · 2. 하루 두 번 운동한 날(dayParts.ts)은 두 번째가 근력(프로그램 다음 날을
- * 미리 한 것)이고 첫 번째도 운동한 것일 때만 2다. 두 번째가 서킷 · 유산소면 이미 센 날을 또 세지 않는다.
- * 한 주 약속 · 시즌 점수 · 프로그램 차례가 같은 셈을 쓴다. 칸이 없는 예전 기록은 hasWorkout 그대로(0 · 1).
+ * 미리 한 것)이고 첫 번째도 운동한 것일 때만 2다. 두 번째가 서킷 · 유산소 · 보충 운동(다른 날 고르기, extra)이면 이미 센 날을
+ * 또 세지 않는다. 한 주 약속 · 시즌 점수 · 프로그램 차례가 같은 셈을 쓴다. 칸이 없는 예전 기록은 hasWorkout 그대로(0 · 1).
  */
 export function workoutCount(session: Pick<SessionLog, 'sets' | 'circuit' | 'parts'>): number {
   if (!hasWorkout(session)) return 0;
   const second = (session.parts ?? []).find((part) => part && part.part === 2);
-  if (!second || second.kind !== 'strength') return 1;
+  if (!second || second.kind !== 'strength' || second.extra === true) return 1;
   const sets = session.sets ?? [];
   const circuits = Array.isArray(session.circuit) ? session.circuit : [];
   const firstCounted = hasWorkout({

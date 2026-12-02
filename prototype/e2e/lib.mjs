@@ -453,3 +453,26 @@ export async function ptDetail(page) {
 export function focusText(page, selector) {
   return page.evaluate((sel) => document.querySelector('#focus ' + sel)?.textContent || '', selector);
 }
+
+/**
+ * 서킷 카드의 "방식 고르기" — 시트에서 이름이 name으로 시작하는 줄을 고른다(하고 쉬기 · 시간 안에 최대한 · 빨리 끝내기 · 1분마다 ·
+ * 한 바퀴마다 늘리기 · 긴 목록 한 번에). 이미 지금 것이면 시트만 닫는다. 카드의 방식 줄을 돌려준다.
+ */
+export async function pickCircuitFormat(page, name) {
+  await page.locator('.circuit-card .circuit-pick-open').click();
+  const sheet = page.locator('dialog[open] .circuit-pick-list');
+  await sheet.waitFor();
+  const rows = sheet.locator('button.circuit-pick-row');
+  const count = await rows.count();
+  let target = null;
+  for (let at = 0; at < count; at += 1) {
+    const label = ((await rows.nth(at).locator('.name').textContent()) || '').replace('지금', '').trim();
+    if (label.startsWith(name)) { target = rows.nth(at); break; }
+  }
+  if (!target) throw new Error('방식 고르기에 ' + name + ' 줄이 없습니다');
+  if (await target.getAttribute('aria-current') === 'true') await page.locator('dialog[open] .modal-close').first().click();
+  else await target.click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.locator('.circuit-card').waitFor();
+  return ((await page.locator('.circuit-format').textContent()) || '').trim();
+}

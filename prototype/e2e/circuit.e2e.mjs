@@ -4,7 +4,7 @@
 //   1분마다: 분이 바뀌면 화면이 저절로 다음 동작으로 넘어가고 코치가 다음 동작을 말한다.
 //   본 운동 앞에는 동작 연습(오늘 동작을 쉽게 한 번씩) — 건너뛸 수 있다. 카드에 속도 한 줄, 본 운동 시작에 속도 자막.
 //   360×640 · 390×844에서 가로로 밀리지 않는다.
-import { check, onboard, setVisible, tab } from './lib.mjs';
+import { check, onboard, pickCircuitFormat, setVisible, tab } from './lib.mjs';
 
 const DAY = 24 * 3600 * 1000;
 const START = Date.parse('2026-11-24T18:00:00+09:00'); // 화요일
@@ -21,14 +21,11 @@ async function noSideScroll(page, label) {
   check(over.length === 0, label + ': 가로로 밀립니다 ' + over.join(', '));
 }
 
-/** 서킷 카드의 방식이 원하는 것이 될 때까지 "다른 방식으로 바꾸기" */
+/** 서킷 카드의 "방식 고르기"로 원하는 방식을 고른다 — 카드의 방식 줄을 돌려준다 */
 async function pickFormat(page, prefix) {
-  for (let guard = 0; guard < 8; guard += 1) {
-    const now = (await page.locator('.circuit-format').textContent()).trim();
-    if (now.startsWith(prefix)) return now;
-    await page.locator('.circuit-turn').click();
-  }
-  throw new Error(prefix + ' 방식이 나오지 않습니다');
+  const now = await pickCircuitFormat(page, prefix);
+  if (!now.startsWith(prefix)) throw new Error(prefix + ' 방식이 나오지 않습니다: ' + now);
+  return now;
 }
 
 /** 몸 풀기를 건너뛰고 본 운동 바로 시작까지 — 45 · 60분이면 근력 파트도, 자리 만들기(다 모았어요) · 동작 연습도 건너뛴다 */
@@ -142,7 +139,7 @@ export default async function ({ page, url, shot }) {
   await page.locator('.circuit-skip').click();
   await page.waitForSelector('dialog[open] .circuit-result-score');
   const score = (await page.locator('dialog[open] .circuit-result-score').textContent()).trim();
-  check(score === '2바퀴 + 2회', '결과가 맞지 않습니다: ' + score);
+  check(score === '2바퀴 + 2개', '결과가 맞지 않습니다: ' + score);
   check((await page.locator('dialog[open] .summary-hero-title').textContent()).includes('서킷'), '결과 화면 제목이 없습니다');
   await shot('5b-result');
   await page.locator('dialog[open] .circuit-result-close').click();

@@ -339,7 +339,7 @@ describe('서킷 — 강도', () => {
     assert.equal(result.scales[first], 'easy');
     assert.ok(Object.values(result.scales).filter((scale) => scale === 'base').length >= 2);
     assert.equal(result.moves[0], `${session.main.movements[0]!.scales.easy.name} ${session.main.movements[0]!.scales.easy.display}`);
-    assert.equal(circuitResultText(result), '7바퀴 + 12회');
+    assert.equal(circuitResultText(result), '7바퀴 + 12개');
     assert.ok(isCircuitResult(result));
   });
 });
@@ -376,7 +376,7 @@ describe('서킷 — 기본 서킷', () => {
     const now = recordCircuit(session, { rounds: 7, extraReps: 12 }, {}, 'b');
     const comparison = compareCircuit(now, [before]);
     assert.equal(comparison.trend, 'better');
-    assert.match(comparison.text, /지난번 6바퀴 \+ 4회 → 오늘 7바퀴 \+ 12회/);
+    assert.match(comparison.text, /지난번 6바퀴 \+ 4개 → 오늘 7바퀴 \+ 12개/);
     const easier = recordCircuit(session, { rounds: 7 }, { [first]: 'easy' }, 'c');
     assert.equal(compareCircuit(easier, [before]).scaleChanged, true);
     assert.match(compareCircuit(easier, [before]).text, /강도/);
@@ -388,7 +388,7 @@ describe('서킷 — 기본 서킷', () => {
   it('중간에 그만두면 그만둔 자리까지 기록한다', () => {
     const amrap = buildCircuit({ level: 'intermediate', date: DATE, format: 'amrap', minutes: 30 });
     const stoppedAmrap = recordCircuit(amrap, { rounds: 3, extraReps: 4, stoppedAtSecond: 420 }, {}, 'a');
-    assert.equal(circuitResultText(stoppedAmrap), '3바퀴 + 4회 · 7분에서 멈춤');
+    assert.equal(circuitResultText(stoppedAmrap), '3바퀴 + 4개 · 7분에서 멈춤');
     const emom = buildCircuit({ level: 'intermediate', date: DATE, format: 'emom', minutes: 30 });
     const stoppedEmom = recordCircuit(emom, { stoppedAtSecond: 125 }, {}, 'e');
     assert.equal(stoppedEmom.completed, false);
@@ -406,7 +406,7 @@ describe('서킷 — 기본 서킷', () => {
     const slow = recordCircuit({ ...session, date: '2026-10-31' }, { seconds: 800 }, {}, 's');
     const fast = recordCircuit(session, { seconds: 754 }, {}, 'f');
     assert.equal(compareCircuit(fast, [slow]).trend, 'better');
-    assert.equal(circuitResultText(fast), '12:34');
+    assert.equal(circuitResultText(fast), '12분 34초');
     const capped = recordCircuit(session, { seconds: 99999, rounds: 2, extraReps: 5 }, {}, 'c');
     assert.equal(capped.capped, true);
     assert.equal(compareCircuit(capped, [slow]).trend, 'worse');
@@ -825,7 +825,7 @@ describe('서킷 — 길이(30 · 45 · 60분) · 근력 파트 · 유산소', (
     // 동작 연습은 근력 파트와 본 운동 사이 — 했는지만 남는다
     assert.deepEqual(lines.map((line) => line.label), ['근력 파트', '동작 연습', '본 운동', session.extra!.title]);
     assert.equal(lines[1]!.text, `${session.practice!.minutes}분 · 끝까지`);
-    assert.match(lines[2]!.text, /6바퀴 \+ 3회/);
+    assert.match(lines[2]!.text, /6바퀴 \+ 3개/);
     assert.match(lines[3]!.text, /끝까지/);
     // 근력 파트만 하고 그만뒀다 — 운동한 날이지만 견주는 기록에서는 빠진다
     const only = recordCircuit(session, {}, {}, 'only', { strength, strengthOnly: true });

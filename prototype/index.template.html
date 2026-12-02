@@ -2540,6 +2540,22 @@ button.set-unit { padding: 2px 2px; border: 0; background: none; color: inherit;
 .second-row.second-off:hover { background: var(--surface); }
 .second-row.second-off .name { color: var(--muted); }
 .second-row .second-why { font-size: 13px; line-height: 1.5; color: var(--ink); }
+/* 겹칠 때 한 줄 — 막지 않고 알린다(오전에 한 부위와 겹칩니다 · 회복이 덜 돼 무게가 덜 나올 수 있습니다) */
+.second-row .second-caution, .start-dock .second-caution { display: block; font-size: 13px; line-height: 1.5; color: var(--zone-hard); }
+.start-dock .second-caution { margin: 2px 4px 0; text-align: center; }
+/* 다른 날 고르기 — 시트 안에서 펼친다 */
+.second-other { border-top: 1px solid var(--line-soft); }
+.second-other-head { list-style: none; border-top: 0; }
+.second-other-head::-webkit-details-marker { display: none; }
+.second-other-head::marker { content: ''; }
+.second-other-caret { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); }
+.second-other[open] .second-other-caret { transform: rotate(45deg); }
+.second-other-list .second-row { padding-left: 26px; }
+.second-other-list .second-row:first-child { border-top: 1px solid var(--line-soft); }
+.second-other-none { margin: 4px 14px 10px; }
+.second-other-note { margin: 0 0 10px; }
+.second-other-list.summary-list .second-row { padding-left: 14px; }
+.second-other-list.summary-list .second-row:first-child { border-top: 0; }
 .second-first { margin: 0 0 10px; }
 .second-kicker { margin: 0 0 2px; font-size: 12.5px; font-weight: 600; color: var(--accent); }
 .start-dock .second-why { margin: 8px 4px 0; text-align: center; }
@@ -3148,7 +3164,6 @@ button.focus-progress:active { background: var(--surface-2); }
 .circuit-move-amount { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .circuit-done-line { font-size: 16px; }
 .circuit-done-line b { color: var(--accent); }
-.circuit-card .circuit-turn { justify-self: start; display: inline-flex; align-items: center; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--accent); font-size: 15px; text-decoration: underline; text-underline-offset: 3px; }
 .circuit-top { grid-template-columns: auto minmax(0, 1fr) auto; }
 .circuit-top-name { font-size: 15px; font-weight: 700; white-space: nowrap; }
 .circuit-top-format { font-size: 13px; font-weight: 600; color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3181,6 +3196,43 @@ button.focus-progress:active { background: var(--surface-2); }
 .circuit-style-hint { margin: 6px 0 0; }
 .circuit-style-row { margin-top: 6px; }
 .circuit-result-score { font-size: 1.15em; }
+/* 서킷 기록 숫자 — 시간 안에 최대한 · 빨리 끝내기의 그날 숫자를 크게, 무엇으로 쟀는지 한 줄, 지난번과 견준 한 줄 */
+.circuit-result-big { margin: 4px 0 0; line-height: 1.1; }
+.circuit-result-big .circuit-result-score { font-size: 34px; font-size: clamp(28px, 9vw, 38px); font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.circuit-result-what { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.circuit-delta { flex-direction: column; align-items: flex-start; gap: 2px; }
+.circuit-delta .circuit-delta-line { font-size: 17px; font-weight: 700; color: var(--accent); }
+.circuit-delta .circuit-delta-was { font-size: 13px; color: var(--muted); }
+.circuit-retry { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 0 4px; width: 100%; min-height: 48px; margin: 4px 0 0; color: var(--accent); border-color: var(--accent); }
+.circuit-retry b { font-weight: 600; }
+.circuit-retry-sub { font-size: 13px; color: var(--muted); }
+.circuit-retry-why { margin: 2px 0 0; }
+.circuit-retry-note { font-size: 15px; }
+.circuit-retry-note b { color: var(--accent); }
+/* 기록 탭 서킷 기록 — 기본 서킷마다 최고 · 지난번, 최근 기록. 줄을 누르면 결과(다시 하기) */
+.circuit-bench-card .sheet-body { padding-top: 4px; padding-bottom: 4px; }
+.circuit-record-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; width: 100%; min-height: 56px; padding: 8px 0; border: 0; border-top: 1px solid var(--line-soft); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.circuit-record-row:first-child, .circuit-record-label + .circuit-record-row { border-top: 0; }
+.circuit-record-main { display: grid; gap: 2px; min-width: 0; }
+.circuit-record-name { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.circuit-record-recent .circuit-record-name { color: var(--accent); font-variant-numeric: tabular-nums; }
+.circuit-record-what { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.circuit-record-score { display: grid; gap: 2px; justify-items: end; text-align: right; }
+.circuit-record-best { font-size: 14px; font-weight: 700; color: var(--accent); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.circuit-record-last { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.circuit-record-date { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.circuit-record-row .detail { font-size: 15px; color: var(--muted); }
+.circuit-record-label { margin: 8px 0 0; }
+/* 방식 고르기 — 카드의 조용한 글자 링크, 시트의 줄(지금 것에 표시 · 막힌 방식은 흐린 줄) */
+.circuit-card .circuit-pick-open { justify-self: start; display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-height: 44px; margin: 0; padding: 0 2px; border: 0; background: none; color: var(--accent); font-size: 15px; cursor: pointer; }
+.circuit-pick-open > span:first-child { text-decoration: underline; text-underline-offset: 3px; }
+.circuit-pick-open .circuit-pick-now { color: var(--muted); font-size: 13px; }
+.circuit-pick-row.current { background: var(--accent-soft); }
+.circuit-pick-row.current:hover { background: var(--accent-soft); }
+.circuit-pick-tag { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; line-height: 18px; vertical-align: 1px; }
+.circuit-pick-line { color: var(--ink); }
+.circuit-pick-bench-note { margin: 0 0 10px; }
+.circuit-pick-foot { margin: 10px 0 0; }
 .summary-foot.single { grid-template-columns: 1fr; }
 .circuit-auto-hint { font-size: 14px; }
 /* 서킷 길이(30 · 45 · 60 · 75분) · 강도(기본 · 빡세게) · 블록 */

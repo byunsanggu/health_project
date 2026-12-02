@@ -138,6 +138,11 @@ export interface WorkoutPart {
   endedAt?: number;
   /** 근력이면 프로그램 날 이름("상체 A"), 서킷이면 서킷 이름 */
   name?: string;
+  /**
+   * 보충 운동(다른 날 고르기) — 두 번째 운동으로 프로그램의 다른 날을 가볍게 한 것. 차례를 넘기지 않고 한 주 약속 · 시즌에도
+   * 세지 않는다(streak.ts workoutCount). 세트는 진짜 세트다(한 주 세트 · 다음 무게가 읽는다). 없으면 보통 운동이다
+   */
+  extra?: boolean;
 }
 
 /**

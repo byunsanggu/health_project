@@ -4,7 +4,7 @@
 //   되살린다. 자리 만들기에도 같은 링크 — 본 운동 전이라 그 자리에서 다시 짜고 새 준비물로 자리 만들기를 잇는다.
 //   하고 쉬기는 근력 · 맨몸 동작을 "12개 · 20초 안에"처럼 개수로(플랭크 · 유산소는 그대로 시간), 말도 "… 12개".
 //   360×640 · 390×844에서 가로로 밀리지 않는다.
-import { check, gymTab, onboard, tab, walkWizard } from './lib.mjs';
+import { check, gymTab, onboard, pickCircuitFormat, tab, walkWizard } from './lib.mjs';
 
 const START = Date.parse('2026-11-23T18:00:00+09:00'); // 월요일 — 서킷 위주의 서킷 날
 
@@ -77,17 +77,18 @@ export default async function ({ page, url, shot }) {
   if (!(await page.locator('.circuit-card').count())) await page.locator('.circuit-swap-link').click();
   await page.locator('.circuit-card').waitFor();
 
-  // 1) 카드 — 준비물 줄 바로 밑 조용한 링크. 케틀벨을 쓰는 서킷이 나올 때까지 방식을 돌린다(없으면 목록 첫 기구로)
+  // 1) 카드 — 준비물 줄 바로 밑 조용한 링크. 케틀벨을 쓰는 서킷이 나올 때까지 방식을 골라 본다(없으면 목록 첫 기구로)
   check((await text(page, '.circuit-gear-link')) === '없는 기구가 있어요', '카드에 "없는 기구가 있어요"가 없습니다');
   check(await page.evaluate(() => document.querySelector('.circuit-kit').nextElementSibling?.classList.contains('circuit-gear-link')), '링크가 준비물 줄 바로 밑이 아닙니다');
   let dropFirst = null;
-  for (let guard = 0; guard < 12 && !dropFirst; guard += 1) {
+  const formats = ['하고 쉬기', '시간 안에 최대한', '빨리 끝내기', '1분마다', '한 바퀴마다 늘리기', '긴 목록 한 번에'];
+  for (let guard = 0; guard <= formats.length && !dropFirst; guard += 1) {
     await page.locator('.circuit-gear-link').click();
     await page.locator('dialog[open] .circuit-gear-list').waitFor();
     if (await page.locator('dialog[open] .circuit-gear-toggle[data-gear="kettlebells"]').count()) dropFirst = 'kettlebells';
     await page.locator('dialog[open] .circuit-gear-cancel').click();
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
-    if (!dropFirst) await page.locator('.circuit-turn').click();
+    if (!dropFirst && guard < formats.length) await pickCircuitFormat(page, formats[guard]);
   }
   const kitBefore = await text(page, '.circuit-kit');
   await page.evaluate(() => document.querySelector('.circuit-kit').scrollIntoView({ block: 'center' }));
@@ -177,7 +178,7 @@ export default async function ({ page, url, shot }) {
 
   // 5) 하고 쉬기 — 근력 · 맨몸 동작은 "N개 · 20초 안에"(플랭크 · 유산소는 시간), 말도 개수로
   await page.locator('.circuit-card').waitFor();
-  for (let guard = 0; guard < 12 && !(await text(page, '.circuit-format')).startsWith('하고 쉬기'); guard += 1) await page.locator('.circuit-turn').click();
+  await pickCircuitFormat(page, '하고 쉬기');
   check((await text(page, '.circuit-format')).startsWith('하고 쉬기'), '하고 쉬기가 나오지 않습니다');
   const work = Number((await text(page, '.circuit-main-label')).match(/(\d+)초씩/)[1]);
   const amounts = (await page.locator('.circuit-card .circuit-moves:not(.circuit-lifts):not(.circuit-extra-moves):not(.circuit-finisher-moves):not(.circuit-bookend) .circuit-move-amount').allTextContents()).map((line) => line.trim());

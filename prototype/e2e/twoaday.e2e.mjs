@@ -2,9 +2,11 @@
 //   1) 상체 · 하체 번갈아: 아침 상체 → 끝 카드의 "오늘 한 번 더 운동하기" → 다음 운동 미리 하기(하체 ①) → 두 번째 운동 중에
 //      다시 켜도 그대로 → 마치면 세 번째는 없다. 기록 탭 그날 보기에 두 운동("아침 · 상체 ①" · "저녁 · 하체 ①"), 한 주 약속이
 //      2 올라가고, 다음 날은 그다음 날(상체 ②).
-//   2) 전신: 다음 운동 미리 하기가 없고 까닭 한 줄("오전에 한 부위와 겹칩니다 …"), 두 번째로 서킷(30분 · 기본 강도 · 쉬는 부위)이
-//      되고 약속은 한 번만 센다.
+//   2) 전신: 다음 운동 미리 하기를 고를 수 있고 겹친다는 한 줄("오전에 한 부위와 겹칩니다 · 회복이 덜 돼 …"), 두 번째로 서킷
+//      (30분 · 기본 강도 · 쉬는 부위)이 되고 약속은 한 번만 센다.
 //   3) 서킷 먼저: 서킷만 한 날 결과 뒤 "오늘 근력 운동도 하기"(하체 ①). 아무것도 안 했으면 돌아가기로 되돌린다.
+//   4) 상체 또 하기: 아침 상체 ① → 다른 날 고르기(상체 ②는 겹친다는 한 줄 · 하체 ②는 없음) → 상체 ② 보충(4종목까지 · 2세트씩) →
+//      약속은 +0, 다음 날은 그대로 하체 ①, 기록은 두 운동("아침 · 상체 ①" · "저녁 · 상체 ② 보충").
 import { check, freshStorage, onboard, startWorkout, doneSet, skipRest, stageMenu, tab } from './lib.mjs';
 
 const KEY = 'volume-coach.proto.state';
@@ -209,10 +211,22 @@ export default async function ({ page, url, shot }) {
   await page.clock.setSystemTime(new Date('2026-10-26T19:00:00+09:00'));
   await page.locator('.done-card .second-open').click();
   await page.locator('dialog[open] .second-list').waitFor();
-  check(await page.locator('dialog[open] .second-next').count() === 0, '전신인데 다음 운동 미리 하기가 있습니다');
-  const why = (await page.locator('dialog[open] .second-why').textContent()).trim();
-  check(why === '오전에 한 부위와 겹칩니다. 근육이 쉬어야 커서 내일 하는 게 좋습니다.', '겹침 까닭: ' + why);
+  // 겹쳐도 고를 수 있다 — 흐린 줄이 아니라 누르는 줄 + 겹친다는 한 줄
+  const fullNext = page.locator('dialog[open] button.second-next');
+  check(await fullNext.count() === 1, '전신인데 다음 운동 미리 하기를 고를 수 없습니다');
+  check(await page.locator('dialog[open] .second-off').count() === 0, '전신인데 흐린 줄이 있습니다');
+  const caution = (await fullNext.locator('.second-caution').textContent()).trim();
+  check(caution === '오전에 한 부위와 겹칩니다 · 회복이 덜 돼 무게가 덜 나올 수 있습니다', '겹침 한 줄: ' + caution);
+  check(/전신 ② · \d+개 · 약 \d+분/.test((await fullNext.textContent()).replace(/\s+/g, ' ')), '전신 다음 운동 줄: ' + await fullNext.textContent());
+  // 다른 날 고르기 — 전신 ③(보충)
+  check(await page.locator('dialog[open] .second-other').count() === 1, '전신인데 다른 날 고르기가 없습니다');
   await both(page, shot, '6-sheet-overlap');
+  // 펼치면 전신 ③ — 가볍게 · 차례는 그대로, 겹친다는 한 줄
+  await page.locator('dialog[open] .second-other-head').click();
+  await page.locator('dialog[open] .second-extra-day').first().waitFor();
+  const fullOther = (await page.locator('dialog[open] .second-extra-day').allTextContents()).map((line) => line.replace(/\s+/g, ' ').trim());
+  check(fullOther.length === 1 && fullOther[0].startsWith('전신 ③') && fullOther[0].includes('겹칩니다'), '전신 다른 날: ' + fullOther.join(' / '));
+  await both(page, shot, '6b-sheet-overlap-open');
   await page.locator('dialog[open] .second-circuit').click();
   await page.locator('.circuit-card').waitFor();
   check((await page.locator('.second-kicker').textContent()).trim() === '오늘 두 번째 운동', '두 번째 서킷 표시가 없습니다');
@@ -259,4 +273,78 @@ export default async function ({ page, url, shot }) {
   check((await page.locator('.circuit-start').textContent()).includes('오늘 서킷 완료'), '돌아갔더니 오늘 서킷이 사라졌습니다');
   const back = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).settings.dayParts, KEY);
   check(!back, '돌아갔는데 두 번째 운동이 남았습니다');
+  // 서킷 먼저인 날도 다른 날 고르기(보충)가 있다
+  check(await page.locator('.second-other-open').count() === 1, '서킷 뒤에 다른 날 고르기가 없습니다');
+
+  /* ── 4) 상체 또 하기 — 다른 날 고르기(보충 운동) ─────────────── */
+  await freshStorage(page, url);
+  await page.clock.setSystemTime(new Date('2026-11-09T08:00:00+09:00')); // 월요일 아침
+  await page.goto(url);
+  await onboard(page, { days: 4 });
+  check((await page.locator('.today-day').textContent()).includes('상체 ①'), '4) 첫날이 상체 ①이 아닙니다');
+  await strengthDay(page);
+  const promiseBefore = await promiseText(page);
+  check(promiseBefore === '4번 중 1번', '4) 아침 뒤 약속: ' + promiseBefore);
+  await page.clock.setSystemTime(new Date('2026-11-09T19:00:00+09:00'));
+  await page.locator('.done-card .second-open').click();
+  const sheet4 = page.locator('dialog[open]');
+  await sheet4.locator('.second-list').waitFor();
+  const other = sheet4.locator('.second-other');
+  check(await other.count() === 1, '다른 날 고르기가 없습니다');
+  check(/^다른 날 고르기\s*가볍게 · 차례는 그대로/.test((await other.locator('.second-other-head').textContent()).trim()), '다른 날 고르기 줄: ' + await other.locator('.second-other-head').textContent());
+  await other.locator('.second-other-head').click();
+  const dayRows = other.locator('.second-extra-day');
+  await dayRows.first().waitFor();
+  // 이름 · 한 줄 · 겹침 줄을 띄어서 읽는다
+  const dayTexts = await dayRows.evaluateAll((nodes) => nodes.map((node) => [...node.querySelectorAll('.plan-main > span')].map((span) => span.textContent.trim()).join(' ')));
+  check(dayTexts.length === 2, '다른 날이 둘(상체 ② · 하체 ②)이 아닙니다: ' + dayTexts.join(' / '));
+  const upper2 = dayTexts.findIndex((line) => line.startsWith('상체 ②'));
+  const lower2 = dayTexts.findIndex((line) => line.startsWith('하체 ②'));
+  check(upper2 >= 0 && lower2 >= 0, '다른 날 줄: ' + dayTexts.join(' / '));
+  check(/상체 ② · [1-4]개 · 약 \d+분/.test(dayTexts[upper2]) && dayTexts[upper2].includes('가볍게 · 차례는 그대로'), '상체 ② 줄: ' + dayTexts[upper2]);
+  check(dayTexts[upper2].includes('오전에 한 부위와 겹칩니다 · 회복이 덜 돼 무게가 덜 나올 수 있습니다'), '상체 ②에 겹친다는 한 줄이 없습니다: ' + dayTexts[upper2]);
+  check(!dayTexts[lower2].includes('겹칩니다'), '하체 ②에 겹친다는 한 줄이 있습니다: ' + dayTexts[lower2]);
+  await page.evaluate(() => document.querySelector('dialog[open] .second-other').scrollIntoView({ block: 'center' }));
+  await both(page, shot, '9-sheet-other-days');
+  await dayRows.nth(upper2).click();
+  await page.locator('.second-kicker').waitFor();
+  check((await page.locator('.second-kicker').textContent()).includes('보충'), '보충 운동 표시가 없습니다: ' + await page.locator('.second-kicker').textContent());
+  check((await page.locator('.today-day').textContent()).includes('상체 ②'), '보충 운동이 상체 ②가 아닙니다: ' + await page.locator('.today-day').textContent());
+  const liftCount = Number(((await page.locator('.today-sub').first().textContent()).match(/(\d+)개/) || [])[1]);
+  check(liftCount >= 1 && liftCount <= 4, '보충 운동 종목 수: ' + liftCount);
+  const setLines = (await page.locator('.plan-sets').allTextContents()).map((line) => line.trim()).filter(Boolean);
+  check(setLines.every((line) => /^2세트/.test(line)), '보충 운동 세트가 2세트가 아닙니다: ' + setLines.join(' / '));
+  await both(page, shot, '10-extra-part');
+  await startWorkout(page);
+  await doneSet(page);
+  await skipRest(page);
+  await stageMenu(page, '운동 끝내기');
+  await page.locator('dialog').getByRole('button', { name: '오늘 마치기' }).click();
+  await closeDialogs(page);
+  await page.locator('.done-card').waitFor();
+  const parts4 = (await page.locator('.done-card .done-parts').textContent()).trim();
+  check(parts4.includes('아침 · 상체 ①') && parts4.includes('저녁 · 상체 ② 보충'), '끝 카드 두 운동 줄: ' + parts4);
+  const next4 = (await page.locator('.done-card .done-next').textContent()).trim();
+  check(next4.includes('하체 ①'), '보충 뒤 다음 운동이 그대로 하체 ①이 아닙니다: ' + next4);
+  const stored4 = await page.evaluate((key) => {
+    const saved = JSON.parse(localStorage.getItem(key));
+    const day = saved.sessions.filter((item) => item.date === '2026-11-09')[0];
+    return day && day.parts ? day.parts.map((part) => part.part + part.kind + (part.extra ? '+extra' : '')).join(',') : '';
+  }, KEY);
+  check(stored4 === '1strength,2strength+extra', '저장소 그날 parts: ' + stored4);
+  check(await promiseText(page) === '4번 중 1번', '보충 운동이 약속에 들어갔습니다: ' + await promiseText(page));
+  await tab(page, '기록');
+  const row4 = page.locator('.history-row.history-two').first();
+  const rowParts4 = (await row4.locator('.history-part').allTextContents()).map((text) => text.trim());
+  check(rowParts4[0] === '아침 · 상체 ①' && rowParts4[1] === '저녁 · 상체 ② 보충', '최근 운동 줄: ' + rowParts4.join(' / '));
+  const strip4 = await page.locator('.week-strip .day-name').allTextContents();
+  check((await page.locator('.week-strip .day.planned .day-name').first().textContent()).trim() === '하체 ①', '요일 칸 다음 날: ' + strip4.join(' | '));
+  await page.evaluate(() => document.querySelector('.history-row.history-two').scrollIntoView({ block: 'center' }));
+  await both(page, shot, '11-record-extra');
+  // 다음 날 — 그대로 하체 ①
+  await page.clock.setSystemTime(new Date('2026-11-10T08:00:00+09:00'));
+  await page.reload();
+  await page.waitForSelector('.tabbar [role="tab"]');
+  await tab(page, '오늘');
+  check((await page.locator('.today-day').textContent()).includes('하체 ①'), '보충 다음 날이 하체 ①이 아닙니다: ' + await page.locator('.today-day').textContent());
 }

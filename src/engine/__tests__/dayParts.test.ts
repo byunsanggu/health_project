@@ -3,11 +3,15 @@ import { describe, it } from 'node:test';
 
 import {
   BEGINNER_SOLO_WEEKS,
+  EXTRA_MAX_LIFTS,
+  EXTRA_SETS,
   MAX_PARTS,
   circuitMuscleWeights,
+  extraPartItems,
   hasTwoParts,
   mainMuscles,
   muscleWeights,
+  otherDayIndexes,
   partMinutes,
   partName,
   partOf,
@@ -227,33 +231,45 @@ describe('두 번째 운동으로 무엇을 고를 수 있나', () => {
   const lower = dayWeights(4, 1);
   const base = { partsDone: 1, first: 'strength' as const, level: 'intermediate' as const, programWeek: 3, earlier: upper, next: lower };
 
-  it('상체 뒤 하체 — 다음 운동 미리 하기 · 서킷 · 유산소', () => {
+  it('상체 뒤 하체 — 다음 운동 미리 하기 · 다른 날 고르기 · 서킷 · 유산소', () => {
     const plan = secondWorkoutPlan(base);
     assert.equal(plan.open, true);
     assert.equal(plan.nextDay, true);
     assert.equal(plan.why, null);
+    assert.equal(plan.overlap, false);
+    assert.equal(plan.extraDay, true);
     assert.equal(plan.circuit, true);
     assert.equal(plan.cardio, true);
   });
 
-  it('겹치면 미리 하기 없이 까닭(겹침)', () => {
+  it('겹쳐도 미리 하기를 고를 수 있다 — 겹친다는 표시(전신 · 상체 또 하기)', () => {
+    // "하체 말고도 그냥 상체 또 할 수도 있는 거고" — 막지 않고 한 줄로 알린다
     const plan = secondWorkoutPlan({ ...base, earlier: dayWeights(3, 0), next: dayWeights(3, 1) });
-    assert.equal(plan.nextDay, false);
-    assert.equal(plan.why, 'overlap');
+    assert.equal(plan.nextDay, true);
+    assert.equal(plan.why, null);
+    assert.equal(plan.overlap, true);
     assert.ok(plan.shared.length > 0);
     assert.equal(plan.circuit, true);
+    const upperAgain = secondWorkoutPlan({ ...base, earlier: dayWeights(4, 0), next: dayWeights(4, 2) });
+    assert.equal(upperAgain.nextDay, true);
+    assert.equal(upperAgain.overlap, true, '상체 뒤 상체는 겹친다');
   });
 
-  it('초보는 처음 4주 동안 미리 하기가 없다', () => {
-    assert.equal(secondWorkoutPlan({ ...base, level: 'beginner', programWeek: 0 }).why, 'beginner');
+  it('초보는 처음 4주 동안 미리 하기 · 다른 날 고르기가 없다', () => {
+    const early = secondWorkoutPlan({ ...base, level: 'beginner', programWeek: 0 });
+    assert.equal(early.why, 'beginner');
+    assert.equal(early.extraDay, false);
+    assert.equal(early.circuit, true, '서킷은 그대로');
     assert.equal(secondWorkoutPlan({ ...base, level: 'beginner', programWeek: BEGINNER_SOLO_WEEKS - 1 }).nextDay, false);
-    assert.equal(secondWorkoutPlan({ ...base, level: 'beginner', programWeek: BEGINNER_SOLO_WEEKS }).nextDay, true);
+    const later = secondWorkoutPlan({ ...base, level: 'beginner', programWeek: BEGINNER_SOLO_WEEKS });
+    assert.equal(later.nextDay, true);
+    assert.equal(later.extraDay, true);
   });
 
   it('하루 두 번까지 — 두 번 했으면 아무것도 없다', () => {
     const plan = secondWorkoutPlan({ ...base, partsDone: MAX_PARTS });
     assert.equal(plan.open, false);
-    assert.equal(plan.nextDay || plan.circuit || plan.cardio, false);
+    assert.equal(plan.nextDay || plan.circuit || plan.cardio || plan.extraDay, false);
   });
 
   it('서킷 먼저면 근력(다음 날)만 — 서킷 · 유산소는 없다', () => {
@@ -268,8 +284,59 @@ describe('두 번째 운동으로 무엇을 고를 수 있나', () => {
   });
 
   it('겹칠 때 한 줄 — 아침이면 "오전에"', () => {
-    assert.equal(secondOverlapLine('morning'), '오전에 한 부위와 겹칩니다. 근육이 쉬어야 커서 내일 하는 게 좋습니다.');
+    assert.equal(secondOverlapLine('morning'), '오전에 한 부위와 겹칩니다 · 회복이 덜 돼 무게가 덜 나올 수 있습니다');
     assert.ok(secondOverlapLine('evening').startsWith('아까 '));
+  });
+});
+
+describe('다른 날 고르기 — 보충 운동은 가볍게, 차례 · 약속은 그대로', () => {
+  it('앞 운동의 날과 차례상 다음 날을 뺀 나머지 날', () => {
+    assert.deepEqual(otherDayIndexes(4, 0, 1), [2, 3]);
+    assert.deepEqual(otherDayIndexes(3, 0, 1), [2]);
+    assert.deepEqual(otherDayIndexes(2, 0, 1), [], '날이 둘이면 고를 날이 없다');
+    assert.deepEqual(otherDayIndexes(4, null, 1), [0, 2, 3], '앞 운동의 날을 모르면 다음 날만 뺀다');
+  });
+
+  it('보충 운동은 앞 운동에서 한 종목을 빼고 4종목까지 2세트씩', () => {
+    const item = (id: string, sets: number) => ({ exercise: { id }, sets: Array.from({ length: sets }, (_, at) => ({ at })) });
+    const day = [item('barbell-bench-press', 4), item('lat-pulldown', 4), item('lateral-raise', 3), item('cable-row', 3), item('triceps-pushdown', 3), item('dumbbell-curl', 3)];
+    const out = extraPartItems(day, ['barbell-bench-press']);
+    assert.equal(out.length, EXTRA_MAX_LIFTS);
+    assert.ok(!out.some((one) => one.exercise.id === 'barbell-bench-press'), '앞 운동에서 한 종목은 뺀다');
+    assert.ok(out.every((one) => one.sets.length === EXTRA_SETS));
+    assert.deepEqual(out[0]!.sets, [{ at: 0 }, { at: 1 }], '앞의 세트(처방 그대로)를 남긴다');
+    assert.equal(day[1]!.sets.length, 4, '짜 놓은 하루는 그대로다');
+  });
+
+  it('보충 운동은 약속 · 시즌 · 차례에 세지 않는다(그날은 한 번)', () => {
+    const extraDay: SessionLog = {
+      date: '2026-10-19', sets: [bench(1), bench(1), bench(2, { exerciseId: 'incline-dumbbell-press' })],
+      parts: [{ part: 1, kind: 'strength', name: '상체 A' }, { part: 2, kind: 'strength', name: '상체 B', extra: true }],
+    };
+    assert.equal(workoutCount(extraDay), 1);
+    const streak = buildStreak({ sessions: [extraDay], thisMonday: '2026-10-19', target: 4, today: '2026-10-19' });
+    assert.equal(streak.thisWeek.days, 1, '약속은 +1(보충은 +0)');
+    const window: SeasonWindow = { start: '2026-10-19', peak: '2026-11-09', end: '2026-11-15', weeks: ['2026-10-19', '2026-10-26', '2026-11-02', '2026-11-09'] } as SeasonWindow;
+    assert.equal(seasonProgress({ sessions: [extraDay], window, target: 4, today: '2026-10-20' }).weeks[0]!.credited, 1);
+    // 차례 — 이번 주 칸의 다음 날은 보충과 상관없이 앞 운동 다음 날부터
+    const names = ['상체 ①', '하체 ①', '상체 ②', '하체 ②'];
+    const cells = weekView({
+      monday: '2026-10-19', today: '2026-10-20', trainedDates: ['2026-10-19'], trainedCounts: { '2026-10-19': workoutCount(extraDay) },
+      todayDone: false, templateNames: names, todayIndex: 1, plannedWeekdays: [0, 1, 3, 4], target: 4,
+    });
+    assert.equal(cells[0]!.name, '상체 ①', '보충은 칸 이름에 넣지 않는다');
+    assert.equal(cells[1]!.name, '하체 ①', '다음 날은 그대로 하체 ①');
+  });
+
+  it('보충 운동 줄 이름은 "상체 ② 보충", 하루 기록을 가를 때 표시가 남는다', () => {
+    assert.equal(partTitle({ hour: 19, kind: 'strength', name: '상체 B', minutes: 32, extra: true }), '저녁 · 상체 ② 보충 32분');
+    assert.equal(partName('strength', '상체 B', true), '상체 ② 보충');
+    const views = splitParts({
+      sets: [bench(1), bench(2)],
+      parts: [{ part: 1, kind: 'strength', name: '상체 A' }, { part: 2, kind: 'strength', name: '상체 B', extra: true }],
+    });
+    assert.equal(views[1]!.extra, true);
+    assert.equal(views[0]!.extra, undefined);
   });
 });
 
@@ -324,6 +391,22 @@ describe('하루 두 번째 서킷 — 오늘 쓴 부위는 쉬게', () => {
 });
 
 describe('백업 — 운동마다 칸이 남는다', () => {
+  it('보충 운동 표시(extra)는 근력 두 번째에만 남는다', () => {
+    const result = readBackup(JSON.stringify({
+      앱: '볼륨 코치', 형식: BACKUP_FORMAT,
+      운동기록: [{
+        date: '2026-10-19', sets: [bench(1), bench(2)],
+        parts: [{ part: 1, kind: 'strength', extra: true }, { part: 2, kind: 'strength', name: '상체 B', extra: true }],
+      }],
+    }));
+    assert.ok(result.ok);
+    if (!result.ok) return;
+    const read = result.backup.sessions[0]!;
+    assert.equal(read.parts?.[0]?.extra, undefined, '첫 운동에는 보충 표시가 없다');
+    assert.equal(read.parts?.[1]?.extra, true);
+    assert.equal(workoutCount(read), 1);
+  });
+
   it('parts와 세트의 part 칸을 읽고, 모양이 틀린 것은 버린다', () => {
     const day = twoStrength('2026-10-19');
     const raw = {

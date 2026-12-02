@@ -439,7 +439,11 @@
         // 서킷 운동 — 오늘치(날짜가 붙어 있다)와 소리 끄기. 운동 기록이라 이 폰에만(SHARED_SETTINGS에 넣지 않는다)
         circuitSwap: state.circuitSwap,
         circuitStrength: state.circuitStrength,
-        circuitTurn: state.circuitTurn,
+        // 오늘 고른 서킷 방식(방식 고르기) · 같은 서킷 다시 하기 — 오늘만(날짜가 붙어 있다)
+        circuitPick: state.circuitPick,
+        circuitRetry: state.circuitRetry,
+        // 다시 하기에 쓰는 지난 서킷의 본 운동(기록 id마다) — 이 폰에만(SHARED_SETTINGS에 넣지 않는다)
+        circuitSpecs: state.circuitSpecs,
         circuitToday: circuitTodayList(),
         circuitRun: state.circuitRun,
         circuitQuiet: state.circuitQuiet,
@@ -724,7 +728,9 @@
       // 서킷 — 날짜가 지난 것은 쓰는 자리에서 걸러진다(오늘 것만 본다). 하던 서킷은 시작할 때 다시 맞춘다(resumeCircuitAfterLoad)
       state.circuitSwap = settings.circuitSwap && settings.circuitSwap.date ? settings.circuitSwap : null;
       state.circuitStrength = settings.circuitStrength && settings.circuitStrength.date ? settings.circuitStrength : null;
-      state.circuitTurn = settings.circuitTurn && settings.circuitTurn.date ? settings.circuitTurn : null;
+      state.circuitPick = settings.circuitPick && settings.circuitPick.date && settings.circuitPick.format ? settings.circuitPick : null;
+      state.circuitRetry = settings.circuitRetry && settings.circuitRetry.date && settings.circuitRetry.id ? settings.circuitRetry : null;
+      state.circuitSpecs = settings.circuitSpecs && typeof settings.circuitSpecs === 'object' && !Array.isArray(settings.circuitSpecs) ? settings.circuitSpecs : {};
       state.circuitToday = Array.isArray(settings.circuitToday) ? settings.circuitToday.filter(E.isCircuitResult) : [];
       state.circuitRun = settings.circuitRun && settings.circuitRun.session ? settings.circuitRun : null;
       state.circuitQuiet = Boolean(settings.circuitQuiet);
@@ -957,7 +963,8 @@
   function programDaysThroughToday() {
     if (!LIVE) return weekSessionsDone() + 1;
     var parts = secondPart();
-    var planned = parts ? (firstPartCounts(parts.first) ? 1 : 0) + (parts.kind === 'strength' ? 1 : 0) : 1;
+    // 보충 운동(다른 날 고르기)은 세지 않는다 — 차례는 그대로
+    var planned = parts ? (firstPartCounts(parts.first) ? 1 : 0) + (parts.kind === 'strength' && !parts.extra ? 1 : 0) : 1;
     return weekDoneBefore() + Math.max(planned, E.workoutCount(todayDayLog()));
   }
 
@@ -1214,12 +1221,15 @@
     wodDraft: null,
     /*
      * 서킷 운동(엔진 circuit.ts) — 오늘만(날짜가 붙어 있다): 오늘 운동 대신 서킷으로(circuitSwap) · 서킷 위주인데
-     * 오늘은 근력으로(circuitStrength) · 다른 방식으로 바꾼 횟수(circuitTurn) · 오늘 마친 서킷(circuitToday) ·
-     * 하고 있는 서킷(circuitRun). 소리 끄기(circuitQuiet)는 이 폰 설정. 만든 구성 · 소리 파일은 저장하지 않는다.
+     * 오늘은 근력으로(circuitStrength) · 방식 고르기로 고른 방식(circuitPick: { date, format, shape }) · 같은 서킷 다시 하기
+     * (circuitRetry: { date, id }) · 오늘 마친 서킷(circuitToday) · 하고 있는 서킷(circuitRun). 소리 끄기(circuitQuiet)는 이 폰 설정.
+     * 다시 하기에 쓰는 지난 본 운동(circuitSpecs: 기록 id → 엔진 circuitRetrySpec)은 이 폰에만 남긴다(서버 설정 묶음에 안 싣는다).
      */
     circuitSwap: null,
     circuitStrength: null,
-    circuitTurn: null,
+    circuitPick: null,
+    circuitRetry: null,
+    circuitSpecs: {},
     circuitToday: [],
     circuitRun: null,
     circuitQuiet: false,
@@ -1987,13 +1997,27 @@
     });
 
     /*
+     * 보충 운동(하루 두 번째로 다른 날 고르기) — 앞 운동에서 한 종목은 빼고 4종목까지 2세트씩(엔진 extraPartItems). 반복 목표 ·
+     * 무게는 처방 그대로. 지금 "운동 더 하기"로 붙인 종목은 줄이지 않는다. 시간 예산으로 늘리지도 않는다(가볍게 하는 운동이다).
+     */
+    var extraPart = Boolean(parts && parts.kind === 'strength' && parts.extra);
+    if (extraPart) {
+      var addedIds = state.extraLifts.map(function (extra) { return extra.exerciseId; });
+      var isAdded = function (item) { return addedIds.indexOf(item.exercise.id) >= 0; };
+      built = Object.assign({}, built, {
+        exercises: E.extraPartItems(built.exercises.filter(function (item) { return !isAdded(item); }),
+          firstDoneIds((parts.first.sets || []).concat(parts.first.circuitSets || []))).concat(built.exercises.filter(isAdded)),
+      });
+    }
+
+    /*
      * 쉬었다 돌아온 사람은 무게부터 내린다.
      *
      * 시간 예산보다 **먼저** 먹인다. 복귀가 이미 세트를 줄였으면 세션이
      * 짧아져서 시간 예산이 더 깎을 일이 없어진다. 순서가 반대면 같은
      * 종목을 두 번 깎는다.
      */
-    if (todayFeel() !== 'low') built = withWeeklyTopSet(built);
+    if (todayFeel() !== 'low' && !extraPart) built = withWeeklyTopSet(built);
 
     var comeback = activeComeback();
     if (comeback) {
@@ -2067,7 +2091,7 @@
 
     // 오늘 운동 할 수 있는 시간이 정해져 있으면 그 안에 들어오게 줄인다.
     state.timeFit = null;
-    var budget = budgetMinutes();
+    var budget = extraPart ? null : budgetMinutes();
     if (budget) {
       var profile = E.styleProfile(state.style);
       var timeOptions = {
@@ -5369,6 +5393,8 @@
     if (times.endedAt) two.endedAt = times.endedAt;
     var name = parts.kind === 'strength' ? state.session && state.session.name : parts.kind === 'circuit' && run && run.session ? run.session.name : '';
     if (name) two.name = name;
+    // 보충 운동(다른 날 고르기) — 차례 · 약속 · 시즌에 세지 않는다(엔진 workoutCount)
+    if (parts.kind === 'strength' && parts.extra) two.extra = true;
     return [one, two];
   }
 
@@ -5417,6 +5443,7 @@
     var sets = (stored.sets || []).filter(ofFirst);
     return {
       date: stored.date, kind: two.kind, at: two.startedAt || Date.now(), endedAt: two.kind !== 'strength' ? two.endedAt || null : null,
+      extra: two.kind === 'strength' && two.extra === true ? true : undefined,
       first: {
         kind: one.kind, startedAt: one.startedAt || null, endedAt: one.endedAt || null, name: one.name || '', short: false,
         sets: sets.filter(function (set) { return !set.circuit; }),
@@ -5441,7 +5468,7 @@
 
   /** 운동 한 줄 — "아침 · 상체 ① 48분"(엔진 partTitle). part는 { kind, name, startedAt, endedAt } */
   function partLine(part, withMinutes) {
-    return E.partTitle({ hour: hourOf(part.startedAt), kind: part.kind, name: part.name, minutes: withMinutes === false ? null : E.partMinutes(part) });
+    return E.partTitle({ hour: hourOf(part.startedAt), kind: part.kind, name: part.name, minutes: withMinutes === false ? null : E.partMinutes(part), extra: Boolean(part.extra) });
   }
 
   /**
@@ -5449,19 +5476,65 @@
    * 서킷 위주는 근력 날 차례로, 근력 날 뒤에는 다음이 서킷일 수 있어 없다. 못 짜면 null.
    */
   function secondDayPreview() {
+    var at = secondNextIndex();
+    return at == null ? null : dayPreview(at, null);
+  }
+
+  /** 프로그램 다음 날의 차례 — 없으면 null(서킷 위주의 근력 날 뒤) */
+  function secondNextIndex() {
     if (!state.program || !state.program.templates || !state.program.templates.length || !state.plan) return null;
     var templates = state.program.templates;
-    var kind = firstPartKind();
-    var at;
-    if (LIVE && circuitFocusOn()) {
-      if (kind !== 'circuit') return null;
-      at = circuitStrengthIndex();
-    } else {
-      var counted = E.hasWorkout({ sets: state.todaySets.concat(state.circuitSets || []), circuit: circuitTodayList() }) ? 1 : 0;
-      at = ((LIVE ? weekDoneBefore() : todayIndex()) + counted) % templates.length;
-      // 첫 운동을 다른 날로 바꿔 했는데(다른 날 하기) 그날이 차례면 — 건너뛴 원래 차례의 날을
-      if (state.dayOverride != null && at === currentTemplateIndex()) at = scheduledTemplateIndex();
-    }
+    if (LIVE && circuitFocusOn()) return firstPartKind() === 'circuit' ? circuitStrengthIndex() : null;
+    var counted = E.hasWorkout({ sets: state.todaySets.concat(state.circuitSets || []), circuit: circuitTodayList() }) ? 1 : 0;
+    var at = ((LIVE ? weekDoneBefore() : todayIndex()) + counted) % templates.length;
+    // 첫 운동을 다른 날로 바꿔 했는데(다른 날 하기) 그날이 차례면 — 건너뛴 원래 차례의 날을
+    if (state.dayOverride != null && at === currentTemplateIndex()) at = scheduledTemplateIndex();
+    return at;
+  }
+
+  /** 첫 운동이 한 프로그램 날 — 근력이면 그날, 서킷으로 바꾼 날이면 그날 하려던 날. 서킷 위주의 서킷 날은 null */
+  function firstPartIndex() {
+    if (LIVE && circuitFocusOn() && firstPartKind() === 'circuit') return null;
+    return currentTemplateIndex();
+  }
+
+  /** 지금 운동(첫 운동)에서 본세트를 한 종목 — 보충 운동은 이것을 빼고 짠다 */
+  function firstDoneIds(sets) {
+    var out = [];
+    (sets || []).forEach(function (set) {
+      if (!set.warmup && set.reps > 0 && out.indexOf(set.exerciseId) < 0) out.push(set.exerciseId);
+    });
+    return out;
+  }
+
+  /**
+   * 다른 날 고르기에 내놓을 날 — 앞 운동의 날 · 차례상 다음 날을 뺀 프로그램 날(엔진 otherDayIndexes)마다 보충 운동 미리 보기.
+   * 앞 운동에서 한 종목을 빼고 나니 할 것이 없는 날은 뺀다. { index, name, lifts, minutes, overlap }
+   */
+  function secondOtherDays(offer) {
+    if (!offer.plan.extraDay || !state.program) return [];
+    var count = state.program.templates.length;
+    var done = firstDoneIds(state.todaySets.concat(state.circuitSets || []));
+    var earlier = firstPartWeights(offer.kind);
+    return E.otherDayIndexes(count, firstPartIndex(), secondNextIndex()).map(function (at) {
+      var preview = dayPreview(at, done);
+      if (!preview || preview.lifts === 0) return null;
+      preview.overlap = E.sharedMainMuscles(earlier, preview.weights).length > 0;
+      return preview;
+    }).filter(Boolean);
+  }
+
+  /** 다른 날 고르기에 내놓을 날이 있는가 — 미리 짜 보지 않고 날 수만(오늘 화면이 그릴 때) */
+  function secondHasOtherDays(offer) {
+    return Boolean(offer.plan.extraDay && state.program && E.otherDayIndexes(state.program.templates.length, firstPartIndex(), secondNextIndex()).length);
+  }
+
+  /**
+   * 프로그램의 그날(at)을 짜 본다 — 종목 수 · 예상 시간 · 쓰는 부위. extraDone(앞 운동에서 한 종목)을 주면 보충 운동으로 줄여서
+   * (그 종목 빼고 4종목까지 · 2세트씩, 엔진 extraPartItems). 못 짜면 null.
+   */
+  function dayPreview(at, extraDone) {
+    var templates = state.program.templates;
     var template = templates[at];
     if (!template) return null;
     try {
@@ -5479,6 +5552,7 @@
         week: { templates: E.withStyleVolume(templates, state.style), day: at },
         landmarks: state.landmarks,
       });
+      if (extraDone) built = Object.assign({}, built, { exercises: E.extraPartItems(built.exercises, extraDone) });
       var estimate = E.estimateSessionTime(built, {
         restMultiplier: E.styleProfile(state.style).restMultiplier, strengthGoal: strengthGoalOn(),
         restBand: state.restBand || undefined, restOverrides: state.restOverrides, generalWarmupSeconds: mobilitySeconds(),
@@ -5526,11 +5600,15 @@
     };
   }
 
-  /** 다음 날을 못 미리 하는 까닭 한 줄 — 겹친다 · 초보의 처음 4주. 다음 날이 없으면 null */
+  /** 다음 날을 못 미리 하는 까닭 한 줄 — 초보의 처음 4주. 다음 날이 없으면 null(겹치는 것은 막지 않는다 — secondCautionLine) */
   function secondWhyLine(offer) {
-    if (offer.plan.why === 'overlap') return E.secondOverlapLine(offer.time);
     if (offer.plan.why === 'beginner') return E.SECOND_BEGINNER_KO;
     return null;
+  }
+
+  /** 겹칠 때 한 줄 — "오전에 한 부위와 겹칩니다 · 회복이 덜 돼 무게가 덜 나올 수 있습니다" */
+  function secondCautionLine(offer) {
+    return E.secondOverlapLine(offer.time);
   }
 
   /** "하체 ① · 5개 · 약 50분" */
@@ -5539,28 +5617,66 @@
   }
 
   /** 시트의 한 줄 — 이름(굵게) · 아래 한 줄. 누르면 그 운동으로 */
-  function secondRow(cls, name, sub, onclick) {
+  function secondRow(cls, name, sub, onclick, caution) {
     return el('button', { type: 'button', class: 'second-row ' + cls, onclick: onclick }, [
       el('span', { class: 'plan-main' }, [
         el('span', { class: 'name', text: name }),
         el('span', { class: 'plan-sets', text: sub }),
+        // 겹칠 때 — 막지 않고 한 줄로 알린다
+        caution ? el('span', { class: 'second-caution', text: caution }) : null,
       ]),
       el('span', { class: 'detail', 'aria-hidden': 'true', text: '›' }),
     ]);
   }
 
+  /** 다른 날 고르기의 날 줄들 — "상체 ② · 4개 · 약 30분" · "가볍게 · 차례는 그대로"(겹치면 겹친다는 한 줄) */
+  function secondOtherRows(offer) {
+    return secondOtherDays(offer).map(function (preview) {
+      return secondRow('second-extra-day', todayDayName(preview.name) + ' · ' + preview.lifts + '개 · 약 ' + preview.minutes + '분', E.EXTRA_DAY_LINE_KO,
+        function () { startSecondPart('strength', preview.index); }, preview.overlap ? secondCautionLine(offer) : null);
+    });
+  }
+
   /**
-   * 끝 카드의 "오늘 한 번 더 운동하기" — 지금 고를 수 있는 것만: 다음 운동 미리 하기(겹치지 않을 때 · 아니면 까닭 한 줄) ·
-   * 서킷 · 유산소만 · 운동 더 하기(지금 운동에 몇 세트 더 — 예전 그대로).
+   * 다른 날 고르기 — 프로그램의 다른 날을 보충 운동으로(가볍게 · 차례는 그대로). 시트 안에서 펼친다(details).
+   * 고를 날이 없으면 null.
+   */
+  function secondOtherBlock(offer) {
+    if (!secondHasOtherDays(offer)) return null;
+    var list = el('div', { class: 'second-other-list' }, []);
+    var block = el('details', { class: 'second-other' }, [
+      el('summary', { class: 'second-row second-other-head' }, [
+        el('span', { class: 'plan-main' }, [
+          el('span', { class: 'name', text: '다른 날 고르기' }),
+          el('span', { class: 'plan-sets', text: E.EXTRA_DAY_LINE_KO }),
+        ]),
+        el('span', { class: 'detail second-other-caret', 'aria-hidden': 'true' }),
+      ]),
+      list,
+    ]);
+    // 펼칠 때 짜 본다 — 날마다 세션을 짜는 일이라 시트를 열 때 다 하지 않는다
+    block.addEventListener('toggle', function () {
+      if (!block.open || list.childNodes.length) return;
+      var rows = secondOtherRows(offer);
+      if (!rows.length) list.appendChild(el('p', { class: 'hint-line second-other-none', text: '앞 운동에서 한 종목을 빼고 나니 따로 할 날이 없습니다.' }));
+      rows.forEach(function (row) { list.appendChild(row); });
+    });
+    return block;
+  }
+
+  /**
+   * 끝 카드의 "오늘 한 번 더 운동하기" — 지금 고를 수 있는 것만: 다음 운동 미리 하기(겹치면 겹친다는 한 줄 · 초보의 처음 4주는
+   * 흐린 줄) · 다른 날 고르기(보충 운동) · 서킷 · 유산소만 · 운동 더 하기(지금 운동에 몇 세트 더 — 예전 그대로).
    */
   function openSecondWorkout() {
     var offer = secondOffer();
     if (!offer.plan.open) return;
     var body = [];
     if (offer.plan.nextDay && offer.preview) {
-      body.push(secondRow('second-next', '다음 운동 미리 하기', secondDayText(offer.preview), function () { startSecondPart('strength'); }));
+      body.push(secondRow('second-next' + (offer.plan.overlap ? ' second-overlap' : ''), '다음 운동 미리 하기', secondDayText(offer.preview),
+        function () { startSecondPart('strength'); }, offer.plan.overlap ? secondCautionLine(offer) : null));
     } else {
-      // 못 하면 흐린 줄 하나 — 무엇을 왜 못 하는지(겹친다 · 처음 4주)
+      // 못 하면 흐린 줄 하나 — 무엇을 왜 못 하는지(처음 4주)
       var why = secondWhyLine(offer);
       if (why) {
         body.push(el('div', { class: 'second-row second-off', 'aria-disabled': 'true' }, [
@@ -5571,6 +5687,8 @@
         ]));
       }
     }
+    var other = secondOtherBlock(offer);
+    if (other) body.push(other);
     if (offer.plan.circuit) {
       body.push(secondRow('second-circuit', '서킷', '30분 · 강도 기본 · 오늘 쓴 부위는 쉬게', function () { startSecondPart('circuit'); }));
     }
@@ -5592,7 +5710,7 @@
    */
   var FLOW_KEYS = ['started', 'sessionClosed', 'liftCursor', 'sessionStartedAt', 'sessionEndedAt', 'dayOverride', 'liftOrder',
     'supersets', 'extraLifts', 'todayExtras', 'ptPrep', 'soloCool', 'finisher', 'fiveMin', 'shortDay', 'dayBudget', 'skipToday',
-    'mobility', 'circuitSwap', 'circuitStrength', 'circuitTurn', 'circuitRun'];
+    'mobility', 'circuitSwap', 'circuitStrength', 'circuitPick', 'circuitRetry', 'circuitRun'];
 
   /** 하는 중 상태를 새 운동처럼 — 같은 날짜 그대로. 기록 칸도 비운다(부르는 쪽이 먼저 옮겨 둔다) */
   function resetDayFlow() {
@@ -5632,7 +5750,8 @@
     state.timeFit = null;
     state.circuitSwap = null;
     state.circuitStrength = null;
-    state.circuitTurn = null;
+    state.circuitPick = null;
+    state.circuitRetry = null;
     state.circuitRun = null;
     state.circuitBuilt = null;
     state.circuitTrack = null;
@@ -5659,10 +5778,15 @@
    * 두 번째 운동 시작 — kind: 'strength'(프로그램 다음 날) · 'circuit' · 'cardio'. 첫 운동 기록(part 1)과 하는 중 상태를
    * first로 옮기고, 오늘 화면을 새 운동처럼 비운 뒤 다시 짠다. 근력이면 차례가 하나 넘어가 다음 날이 짜인다(weekSessionsDone).
    */
-  function startSecondPart(kind) {
-    if (secondPart() || !secondOffer().plan.open) return;
+  function startSecondPart(kind, extraIndex) {
+    var offer = secondOffer();
+    if (secondPart() || !offer.plan.open) return;
+    // 다른 날 고르기(보충 운동) — 프로그램의 그날을 가볍게, 차례는 그대로(초보의 처음 4주는 없다)
+    var extra = kind === 'strength' && typeof extraIndex === 'number';
+    if (extra && (!offer.plan.extraDay || !state.program.templates[extraIndex])) return;
+    if (kind === 'strength' && !extra && !offer.plan.nextDay) return;
     // 미리 볼 때 고른 날 그대로 — 차례가 다르면(첫 운동을 다른 날로 했다) 그날로 정해 둔다
-    var preview = kind === 'strength' ? secondDayPreview() : null;
+    var preview = kind === 'strength' ? (extra ? { index: extraIndex } : secondDayPreview()) : null;
     var firstKind = firstPartKind();
     var circuits = circuitTodayList();
     var run = state.circuitRun && state.circuitRun.date === state.todayDate ? state.circuitRun : null;
@@ -5686,11 +5810,13 @@
       flow: flow,
     };
     state.dayParts = { date: state.todayDate, kind: kind, at: Date.now(), endedAt: null, first: first };
+    if (extra) state.dayParts.extra = true;
     resetDayFlow();
-    if (preview && preview.index !== scheduledTemplateIndex()) state.dayOverride = preview.index;
+    // 보충 운동은 늘 그날로 정해 둔다 — 차례(scheduledTemplateIndex)는 첫 운동 다음 날 그대로
+    if (preview && (extra || preview.index !== scheduledTemplateIndex())) state.dayOverride = preview.index;
     rebuildSession();
     applyPtScreen();
-    var labels = { strength: '다음 운동 · ' + todayDayName(state.session.name), circuit: '서킷', cardio: '유산소' };
+    var labels = { strength: (extra ? '보충 운동 · ' : '다음 운동 · ') + todayDayName(state.session.name), circuit: '서킷', cardio: '유산소' };
     pushLog('두 번째 운동', '오늘 두 번째 운동 — <b>' + labels[kind] + '</b>');
     persist();
     if (modal.open) modal.close();
@@ -7070,7 +7196,8 @@
       el('h2', { class: 'today-title', text: '오늘은 쉬는 날입니다' }),
       el('p', { class: 'meta today-sub', text: '이번 주 ' + trainingDays().length + '번을 다 했습니다. 더 하셔도 됩니다' }),
     ] : [
-      second ? el('p', { class: 'second-kicker', text: '오늘 두 번째 운동' }) : null,
+      // 보충 운동(다른 날 고르기)이면 — 가볍게 · 차례는 그대로
+      second ? el('p', { class: 'second-kicker', text: '오늘 두 번째 운동' + (second.extra ? ' · 보충 · ' + E.EXTRA_DAY_LINE_KO : '') }) : null,
       el('h2', { class: 'today-title' }, [
         el('span', { class: 'today-day', text: '오늘은 ' + todayDayName(state.session.name) }),
         el('span', { class: 'today-sub', text: ' · ' + state.lifts.length + '개 · 약 ' + estimate.totalMinutes + '분' }),
@@ -16176,6 +16303,8 @@
     if (day && day.kind === 'second') {
       return E.circuitLengthOf(pick && pick.length && pick.date === state.todayDate && pick.second ? pick.length : 30, level);
     }
+    // 같은 서킷 다시 하기 — 그때 고른 길이(몸 풀기 · 근력 파트 · 스트레칭도 그 길이로)
+    if (day && day.kind === 'retry') return E.circuitLengthOf(day.spec.length || circuitPlanLength(), level);
     if (!day || day.kind !== 'swap') return circuitPlanLength();
     if (pick && pick.length && pick.date === state.todayDate) return E.circuitLengthOf(pick.length, level);
     return E.circuitLengthOf(budgetMinutes() || swapMinutes(), level);
@@ -16207,14 +16336,15 @@
   }
 
   /** 빡세게 — 고를 수 있는가 · 오늘 실제로 하는 강도(안전장치) */
-  function circuitHardNow() {
+  function circuitHardNow(wanted) {
     return E.circuitHardGate({
       level: (state.lifter && state.lifter.level) || 'intermediate',
       history: circuitHistoryBefore(),
       painDays: circuitPainDays(),
       today: state.todayDate || todayISO(),
       painToday: activePain().length > 0,
-      wanted: E.circuitModeOf(state.circuitMode),
+      // wanted를 주면 그것으로(같은 서킷 다시 하기 — 그때 빡세게였으면 오늘도 빡세게가 되는지)
+      wanted: wanted || E.circuitModeOf(state.circuitMode),
       // 하루 두 번째 서킷이고 첫 운동이 근력 — 빡세게는 없다(기본 강도)
       strengthToday: secondCircuitAfterStrength(),
     });
@@ -16244,15 +16374,26 @@
     return (answered || E.COMMON_EQUIPMENT_IDS).slice();
   }
 
-  /** 서킷을 만들 때 공통으로 넣는 것 — 단계 · 기구 · 아픈 곳 · 집인지 · 강도 단계 · 그날 강도 */
+  /** 서킷을 만들 때 공통으로 넣는 것 — 단계 · 기구 · 아픈 곳 · 집인지 · 강도 단계 · 그날 강도 · 풀업을 넣어도 되는가 */
   function circuitBaseInput(length) {
     var gym = currentGymEntry();
     return {
       level: state.lifter.level, date: state.todayDate,
       equipmentIds: circuitEquipmentIds(), pain: activePain(), home: isHomeGym(gym),
       length: length, minutes: length, weekIndex: circuitWeekIndex(), seed: dateSeed(state.todayDate || todayISO()),
-      intensityStep: circuitIntensityNow().step, mode: circuitHardNow().mode,
+      intensityStep: circuitIntensityNow().step, mode: circuitHardNow().mode, pullUpReady: circuitPullUpReady(),
     };
+  }
+
+  /**
+   * 서킷에 풀업을 넣어도 되는가(엔진 pullUpReady) — 최근 8주 안 맨몸 풀업 · 친업 5개 이상 한 세트(이 폰 기록, 오늘 것까지)나 고급.
+   * 풀업 바가 있는지는 서킷 기구 목록이 본다.
+   */
+  function circuitPullUpReady() {
+    if (!state.lifter) return false;
+    var today = state.todayDate || todayISO();
+    var sets = todayStrengthSets().concat(state.circuitSets || []);
+    return E.pullUpReady({ level: state.lifter.level, history: state.history.concat([{ date: today, sets: sets }]), today: today });
   }
 
   function circuitTodayList() {
@@ -16272,6 +16413,9 @@
     var parts = secondPart();
     if (parts) return parts.kind === 'circuit' ? { kind: 'second' } : null;
     var today = state.todayDate;
+    // 같은 서킷 다시 하기 — 지난 기록의 본 운동 그대로(남긴 것이 있을 때만)
+    var retry = circuitRetryToday();
+    if (retry) return { kind: 'retry', spec: retry.spec, result: retry.result };
     if (state.circuitSwap && state.circuitSwap.date === today) return { kind: 'swap' };
     if (state.circuitStrength && state.circuitStrength.date === today) return null;
     var day = circuitPlanDay();
@@ -16347,38 +16491,61 @@
 
   /** 오늘 조건으로 새로 짠 서킷 — 시작한 것과 상관없이(자리 만들기에서 기구를 뺐을 때 다시 짜는 데도 쓴다) */
   function circuitPlanToday() {
+    return circuitPlanWith(circuitPickToday(), true);
+  }
+
+  /** 방식 고르기로 오늘 고른 방식 — { format, shape }. 없으면 null(그날 돌아오는 방식) */
+  function circuitPickToday() {
+    var pick = state.circuitPick;
+    return pick && pick.date === state.todayDate && pick.format ? pick : null;
+  }
+
+  /**
+   * 오늘 조건으로 짠 서킷 — pick({ format, shape })을 주면 그 방식으로(길이 · 강도 · 기구 · 하루 두 번째 규칙은 그대로).
+   * keep이면 짠 것을 기억해 둔다(오늘 카드). 방식 고르기 시트가 줄마다 미리 짜 볼 때는 기억하지 않는다.
+   */
+  function circuitPlanWith(pick, keep) {
     var day = circuitDayToday();
     if (!day) return null;
     var gym = currentGymEntry();
     var pain = activePain();
-    var turn = state.circuitTurn && state.circuitTurn.date === state.todayDate ? state.circuitTurn.turn : 0;
     var plan = day.kind === 'plan' ? day.day : null;
+    var retry = day.kind === 'retry' ? day.spec : null;
+    if (retry) pick = null;
     var length = circuitLengthToday(day);
     var input = circuitBaseInput(length);
     // 기구 목록 전부를 열쇠에 — 없는 기구를 빼면(개수가 같아도) 다시 짠다
-    var key = [state.todayDate, day.kind, turn, plan ? [plan.benchmark, plan.format, plan.shape, plan.focus, plan.longChipper, plan.strengthTurn].join(',') : '',
-      (gym ? gym.id : '') + ':' + input.equipmentIds.join(',') + ':' + input.home, pain.map(function (p) { return p.joint + p.score; }).join(','),
-      state.lifter.level, length, day.kind === 'swap' ? swapFocusKey() : day.kind === 'second' ? secondRestMuscles().join(',') + '>' + nextDayMuscles().join(',') : '',
+    var key = [state.todayDate, day.kind, pick ? pick.format + '/' + pick.shape : '', plan ? [plan.benchmark, plan.format, plan.shape, plan.focus, plan.longChipper, plan.strengthTurn].join(',') : '',
+      (gym ? gym.id : '') + ':' + input.equipmentIds.join(',') + ':' + input.home + ':' + input.pullUpReady, pain.map(function (p) { return p.joint + p.score; }).join(','),
+      state.lifter.level, length, day.kind === 'swap' ? swapFocusKey() : day.kind === 'second' ? secondRestMuscles().join(',') + '>' + nextDayMuscles().join(',') : retry ? day.result.id : '',
       input.intensityStep, input.mode].join('|');
-    if (state.circuitBuilt && state.circuitBuilt.key === key) return state.circuitBuilt.session;
-    input.longChipper = Boolean(plan && plan.longChipper && !turn);
+    if (keep && state.circuitBuilt && state.circuitBuilt.key === key) return state.circuitBuilt.session;
+    input.longChipper = Boolean(plan && plan.longChipper && !pick);
     if (plan && plan.strengthTurn !== undefined) input.strengthTurn = plan.strengthTurn;
+    var chosen = pick ? { format: pick.format, shape: pick.shape } : {};
     var session;
-    if (day.kind === 'swap') {
-      session = E.swapCircuit(Object.assign(input, {
-        focusMuscles: todayFocusMuscles().slice(0, 6), focusWeights: todayFocusWeights(), avoidMuscles: nextDayMuscles(), turn: turn,
+    if (retry) {
+      // 같은 서킷 다시 하기 — 본 운동은 지난 기록 그대로, 그때 강도 단계 · 그날 강도로(빡세게는 오늘도 고를 수 있을 때만 내놓는다)
+      session = E.buildCircuit(Object.assign(input, {
+        retry: { main: retry.main, signature: retry.signature }, benchmark: retry.benchmark || null, intensityStep: retry.step,
+        mode: retry.mode === 'hard' && circuitHardNow('hard').mode === 'hard' ? 'hard' : 'base',
       }));
+    } else if (day.kind === 'swap') {
+      session = E.swapCircuit(Object.assign(input, {
+        focusMuscles: todayFocusMuscles().slice(0, 6), focusWeights: todayFocusWeights(), avoidMuscles: nextDayMuscles(), turn: 0,
+      }, chosen));
     } else if (day.kind === 'second') {
       // 하루 두 번째 서킷 — 오늘 근력으로 쓴 부위는 쉬게(근력 파트 없이 숨차기 · 몸통 · 안 쓴 부위), 다음 운동 날 부위도 세게 쓰지 않게
-      session = E.swapCircuit(Object.assign(input, { restMuscles: secondRestMuscles(), avoidMuscles: nextDayMuscles(), turn: turn }));
-    } else if (plan.benchmark && !turn) {
+      session = E.swapCircuit(Object.assign(input, { restMuscles: secondRestMuscles(), avoidMuscles: nextDayMuscles(), turn: 0 }, chosen));
+    } else if (pick) {
+      // 방식을 골랐다 — 기본 서킷 날이어도 그 방식의 보통 서킷(오늘은 견주지 않는다)
+      session = E.buildCircuit(Object.assign(input, { format: pick.format, shape: pick.shape, focus: plan.focus || 'full' }));
+    } else if (plan.benchmark) {
       session = E.buildCircuit(Object.assign(input, { benchmark: plan.benchmark }));
-    } else if (turn) {
-      session = E.swapCircuit(Object.assign(input, { focus: plan.focus || 'full', turn: turn }));
     } else {
       session = E.buildCircuit(Object.assign(input, { format: plan.format, shape: plan.shape, focus: plan.focus || 'full' }));
     }
-    state.circuitBuilt = { key: key, session: session };
+    if (keep) state.circuitBuilt = { key: key, session: session };
     return session;
   }
 
@@ -16564,7 +16731,7 @@
       onclick: function () {
         state.circuitSwap = { date: state.todayDate };
         state.circuitStrength = null;
-        state.circuitTurn = null;
+        state.circuitPick = null;
         persist();
         pushLog('서킷', '오늘은 근력 운동 대신 서킷으로 합니다.');
         render();
@@ -16592,6 +16759,78 @@
     ]);
   }
 
+  /** 방식 이름 — "하고 쉬기" · "시간 안에 최대한" … 사다리 · 긴 목록은 모양 이름 */
+  function circuitFormatName(main) {
+    if (main.shape === 'ladder' || main.shape === 'chipper') return E.CIRCUIT_SHAPE_NAMES_KO[main.shape];
+    return E.CIRCUIT_FORMAT_NAMES_KO[main.format] || '';
+  }
+
+  /**
+   * 방식 고르기 — 오늘 고를 수 있는 방식마다 한 줄(지금 것에 표시). 줄마다 오늘 숫자로 무엇을 하고 무엇이 남는지(엔진
+   * circuitFormatLine). 단계 규칙이 막는 방식은 흐린 줄과 까닭 한 줄. 기본 서킷 날은 맨 위에 기본 서킷 줄과 "다른 방식이면
+   * 오늘은 견주지 않는다" 한 줄. 고르면 오늘 서킷을 그 방식으로 다시 짠다(길이 · 강도 · 기구 · 하루 두 번째 규칙은 그대로) —
+   * 오늘만, 다시 켜도 그대로(circuitPick).
+   */
+  function openCircuitFormats() {
+    var day = circuitDayToday();
+    var session = circuitSessionToday();
+    if (!day || !session || day.kind === 'retry') return;
+    if (state.circuitRun && state.circuitRun.date === state.todayDate) return;
+    var pick = circuitPickToday();
+    var bench = day.kind === 'plan' && day.day && day.day.benchmark ? day.day.benchmark : null;
+    var nowFormat = session.longChipper ? 'forTime' : session.main.format;
+    var nowShape = session.longChipper ? 'chipper' : session.main.shape;
+    var choose = function (next) {
+      var same = pick ? pick.format === next.format && pick.shape === next.shape : !bench && next.format === nowFormat && next.shape === nowShape;
+      if (!same) {
+        state.circuitPick = next.format ? { date: state.todayDate, format: next.format, shape: next.shape } : null;
+        persist();
+        pushLog('서킷', '오늘 방식 — <b>' + (next.format ? next.name : E.benchmarkName(bench)) + '</b>');
+      }
+      modal.close();
+      render();
+    };
+    var row = function (cls, name, line, current, onPick) {
+      return el('button', {
+        type: 'button', class: 'second-row circuit-pick-row ' + cls + (current ? ' current' : ''), 'aria-current': current ? 'true' : null,
+        onclick: onPick,
+      }, [
+        el('span', { class: 'plan-main' }, [
+          el('span', { class: 'name' }, [document.createTextNode(name), current ? el('span', { class: 'circuit-pick-tag', text: '지금' }) : null]),
+          el('span', { class: 'plan-sets circuit-pick-line', text: line }),
+        ]),
+        el('span', { class: 'detail', 'aria-hidden': 'true', text: current ? '' : '›' }),
+      ]);
+    };
+    var rows = [];
+    if (bench) {
+      rows.push(row('circuit-pick-bench', E.benchmarkName(bench), '4주마다 같은 구성 · 지난번과 견줍니다', !pick, function () { choose({}); }));
+    }
+    E.circuitFormatOptions(circuitLevel(), circuitWeekIndex()).forEach(function (option) {
+      if (!option.allowed) {
+        // 단계 규칙이 막는 방식 — 있는 줄은 알게 흐리게, 까닭 한 줄
+        rows.push(el('div', { class: 'second-row second-off circuit-pick-row circuit-pick-off', 'aria-disabled': 'true', 'data-format': option.format }, [
+          el('span', { class: 'plan-main' }, [
+            el('span', { class: 'name', text: option.name }),
+            el('span', { class: 'second-why circuit-pick-why', text: option.why || '' }),
+          ]),
+        ]));
+        return;
+      }
+      var current = pick ? pick.format === option.format && pick.shape === option.shape : !bench && option.format === nowFormat && option.shape === nowShape;
+      var built = current ? session : circuitPlanWith({ format: option.format, shape: option.shape }, false);
+      if (!built) return;
+      var node = row('', option.name, E.circuitFormatLine(built.main), current, function () { choose(option); });
+      node.setAttribute('data-format', option.format + (option.shape !== 'rounds' ? '-' + option.shape : ''));
+      rows.push(node);
+    });
+    openModal('방식 고르기', null, [
+      bench ? el('p', { class: 'hint-line circuit-pick-bench-note', text: E.benchmarkPickNote(E.benchmarkName(bench)) }) : null,
+      el('div', { class: 'summary-list second-list circuit-pick-list' }, rows),
+      el('p', { class: 'hint-line circuit-pick-foot', text: '고르면 오늘 서킷을 그 방식으로 다시 짭니다. 길이 · 강도 · 기구는 그대로입니다.' }),
+    ]);
+  }
+
   /** 서킷 날의 오늘 화면 — 무엇을 어떻게 하는지 한 장, 아래 "서킷 시작", 그 밑에 되돌리는 글자 링크. */
   function renderCircuitDay() {
     var day = circuitDayToday();
@@ -16602,9 +16841,10 @@
     var last = done[done.length - 1];
     var running = state.circuitRun && state.circuitRun.date === state.todayDate && state.circuitRun.phase !== 'done';
     var second = day.kind === 'second';
+    var retry = day.kind === 'retry';
     screen.appendChild(el('div', { class: 'session-head today-head circuit-head' }, [
-      // 하루 두 번째 운동 — 제목 위에 작은 한 줄
-      second ? el('p', { class: 'second-kicker', text: '오늘 두 번째 운동' }) : null,
+      // 하루 두 번째 운동 · 같은 서킷 다시 하기 — 제목 위에 작은 한 줄
+      second ? el('p', { class: 'second-kicker', text: '오늘 두 번째 운동' }) : retry ? el('p', { class: 'second-kicker circuit-retry-kicker', text: '다시 도전' }) : null,
       el('h2', { class: 'today-title' }, [
         el('span', { class: 'today-day', text: '오늘은 서킷 운동' }),
         el('span', { class: 'today-sub', text: ' · 약 ' + session.totalMinutes + '분' }),
@@ -16619,12 +16859,33 @@
         el('b', { text: E.circuitResultText(last) }),
       ]));
     }
+    // 같은 서킷 다시 하기 — 지난번 숫자와 같은 구성이라는 한 줄(길이 · 강도도 그때 그대로라 고르는 칸이 없다)
+    if (retry && !last) {
+      body.push(el('p', { class: 'circuit-retry-note' }, [
+        el('span', { class: 'finisher-line-key', text: '지난번 ' + dateText(day.result.date) }),
+        el('b', { text: E.circuitScoreText(day.result) || E.circuitResultText(day.result) }),
+        el('span', { text: ' · 같은 구성으로 다시 해서 견줍니다' }),
+      ]));
+    }
     // 무엇인지 한 줄(크로스핏은 괄호 안의 견줌으로만) · 길이 · 강도 고르기(시작 전에만)
     body.push(el('p', { class: 'hint-line circuit-explain', text: E.CIRCUIT_EXPLAIN_KO }));
-    if (!running && !last) {
+    if (!running && !last && !retry) {
       body.push(el('div', { class: 'circuit-choices' }, [circuitLengthChoice(session.length || circuitLengthToday(day)), circuitModeChoice()]));
       // 지난번 고른 강도 · 기록으로 오늘 강도가 바뀌었으면 한 줄(자세히 › 강도 되돌리기)
       circuitIntensityRows().forEach(function (node) { body.push(node); });
+      // 방식 고르기 — 조용한 글자 링크. 줄마다 오늘 숫자로 무엇을 하고 무엇이 남는지(바퀴 수 · 걸린 시간)
+      body.push(el('button', {
+        type: 'button', class: 'link-btn circuit-pick-open', 'aria-haspopup': 'dialog',
+        'aria-label': '방식 고르기 — 지금 ' + circuitFormatName(main), onclick: openCircuitFormats,
+      }, [
+        el('span', { text: '방식 고르기' }),
+        el('span', { class: 'circuit-pick-now', text: '지금 ' + circuitFormatName(main) }),
+      ]));
+    }
+    // 기본 서킷 날에 다른 방식을 골랐다 — 오늘은 견주지 않는다
+    var benchDay = day.kind === 'plan' && day.day && day.day.benchmark ? day.day.benchmark : null;
+    if (benchDay && circuitPickToday() && !session.benchmark) {
+      body.push(el('p', { class: 'hint-line circuit-pick-bench-off', text: '오늘은 다른 방식을 골라 ' + withParticleJs(E.benchmarkName(benchDay), '과/와') + ' 견주지 않습니다.' }));
     }
     body.push(el('p', { class: 'hint-line circuit-flow', text:
       '몸 풀기 ' + session.warmupMinutes + '분' +
@@ -16695,17 +16956,6 @@
     }
     body.push(el('p', { class: 'hint-line circuit-scale-note', text: '동작이 힘들거나 쉬우면 운동 중에 쉽게 · 어렵게를 한 번 눌러 바꿉니다.' }));
     session.notes.slice(1).forEach(function (note) { body.push(el('p', { class: 'hint-line', text: note })); });
-    if (!running && !last) {
-      body.push(el('button', {
-        type: 'button', class: 'link-btn circuit-turn', text: '다른 방식으로 바꾸기',
-        onclick: function () {
-          var turn = state.circuitTurn && state.circuitTurn.date === state.todayDate ? state.circuitTurn.turn : 0;
-          state.circuitTurn = { date: state.todayDate, turn: turn + 1 };
-          persist();
-          render();
-        },
-      }));
-    }
 
     screen.appendChild(el('div', { class: 'sheet circuit-card' }, [
       el('div', { class: 'sheet-head' }, [
@@ -16715,12 +16965,18 @@
       el('div', { class: 'sheet-body' }, body),
     ]));
 
-    var undo = second ? secondBackLink() : day.kind === 'swap'
+    var undo = second ? secondBackLink() : retry
+      // 다시 하기를 그만두고 원래 오늘 운동으로
+      ? el('button', { type: 'button', class: 'circuit-link circuit-undo circuit-retry-undo', onclick: cancelCircuitRetry }, [
+        el('b', { text: '원래 운동으로 돌아가기' }),
+        el('span', { text: circuitFocusOn() && circuitPlanDay() && circuitPlanDay().kind === 'circuit' ? '오늘의 서킷' : todayDayName(state.session.name) }),
+      ])
+      : day.kind === 'swap'
       ? el('button', {
         type: 'button', class: 'circuit-link circuit-undo',
         onclick: function () {
           state.circuitSwap = null;
-          state.circuitTurn = null;
+          state.circuitPick = null;
           persist();
           pushLog('서킷', '원래 운동으로 돌아갔습니다.');
           render();
@@ -16751,18 +17007,42 @@
     ]));
   }
 
-  /** 서킷만 한 날의 둘째 운동 — 근력(프로그램 다음 날). 고를 수 없으면 까닭 한 줄, 다음 날이 없으면 없다 */
+  /**
+   * 서킷만 한 날의 둘째 운동 — 근력(프로그램 다음 날, 겹치면 겹친다는 한 줄) · 다른 날 고르기(보충 운동). 초보의 처음 4주면
+   * 까닭 한 줄, 다음 날이 없으면 없다.
+   */
   function circuitStrengthOffer() {
     if (!LIVE || secondPart() || state.todaySets.length > 0) return null;
     var offer = secondOffer();
     if (!offer.plan.open) return null;
+    var nodes = [];
     if (offer.plan.nextDay && offer.preview) {
-      return el('button', {
+      nodes.push(el('button', {
         type: 'button', class: 'circuit-link second-strength', onclick: function () { startSecondPart('strength'); },
-      }, [el('b', { text: '오늘 근력 운동도 하기' }), el('span', { text: secondDayText(offer.preview) })]);
+      }, [el('b', { text: '오늘 근력 운동도 하기' }), el('span', { text: secondDayText(offer.preview) })]));
+      if (offer.plan.overlap) nodes.push(el('p', { class: 'hint-line second-caution', text: secondCautionLine(offer) }));
+    } else {
+      var why = secondWhyLine(offer);
+      if (why) nodes.push(el('p', { class: 'hint-line second-why', text: why }));
     }
-    var why = secondWhyLine(offer);
-    return why ? el('p', { class: 'hint-line second-why', text: why }) : null;
+    if (secondHasOtherDays(offer)) {
+      nodes.push(el('button', { type: 'button', class: 'circuit-link second-other-open', onclick: openSecondOtherDays }, [
+        el('b', { text: '다른 날 고르기' }), el('span', { text: E.EXTRA_DAY_LINE_KO }),
+      ]));
+    }
+    return nodes.length ? el('div', { class: 'second-strength-offer' }, nodes) : null;
+  }
+
+  /** 서킷만 한 날의 "다른 날 고르기" — 프로그램의 다른 날을 보충 운동으로(가볍게 · 차례는 그대로) */
+  function openSecondOtherDays() {
+    var offer = secondOffer();
+    if (!offer.plan.open || !offer.plan.extraDay) return;
+    var rows = secondOtherRows(offer);
+    openModal('다른 날 고르기', null, [
+      el('p', { class: 'hint-line second-other-note', text: '보충 운동은 가볍게(4종목까지 · 2세트씩) 합니다. 다음 차례와 한 주 약속은 그대로입니다.' }),
+      rows.length ? el('div', { class: 'summary-list second-list second-other-list' }, rows)
+        : el('p', { class: 'hint-line second-other-none', text: '앞 운동에서 한 종목을 빼고 나니 따로 할 날이 없습니다.' }),
+    ]);
   }
 
   /* ── 서킷 진행 ───────────────────────────────── */
@@ -16962,6 +17242,8 @@
     if (kit.cable) items.push({ id: 'cable-station', name: '케이블' });
     if (kit.bands) items.push({ id: 'resistance-bands', name: '밴드' });
     if (kit.abWheel) items.push({ id: 'ab-wheel', name: '앱 휠' });
+    // 풀업 바 — 들고 오지 못하니 그 옆에 자리를 잡는다(그림에서 빠지지 않게 맨 앞)
+    if (kit.bar) items.unshift({ id: 'pull-up-bar', name: '풀업 바' });
     items.push({ id: '', name: '매트' });
     // 오른쪽 아래는 숫자 배지 자리 — 셋까지는 2열, 넷부터는 3열에 넷까지(기구 셋 + 매트). 다 적은 줄은 그림 아래에 있다
     var wide = items.length >= 4;
@@ -17499,6 +17781,8 @@
   /** 기록을 남긴다 — 오늘 세션(storage)의 circuit 칸. 한 주 약속 · 시즌이 운동한 날로 센다 */
   function saveCircuitResult(result) {
     state.circuitToday = circuitTodayList().concat([result]);
+    // 같은 서킷 다시 하기에 쓸 본 운동 — 시간 안에 최대한 · 빨리 끝내기만, 이 폰에만
+    rememberCircuitSpec(result, state.circuitRun && state.circuitRun.session);
     recordTodaySession();
     persist();
     advanceSeason();
@@ -18387,30 +18671,147 @@
     prepareCircuitTrack();
   }
 
+  /* ── 같은 서킷 다시 하기(다시 도전) ─────────────────────
+     시간 안에 최대한 · 빨리 끝내기를 마치면 그 본 운동을 이 폰에 남긴다(circuitSpecs — 엔진 circuitRetrySpec, 서버 설정 묶음에
+     안 싣는다). 다른 날 결과 화면(기록 탭 › 서킷 기록에서 연다)의 "같은 서킷 다시 하기"가 오늘 운동을 그 서킷으로 바꾼다 —
+     본 운동이 같고 견주는 열쇠도 같아서 끝나면 지난번과 숫자로 견준다. 남긴 것이 없는 예전 기록에는 줄이 없다. */
+
+  /** 남겨 둘 다시 하기 수 — 오래된 것부터 지운다 */
+  var CIRCUIT_SPECS_KEEP = 30;
+
+  /** 이 기록에 남긴 다시 하기 — 모양을 엔진이 본다(readCircuitRetrySpec). 없으면 null */
+  function circuitSpecFor(result) {
+    var raw = result && state.circuitSpecs ? state.circuitSpecs[result.id] : null;
+    return raw ? E.readCircuitRetrySpec(raw) : null;
+  }
+
+  /** 마친 서킷의 본 운동을 이 폰에 남긴다 — 시간 안에 최대한 · 빨리 끝내기만(엔진이 고른다), 최근 30개까지 */
+  function rememberCircuitSpec(result, session) {
+    var spec = session ? E.circuitRetrySpec(session, result) : null;
+    if (!spec) return;
+    spec.date = result.date;
+    var next = Object.assign({}, state.circuitSpecs || {});
+    next[result.id] = spec;
+    Object.keys(next)
+      .sort(function (a, b) { return String((next[b] && next[b].date) || '') < String((next[a] && next[a].date) || '') ? -1 : 1; })
+      .slice(CIRCUIT_SPECS_KEEP)
+      .forEach(function (id) { delete next[id]; });
+    state.circuitSpecs = next;
+  }
+
+  /** 오늘 다시 하는 서킷 — { spec, result }. 날이 다르거나 남긴 것 · 그 기록이 없으면 null */
+  function circuitRetryToday() {
+    var retry = state.circuitRetry;
+    if (!retry || retry.date !== state.todayDate) return null;
+    var result = null;
+    state.history.forEach(function (session) {
+      (session.circuit || []).forEach(function (item) { if (item && item.id === retry.id && E.isCircuitResult(item)) result = item; });
+    });
+    var spec = result ? circuitSpecFor(result) : null;
+    return spec ? { spec: spec, result: result } : null;
+  }
+
+  /** 오늘 아직 아무 운동도 안 했는가 — 다시 하기는 오늘 운동을 그 서킷으로 바꾼다 */
+  function circuitDayFree() {
+    return !secondPart() && !state.started && !state.sessionStartedAt && !state.sessionClosed && state.todaySets.length === 0 &&
+      (state.circuitSets || []).length === 0 && circuitTodayList().length === 0 && !(state.circuitRun && state.circuitRun.date === state.todayDate);
+  }
+
+  /**
+   * 이 기록을 같은 서킷으로 다시 할 수 있는가 — { ok, why }. 남긴 것이 없으면(예전 기록 · 1분마다 · 하고 쉬기) null — 줄을 안 보인다.
+   * 오늘 기록이면 다른 날 할 수 있다는 한 줄, 오늘 이미 운동했거나 오늘 조건으로 못 하면 까닭 한 줄.
+   */
+  function circuitRetryOffer(result) {
+    if (!LIVE || !result || !state.lifter || !state.program) return null;
+    if (result.format !== 'amrap' && result.format !== 'forTime') return null;
+    var spec = circuitSpecFor(result);
+    if (!spec) return null;
+    if (result.date >= state.todayDate) return { ok: false, why: '다른 날 기록 탭의 서킷 기록에서 같은 서킷을 다시 해 오늘과 견줄 수 있습니다.' };
+    if (!circuitDayFree()) return { ok: false, why: '오늘은 이미 운동을 했습니다. 다른 날 여기서 다시 할 수 있습니다.' };
+    var input = circuitBaseInput(E.circuitLengthOf(spec.length || circuitPlanLength(), state.lifter.level));
+    if (!E.circuitRetryOk(input, spec.main) || (spec.mode === 'hard' && circuitHardNow('hard').mode !== 'hard')) {
+      return { ok: false, why: '오늘 기구 · 아픈 곳 · 강도로는 같은 구성을 할 수 없습니다.' };
+    }
+    return { ok: true };
+  }
+
+  /** 결과 화면의 "같은 서킷 다시 하기" — 할 수 있으면 버튼, 아니면 까닭 한 줄. 남긴 것이 없으면 null */
+  function circuitRetryNode(result) {
+    var offer = circuitRetryOffer(result);
+    if (!offer) return null;
+    if (!offer.ok) return el('p', { class: 'hint-line circuit-retry-why', text: offer.why });
+    return el('button', {
+      type: 'button', class: 'finish quiet circuit-retry', onclick: function () { startCircuitRetry(result); },
+    }, [
+      el('b', { text: '같은 서킷 다시 하기' }),
+      el('span', { class: 'circuit-retry-sub', text: ' · 오늘 운동을 이 서킷으로' }),
+    ]);
+  }
+
+  /** 오늘 운동을 그 서킷으로 — 본 운동 그대로, 끝나면 지난번과 견준다 */
+  function startCircuitRetry(result) {
+    var offer = circuitRetryOffer(result);
+    if (!offer || !offer.ok) return;
+    state.circuitRetry = { date: state.todayDate, id: result.id };
+    state.circuitPick = null;
+    state.circuitStrength = null;
+    state.circuitBuilt = null;
+    persist();
+    pushLog('서킷', '같은 서킷 다시 하기 — 지난번(' + dateText(result.date) + ') <b>' + E.circuitResultText(result) + '</b>');
+    if (modal.open) modal.close();
+    state.tab = 'today';
+    render();
+    screen.scrollTop = 0;
+  }
+
+  /** 오늘 다시 하기를 그만둔다 — 원래 오늘 운동으로 */
+  function cancelCircuitRetry() {
+    state.circuitRetry = null;
+    state.circuitBuilt = null;
+    persist();
+    pushLog('서킷', '원래 운동으로 돌아갔습니다.');
+    render();
+    screen.scrollTop = 0;
+  }
+
   /* ── 서킷 결과 ─────────────────────────────── */
 
-  /** 결과 — 운동 끝 화면과 같은 틀: 끝! · 결과 숫자 → 지난번보다 → 내 선수 · 오른 점수 → 다음 운동 → 자세히 */
+  /**
+   * 결과 — 운동 끝 화면과 같은 틀: 끝! · 결과 숫자(시간 안에 최대한 · 빨리 끝내기는 크게) → 지난번보다(한 줄) → 내 선수 ·
+   * 오른 점수 → 다음 운동 → 같은 서킷 다시 하기 → 자세히. 지난 기록(기록 탭에서 연 것)은 내 선수 · 다음 운동 · 강도 묻기 없이.
+   */
   function openCircuitResult(result) {
     var history = circuitHistory().filter(function (item) { return item.id !== result.id; });
     var comparison = E.compareCircuit(result, history);
     var run = state.circuitRun && state.circuitRun.result && state.circuitRun.result.id === result.id ? state.circuitRun : null;
     var minutes = run ? Math.max(1, Math.round((Date.now() - run.startedAt) / 60000)) : 0;
+    var today = result.date === state.todayDate;
+    var big = E.circuitScoreText(result);
     var body = [];
+    var title = result.strengthOnly || (result.stoppedAtSecond !== undefined && result.completed !== true) ? '여기까지 잘했습니다' : today ? '오늘 서킷 끝!' : '서킷 기록';
+    var what = (result.length ? result.length + '분 서킷' : (E.CIRCUIT_FORMAT_NAMES_KO[result.format] || '') + ' ' + result.minutes + '분') + (minutes ? ' · 운동 ' + minutes + '분' : '');
     body.push(el('div', { class: 'summary-hero circuit-result-hero' }, [
-      el('p', { class: 'summary-hero-title', text: result.strengthOnly || (result.stoppedAtSecond !== undefined && result.completed !== true) ? '여기까지 잘했습니다' : '오늘 서킷 끝!' }),
+      el('p', { class: 'summary-hero-title', text: title }),
+      // 기록이 남는 방식 — 그날의 숫자를 크게("7바퀴 + 5개" · "12분 40초"), 무엇으로 쟀는지 아래 한 줄
+      big ? el('p', { class: 'circuit-result-big' }, [el('b', { class: 'circuit-result-score', text: big })]) : null,
+      big ? el('p', { class: 'circuit-result-what', text: circuitScoreLabel(result) }) : null,
       el('p', { class: 'summary-hero-meta' }, [
-        el('b', { class: 'circuit-result-score', text: E.circuitResultText(result) }),
-        el('span', { text: ' · ' + (result.length ? result.length + '분 서킷' : (E.CIRCUIT_FORMAT_NAMES_KO[result.format] || '') + ' ' + result.minutes + '분') + (minutes ? ' · 운동 ' + minutes + '분' : '') }),
+        big ? null : el('b', { class: 'circuit-result-score', text: E.circuitResultText(result) }),
+        el('span', { text: (big ? '' : ' · ') + what }),
         // 빡세게로 한 날 — 딱지
         result.mode === 'hard' ? el('span', { class: 'history-tag circuit-hard-tag', text: E.circuitResultTags(result)[0] }) : null,
       ]),
     ]));
-    // 오늘 강도는 어땠나요? — 오늘 서킷에 한 번(다시 누르면 바꾼다). 다음 서킷의 강도가 이것을 본다
-    if (result.date === state.todayDate) body.push(circuitIntensityAsk(result));
-    else if (result.intensity) body.push(el('p', { class: 'hint-line circuit-intensity-said', text: '강도 · ' + E.CIRCUIT_INTENSITY_LABELS_KO[result.intensity] }));
-    // 블록마다 한 줄 — 근력 파트(동작마다 세트) · 본 운동 결과 · 두 번째 블록
-    if (result.strength || result.extra || result.finisher || result.closer || result.length) body.push(circuitBlockList(result));
-    if (comparison.previous) {
+    // 지난번과 — 큰 숫자 바로 밑(같은 구성 · 같은 그날 강도일 때만)
+    var delta = E.circuitScoreDelta(result, comparison.previous);
+    if (comparison.previous && delta) {
+      // 같은 구성 · 같은 그날 강도의 지난 기록 — 한 줄("지난번보다 1바퀴 더" · "48초 빨라졌습니다")과 그때 숫자
+      body.push(el('p', { class: 'summary-better circuit-better circuit-delta' }, [
+        el('b', { class: 'circuit-delta-line', text: delta }),
+        el('span', { class: 'circuit-delta-was', text: '지난번(' + dateText(comparison.previous.date) + ') ' + E.circuitResultText(comparison.previous) +
+          (comparison.scaleChanged ? ' · 강도가 달랐습니다' : '') + (comparison.swapped ? ' · ' + E.SWAP_COMPARE_NOTE_KO : '') }),
+      ]));
+    } else if (comparison.previous) {
       body.push(el('p', { class: 'summary-better circuit-better' }, [
         el('span', { class: 'summary-better-kicker', text: '지난번보다' }),
         el('b', { text: comparison.trend === 'better' ? '나아졌습니다' : comparison.trend === 'same' ? '같습니다' : '조금 못했습니다' }),
@@ -18420,12 +18821,22 @@
     } else if (comparison.text) {
       body.push(el('p', { class: 'hint-line circuit-first', text: comparison.text }));
     }
-    var seasonLine = seasonFeedback();
-    var player = seasonCard({ finish: seasonLine || '' });
-    if (player) body.push(player);
-    else if (seasonLine) body.push(el('p', { class: 'season-feedback', text: seasonLine }));
-    var teaser = circuitNextTeaser();
-    if (teaser) body.push(el('p', { class: 'challenge-line summary-challenge circuit-teaser', text: teaser }));
+    // 오늘 강도는 어땠나요? — 오늘 서킷에 한 번(다시 누르면 바꾼다). 다음 서킷의 강도가 이것을 본다
+    if (today) body.push(circuitIntensityAsk(result));
+    else if (result.intensity) body.push(el('p', { class: 'hint-line circuit-intensity-said', text: '강도 · ' + E.CIRCUIT_INTENSITY_LABELS_KO[result.intensity] }));
+    // 블록마다 한 줄 — 근력 파트(동작마다 세트) · 본 운동 결과 · 두 번째 블록
+    if (result.strength || result.extra || result.finisher || result.closer || result.length) body.push(circuitBlockList(result));
+    if (today) {
+      var seasonLine = seasonFeedback();
+      var player = seasonCard({ finish: seasonLine || '' });
+      if (player) body.push(player);
+      else if (seasonLine) body.push(el('p', { class: 'season-feedback', text: seasonLine }));
+      var teaser = circuitNextTeaser();
+      if (teaser) body.push(el('p', { class: 'challenge-line summary-challenge circuit-teaser', text: teaser }));
+    }
+    // 같은 서킷 다시 하기 — 남긴 것이 있는 기록에만(오늘 것이면 다른 날 할 수 있다는 한 줄)
+    var retryNode = circuitRetryNode(result);
+    if (retryNode) body.push(retryNode);
     var details = [
       el('div', { class: 'list-label', text: '한 동작' }),
       el('ul', { class: 'cue-list' }, result.moves.map(function (line, at) {
@@ -18440,6 +18851,15 @@
       el('button', { type: 'button', class: 'finish circuit-result-close', text: '닫기', onclick: function () { modal.close(); render(); } }),
     ]));
     openModal(result.name, dateText(result.date), body);
+  }
+
+  /** 큰 숫자 아래 한 줄 — 무엇으로 쟀는가("시간 안에 최대한 15분 · 바퀴 수" · "빨리 끝내기 3바퀴 · 걸린 시간") */
+  function circuitScoreLabel(result) {
+    if (result.format === 'amrap') {
+      return (result.shape === 'ladder' ? E.CIRCUIT_SHAPE_NAMES_KO.ladder : E.CIRCUIT_FORMAT_NAMES_KO.amrap) + ' ' + result.minutes + '분 · 바퀴 수';
+    }
+    var name = result.shape === 'chipper' ? E.CIRCUIT_SHAPE_NAMES_KO.chipper : E.CIRCUIT_FORMAT_NAMES_KO.forTime;
+    return result.capped ? name + ' · 제한 ' + result.minutes + '분까지 한 만큼' : name + ' · 걸린 시간';
   }
 
   /** 결과 화면의 "오늘 강도는 어땠나요?" — 쉬웠어요 · 적당했어요 · 힘들었어요 · 너무 힘들었어요(두 줄) */
@@ -18483,36 +18903,50 @@
     return nextWorkoutLine();
   }
 
-  /** 기록 › 자세히 — 기본 서킷마다 지난 기록(최근 것부터) */
+  /**
+   * 기록 탭의 서킷 기록 한 곳 — 기본 서킷 1 · 2 · 3마다 지난번과 최고(같은 구성끼리, 엔진 circuitRecordBook), 최근 바퀴 수 ·
+   * 걸린 시간 기록(시간 안에 최대한 · 빨리 끝내기). 줄을 누르면 그 결과(지난번과 견준 한 줄 · 같은 서킷 다시 하기).
+   * 서킷 기록이 하나도 없으면 없다. 1분마다 · 하고 쉬기만 했으면 그 말 한 줄.
+   */
   function circuitBenchCard() {
     var all = circuitHistory();
-    var numbers = [1, 2, 3].filter(function (number) { return E.benchmarkHistory(all, number).length > 0; });
-    var recent = all.filter(function (item) { return !item.benchmark; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; }).slice(0, 3);
-    if (numbers.length === 0 && recent.length === 0) return null;
+    if (!all.some(function (item) { return !item.strengthOnly; })) return null;
+    var book = E.circuitRecordBook(all, 4);
     var body = [];
-    numbers.forEach(function (number) {
-      var list = E.benchmarkHistory(all, number);
-      body.push(el('div', { class: 'list-label', text: E.benchmarkName(number) + ' · ' + (E.CIRCUIT_FORMAT_NAMES_KO[list[0].format] || '') + ' ' + list[0].minutes + '분' }));
-      body.push(el('div', { class: 'summary-list circuit-bench-list' }, list.slice(0, 6).map(function (item, at) {
-        var better = list[at + 1] ? E.compareCircuit(item, [list[at + 1]]).trend : null;
-        return el('div', { class: 'record' }, [
-          el('span', { text: dateText(item.date) }),
-          better === 'better' ? el('span', { class: 'pr', text: '늘었음' }) : null,
-          // 빡세게로 한 날은 딱지 — 기본으로 한 날과는 견주지 않는다
-          item.mode === 'hard' ? el('span', { class: 'history-tag circuit-hard-tag', text: E.circuitResultTags(item)[0] }) : null,
-          el('span', { class: 'detail', text: E.circuitResultText(item) }),
-        ]);
-      })));
+    var row = function (item, cls, children) {
+      return el('button', { type: 'button', class: 'circuit-record-row ' + cls, onclick: function () { openCircuitResult(item); } }, children.concat([
+        el('span', { class: 'detail', 'aria-hidden': 'true', text: '›' }),
+      ]));
+    };
+    book.benchmarks.forEach(function (entry) {
+      var last = entry.last;
+      var sameBest = entry.best.id === last.id;
+      body.push(row(last, 'circuit-record-bench', [
+        el('span', { class: 'circuit-record-main' }, [
+          el('b', { class: 'circuit-record-name', text: E.benchmarkName(entry.number) }),
+          el('span', { class: 'circuit-record-what', text: (E.CIRCUIT_FORMAT_NAMES_KO[last.format] || '') + ' ' + last.minutes + '분' + (last.mode === 'hard' ? ' · 빡세게' : '') }),
+        ]),
+        el('span', { class: 'circuit-record-score' }, [
+          el('span', { class: 'circuit-record-best', text: '최고 ' + E.circuitResultText(entry.best) }),
+          el('span', { class: 'circuit-record-last', text: sameBest ? '지난번(' + dateText(last.date) + ')이 최고' : '지난번 ' + E.circuitResultText(last) + ' · ' + dateText(last.date) }),
+        ]),
+      ]));
     });
-    if (numbers.length === 0) body.push(el('p', { class: 'hint-line', text: '기본 서킷 1 · 2 · 3은 서킷 위주로 하면 4주마다 같은 구성으로 돌아옵니다. 그때부터 여기서 늘어난 것을 봅니다.' }));
-    if (recent.length) {
-      body.push(el('div', { class: 'list-label', text: '최근 서킷' }));
-      body.push(el('div', { class: 'summary-list' }, recent.map(function (item) {
-        return el('div', { class: 'record' }, [
-          el('span', { text: dateText(item.date) }),
-          el('span', { class: 'detail', text: (item.length ? item.length + '분 · ' : '') + (item.mode === 'hard' ? '빡세게 · ' : '') + (E.CIRCUIT_FORMAT_NAMES_KO[item.format] || '') + ' ' + item.minutes + '분 · ' + E.circuitResultText(item) }),
-        ]);
-      })));
+    if (book.recent.length) {
+      if (book.benchmarks.length) body.push(el('div', { class: 'list-label circuit-record-label', text: '최근 기록' }));
+      book.recent.forEach(function (item) {
+        body.push(row(item, 'circuit-record-recent', [
+          el('span', { class: 'circuit-record-main' }, [
+            el('b', { class: 'circuit-record-name', text: E.circuitScoreText(item) || E.circuitResultText(item) }),
+            el('span', { class: 'circuit-record-what', text: (item.shape === 'ladder' ? E.CIRCUIT_SHAPE_NAMES_KO.ladder : item.shape === 'chipper' ? E.CIRCUIT_SHAPE_NAMES_KO.chipper : E.CIRCUIT_FORMAT_NAMES_KO[item.format]) +
+              ' ' + item.minutes + '분' + (item.mode === 'hard' ? ' · 빡세게' : '') }),
+          ]),
+          el('span', { class: 'circuit-record-date', text: dateText(item.date) }),
+        ]));
+      });
+    }
+    if (!book.benchmarks.length && !book.recent.length) {
+      body.push(el('p', { class: 'hint-line', text: '시간 안에 최대한 · 빨리 끝내기로 하면 바퀴 수 · 걸린 시간이 여기 남습니다. 카드의 "방식 고르기"에서 고릅니다.' }));
     }
     return el('div', { class: 'sheet circuit-bench-card' }, [
       el('div', { class: 'sheet-head' }, [el('h3', { text: '서킷 기록' })]),
@@ -21859,6 +22293,9 @@
     if (player) screen.appendChild(player);
     var days = historyCard(3);
     if (days) screen.appendChild(days);
+    // 서킷 기록 — 서킷을 한 사람만. 기본 서킷 1 · 2 · 3의 지난번 · 최고, 최근 바퀴 수 · 걸린 시간(누르면 결과 · 다시 하기)
+    var circuitCard = circuitBenchCard();
+    if (circuitCard) screen.appendChild(circuitCard);
     renderProgress('main');
 
     var open = Boolean(state.recordMore);
@@ -21952,9 +22389,6 @@
     screen.appendChild(tierCard(currentTier()));
     scheduleCard(false);
     renderProgress('more');
-    // 서킷 기록 — 기본 서킷마다 지난 기록(4주마다 같은 구성), 최근 서킷
-    var circuitCard = circuitBenchCard();
-    if (circuitCard) screen.appendChild(circuitCard);
     volumeDetailCards();
     weekDetailCards();
   }

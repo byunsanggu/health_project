@@ -26,6 +26,21 @@ export default async function ({ page, url, shot }) {
   check((await page.locator('.circuit-bench-note').textContent()).includes('4주마다'), '4주마다 돌아온다는 말이 없습니다');
   check((await page.locator('.circuit-undo').textContent()).includes('오늘은 근력 운동으로 하기'), '근력으로 바꾸는 링크가 없습니다');
   await shot('2-plan-day');
+  // 방식 고르기 — 기본 서킷 날은 맨 위 기본 서킷 줄(지금)과 "다른 방식이면 오늘은 견주지 않는다" 한 줄
+  await page.locator('.circuit-card .circuit-pick-open').click();
+  await page.locator('dialog[open] .circuit-pick-list').waitFor();
+  check((await page.locator('dialog[open] .circuit-pick-bench-note').textContent()).trim() === '오늘은 기본 서킷 1입니다. 다른 방식을 고르면 오늘은 지난번과 견주지 않습니다.', '기본 서킷 날 한 줄이 없습니다');
+  check(await page.locator('dialog[open] .circuit-pick-bench[aria-current="true"]').count() === 1, '기본 서킷 줄이 지금으로 표시되지 않았습니다');
+  await shot('2b-format-sheet-bench');
+  await page.locator('dialog[open] button.circuit-pick-row', { hasText: '하고 쉬기' }).click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  check((await page.locator('.circuit-card h3').textContent()).trim() === '오늘의 서킷', '다른 방식을 골랐는데 기본 서킷 그대로입니다');
+  check((await page.locator('.circuit-pick-bench-off').textContent()).includes('기본 서킷 1과 견주지 않습니다'), '오늘은 견주지 않는다는 한 줄이 없습니다: ' + await page.locator('.circuit-card').innerText());
+  // 다시 기본 서킷으로
+  await page.locator('.circuit-card .circuit-pick-open').click();
+  await page.locator('dialog[open] .circuit-pick-bench').click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  check((await page.locator('.circuit-card h3').textContent()).trim() === '기본 서킷 1', '기본 서킷으로 돌아가지 않았습니다');
   await page.locator('.circuit-undo').click();
   await page.locator('.circuit-swap-link').waitFor();
   check(await page.locator('.circuit-card').count() === 0, '근력으로 바꿨는데 서킷 카드가 남았습니다');

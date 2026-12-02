@@ -4,7 +4,7 @@
 //   30분: 근력 파트 없이 몸 풀기 → 본 운동 → 스트레칭. 360×640 · 390×844에서 가로로 밀리지 않는다.
 //   본 운동 바로 앞(근력 파트가 있으면 그 뒤)에 동작 연습 — "다음 동작"으로 넘기고, 안 누르면 저절로, 건너뛸 수 있다.
 //   카드의 본 운동 제목 밑에 속도 한 줄, 본 운동 시작에 속도 자막.
-import { check, onboard, tab } from './lib.mjs';
+import { check, onboard, pickCircuitFormat, tab } from './lib.mjs';
 
 const DAY = 24 * 3600 * 1000;
 const START = Date.parse('2026-11-24T18:00:00+09:00'); // 화요일
@@ -42,22 +42,18 @@ async function storedCircuitSets(page) {
 }
 
 /**
- * "시간 안에 최대한"이 나올 때까지 다른 방식으로 바꾼다. 헬스장의 본 운동은 한자리라 유산소 기계 동작이 없다 —
+ * "방식 고르기"로 "시간 안에 최대한"을 고른다. 헬스장의 본 운동은 한자리라 유산소 기계 동작이 없다 —
  * 카드의 본 운동 목록(두 번째 블록 목록은 빼고)에 기계 유산소 줄이 있으면 실패로 돌려준다.
  */
 async function pickCardioMain(page) {
-  for (let guard = 0; guard < 10; guard += 1) {
-    const found = await page.evaluate(() => {
-      const format = document.querySelector('.circuit-format').textContent.trim();
-      if (!/^시간 안에 최대한/.test(format)) return null;
-      const list = document.querySelector('.circuit-main-label ~ .circuit-moves');
-      const machines = list ? [...list.querySelectorAll('.circuit-cardio')].filter((node) => /\d+(m|칼로리)|화면/.test(node.textContent)).length : 0;
-      return { format, machines };
-    });
-    if (found) return found;
-    await page.locator('.circuit-turn').click();
-  }
-  return null;
+  await pickCircuitFormat(page, '시간 안에 최대한');
+  return page.evaluate(() => {
+    const format = document.querySelector('.circuit-format').textContent.trim();
+    if (!/^시간 안에 최대한/.test(format)) return null;
+    const list = document.querySelector('.circuit-main-label ~ .circuit-moves');
+    const machines = list ? [...list.querySelectorAll('.circuit-cardio')].filter((node) => /\d+(m|칼로리)|화면/.test(node.textContent)).length : 0;
+    return { format, machines };
+  });
 }
 
 export default async function ({ page, url, shot }) {

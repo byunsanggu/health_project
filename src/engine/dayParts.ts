@@ -6,8 +6,11 @@
  *   · 날짜 하나에 기록 하나(SessionLog)는 그대로 두고, 그 안에서 운동을 둘(part 1 · 2)로 가른다. 세트 · 서킷 결과 ·
  *     유산소는 자기 part 칸을 들고, 예전 기록(칸이 없다)은 첫 번째로 읽는다. 다음 무게 · 한 주 세트는 그날 세트를
  *     둘 다 읽으므로 잃는 것이 없다.
- *   · 두 번째로 프로그램 다음 날을 미리 하는 것은 앞 운동에서 쓴 주 근육과 겹치지 않을 때만 — 상체 · 하체 번갈아는
- *     되고(아침 상체, 저녁 하체), 전신은 늘 겹쳐서 안 된다. 근육은 쉬는 동안 자란다. 초보의 처음 4주는 하루 한 번이다.
+ *   · 두 번째로 프로그램 다음 날을 미리 할 수 있다 — 앞 운동에서 쓴 주 근육과 겹치면(전신 · 상체 또 하기) 막지 않고
+ *     한 줄로 알린다("오전에 한 부위와 겹칩니다 · 회복이 덜 돼 무게가 덜 나올 수 있습니다"). 차례가 넘어가고 약속에 하나 더 센다.
+ *     "하체 말고도 그냥 상체 또 할 수도 있는 거고." 초보의 처음 4주는 하루 한 번이다.
+ *   · 프로그램의 다른 날을 골라 "보충 운동"으로 할 수도 있다(다른 날 고르기) — 가볍게(4종목까지 · 앞 운동에서 한 종목은 빼고 ·
+ *     2세트씩), 차례는 그대로 두고 약속 · 시즌에도 세지 않는다(parts[1].extra). 세트는 진짜 세트라 한 주 세트 · 다음 무게가 읽는다.
  *   · 서킷 · 유산소는 두 번째로 해도 되지만 그날을 두 번 세지 않는다(streak.ts workoutCount). 근력 날에는 빡세게 서킷이 없다.
  *   · 하루 두 번까지. 세 번째는 없다("운동 더 하기"로 지금 운동에 몇 세트 더 붙이는 것은 그대로).
  *
@@ -47,20 +50,23 @@ export function partMinutes(part: Pick<WorkoutPart, 'startedAt' | 'endedAt'> | n
   return Math.max(1, Math.round((part.endedAt - part.startedAt) / 60000));
 }
 
-/** 운동 이름 — 근력은 쉬운 날 이름("상체 ①"), 서킷 · 유산소는 그 말. */
-export function partName(kind: WorkoutPartKind, name?: string): string {
+/** 보충 운동(다른 날 고르기)의 덧붙임 — "상체 ② 보충" */
+export const EXTRA_PART_KO = '보충';
+
+/** 운동 이름 — 근력은 쉬운 날 이름("상체 ①", 보충이면 "상체 ② 보충"), 서킷 · 유산소는 그 말. */
+export function partName(kind: WorkoutPartKind, name?: string, extra?: boolean): string {
   if (kind === 'circuit') return '서킷';
   if (kind === 'cardio') return '유산소';
-  return name ? dayShortName(name) : '근력 운동';
+  return (name ? dayShortName(name) : '근력 운동') + (extra ? ` ${EXTRA_PART_KO}` : '');
 }
 
 /**
  * 기록의 한 줄 — "아침 · 상체 ① 48분", "저녁 · 서킷 30분". 시각을 모르면 이름만, 분을 모르면 분 없이.
  * hour는 시작 시각의 시(그 기기의 시계) — 앱이 바꿔 넘긴다.
  */
-export function partTitle(input: { hour: number | null | undefined; kind: WorkoutPartKind; name?: string; minutes?: number | null }): string {
+export function partTitle(input: { hour: number | null | undefined; kind: WorkoutPartKind; name?: string; minutes?: number | null; extra?: boolean }): string {
   const time = typeof input.hour === 'number' ? PART_TIME_KO[partTimeOf(input.hour)] : '';
-  const name = partName(input.kind, input.name);
+  const name = partName(input.kind, input.name, input.extra);
   const minutes = input.minutes && input.minutes > 0 ? ` ${Math.round(input.minutes)}분` : '';
   return (time ? `${time} · ` : '') + name + minutes;
 }
@@ -73,6 +79,8 @@ export interface PartView {
   startedAt?: number;
   endedAt?: number;
   name?: string;
+  /** 보충 운동(다른 날 고르기) — 차례 · 약속에 세지 않는다 */
+  extra?: boolean;
   sets: SetLog[];
   circuit: unknown[];
   cardio: CardioEntry[];
@@ -108,6 +116,7 @@ export function splitParts(session: Pick<SessionLog, 'sets' | 'circuit' | 'cardi
       startedAt: own?.startedAt,
       endedAt: own?.endedAt,
       name: own?.name,
+      ...(own?.extra ? { extra: true } : {}),
       sets: mySets,
       circuit: myCircuit,
       cardio: cardio.filter((entry) => partOf(entry) === n),
@@ -196,17 +205,22 @@ export interface SecondWorkoutInput {
   next: MuscleWeights | null;
 }
 
-export type SecondDayWhy = 'overlap' | 'beginner' | 'none';
+/** 다음 날을 못 미리 하는 까닭 — 초보의 처음 4주 · 다음 날이 없다. 겹치는 것은 막지 않는다(overlap · 한 줄로 알린다) */
+export type SecondDayWhy = 'beginner' | 'none';
 
 export interface SecondWorkoutPlan {
   /** 두 번째 운동을 고를 수 있는가 — 하루 두 번까지 */
   open: boolean;
-  /** 프로그램 다음 날(근력)을 미리 할 수 있는가 */
+  /** 프로그램 다음 날(근력)을 미리 할 수 있는가 — 겹쳐도 된다(overlap이면 한 줄로 알린다) */
   nextDay: boolean;
-  /** 못 하는 까닭 — 겹친다 · 초보의 처음 4주 · 다음 날이 없다 */
+  /** 못 하는 까닭 — 초보의 처음 4주 · 다음 날이 없다 */
   why: SecondDayWhy | null;
+  /** 다음 날이 앞 운동과 주 근육이 겹친다 — 고를 수 있고, 겹친다는 한 줄을 붙인다 */
+  overlap: boolean;
   /** 겹치는 부위(주로 쓰는 것) */
   shared: MuscleGroup[];
+  /** 프로그램의 다른 날을 보충 운동으로 할 수 있는가(다른 날 고르기) — 초보의 처음 4주는 아니다 */
+  extraDay: boolean;
   /** 서킷 — 첫 운동이 근력일 때(서킷 뒤에 또 서킷은 없다) */
   circuit: boolean;
   /** 유산소만 — 첫 운동이 근력일 때 */
@@ -214,28 +228,64 @@ export interface SecondWorkoutPlan {
 }
 
 /**
- * 두 번째 운동 고르기 — 첫 운동이 근력이면 다음 날 미리 하기 · 서킷 · 유산소, 서킷이면 근력(다음 날)만.
- * 다음 날은 겹치지 않을 때만, 초보는 처음 4주에는 안 된다.
+ * 두 번째 운동 고르기 — 첫 운동이 근력이면 다음 날 미리 하기 · 다른 날 고르기(보충) · 서킷 · 유산소, 서킷이면 근력(다음 날 ·
+ * 다른 날)만. 다음 날은 겹쳐도 고를 수 있고(겹친다는 한 줄), 초보는 처음 4주에는 근력을 두 번 하지 않는다.
  */
 export function secondWorkoutPlan(input: SecondWorkoutInput): SecondWorkoutPlan {
   const open = input.partsDone >= 1 && input.partsDone < MAX_PARTS;
   const shared = input.next ? sharedMainMuscles(input.earlier, input.next) : [];
   const early = input.level === 'beginner' && input.programWeek < BEGINNER_SOLO_WEEKS;
-  const why: SecondDayWhy | null = !input.next ? 'none' : early ? 'beginner' : shared.length ? 'overlap' : null;
+  const why: SecondDayWhy | null = !input.next ? 'none' : early ? 'beginner' : null;
   const strengthFirst = input.first === 'strength';
   return {
     open,
     nextDay: open && why === null,
     why,
+    overlap: why === null && shared.length > 0,
     shared,
+    extraDay: open && !early,
     circuit: open && strengthFirst,
     cardio: open && strengthFirst,
   };
 }
 
-/** 겹칠 때 한 줄 — 앞 운동이 아침이었으면 "오전에", 아니면 "아까". */
+/** 겹칠 때 한 줄 — 앞 운동이 아침이었으면 "오전에", 아니면 "아까". 막지 않고 알린다 */
 export function secondOverlapLine(firstTime: PartTime | null): string {
-  return (firstTime === 'morning' ? '오전에' : '아까') + ' 한 부위와 겹칩니다. 근육이 쉬어야 커서 내일 하는 게 좋습니다.';
+  return (firstTime === 'morning' ? '오전에' : '아까') + ' 한 부위와 겹칩니다 · 회복이 덜 돼 무게가 덜 나올 수 있습니다';
+}
+
+/* ── 다른 날 고르기(보충 운동) ───────────────────────── */
+
+/** 보충 운동 — 종목 수 · 종목마다 세트 */
+export const EXTRA_MAX_LIFTS = 4;
+export const EXTRA_SETS = 2;
+
+/** 보충 운동 줄의 한 줄 */
+export const EXTRA_DAY_LINE_KO = '가볍게 · 차례는 그대로';
+
+/**
+ * 다른 날 고르기에 내놓을 프로그램 날 — 앞 운동의 날 · 차례상 다음 날(다음 운동 미리 하기가 맡는다)을 뺀 나머지, 프로그램 차례로.
+ * 앞 운동의 날을 모르면(서킷 위주의 서킷 날) 다음 날만 뺀다.
+ */
+export function otherDayIndexes(count: number, firstIndex: number | null, nextIndex: number | null): number[] {
+  const out: number[] = [];
+  for (let at = 0; at < Math.max(0, Math.trunc(count)); at += 1) {
+    if (at === firstIndex || at === nextIndex) continue;
+    out.push(at);
+  }
+  return out;
+}
+
+/**
+ * 보충 운동으로 줄인다 — 앞 운동에서 한 종목은 빼고, 4종목까지, 2세트씩. 반복 목표 · 무게는 그대로(처방 엔진이 정한 것).
+ * items는 짜 놓은 하루의 종목(exercise.id · sets). doneIds는 앞 운동에서 본세트를 한 종목.
+ */
+export function extraPartItems<T extends { exercise: { id: string }; sets: readonly unknown[] }>(items: readonly T[], doneIds: Iterable<string>): T[] {
+  const done = new Set(doneIds);
+  return items
+    .filter((item) => !done.has(item.exercise.id))
+    .slice(0, EXTRA_MAX_LIFTS)
+    .map((item) => ({ ...item, sets: item.sets.slice(0, EXTRA_SETS) }));
 }
 
 /** 초보의 처음 4주 — 한 줄 */

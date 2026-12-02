@@ -5,7 +5,7 @@
 //   기구를 쓰는 동작이면 "이 기구가 없어요"도. 끝나면 결과에 빡세게 딱지와 "오늘 강도는 어땠나요?" —
 //   쉬웠어요를 고르면 다음 날 카드에 "조금 더 세게" 한 줄(강도 되돌리기로 지운다). 기록에 빡세게.
 //   초보: 75분 칸이 없고, 빡세게는 흐리게 + 까닭 한 줄. 360×640 · 390×844에서 가로로 밀리지 않는다.
-import { check, freshStorage, onboard, tab } from './lib.mjs';
+import { check, freshStorage, onboard, pickCircuitFormat, tab } from './lib.mjs';
 
 const DAY = 24 * 3600 * 1000;
 const START = Date.parse('2026-11-24T18:00:00+09:00'); // 화요일
@@ -35,11 +35,8 @@ async function bothSizes(page, label, shot, name, scrollTo) {
 }
 
 async function pickFormat(page, prefix) {
-  for (let guard = 0; guard < 10; guard += 1) {
-    if ((await text(page, '.circuit-format')).startsWith(prefix)) return;
-    await page.locator('.circuit-turn').click();
-  }
-  throw new Error(prefix + ' 방식이 나오지 않습니다');
+  const now = await pickCircuitFormat(page, prefix);
+  if (!now.startsWith(prefix)) throw new Error(prefix + ' 방식이 나오지 않습니다: ' + now);
 }
 
 export default async function ({ page, url, shot }) {
@@ -207,8 +204,13 @@ export default async function ({ page, url, shot }) {
   check(await page.locator('.circuit-intensity-line').count() === 0, '강도 되돌리기 뒤에도 한 줄이 남았습니다');
   check(await page.locator('.circuit-intensity-more').count() === 0, '강도 되돌리기 뒤에도 자세히가 남았습니다');
 
-  // 빨리 끝내기의 시작과 끝 — 유산소 기계는 바퀴 안이 아니라 처음과 끝에 한 번씩
-  for (let guard = 0; guard < 14 && await page.locator('.circuit-bookend').count() === 0; guard += 1) await page.locator('.circuit-turn').click();
+  // 빨리 끝내기의 시작과 끝 — 유산소 기계는 바퀴 안이 아니라 처음과 끝에 한 번씩(이틀에 한 번쯤 — 날짜 해시가 짝수인 날)
+  await page.clock.setSystemTime(new Date(START + 2 * DAY));
+  await page.reload();
+  await tab(page, '오늘');
+  await page.locator('.circuit-swap-link').click();
+  await page.locator('.circuit-card').waitFor();
+  await pickFormat(page, '빨리 끝내기');
   check(await page.locator('.circuit-bookend').count() === 1, '빨리 끝내기의 시작과 끝이 한 번도 안 나옵니다');
   check((await text(page, '.circuit-bookend-label')) === '시작과 끝에 한 번씩', '시작과 끝 제목이 다릅니다');
   const bookendName = await text(page, '.circuit-bookend .circuit-move-name');
