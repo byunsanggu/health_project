@@ -41,6 +41,16 @@ export interface SessionSlot {
   role?: 'primary' | 'accessory' | 'isolation';
   /** 뺀 종목 대신 들어온 자리면 원래 종목 — 주간 세트 배분은 원래 자리를 따른다 */
   replacedFrom?: string;
+  /**
+   * 격주로 번갈아 하는 종목(고립 자리만, variety.ts). 과정의 짝수 주에 이 자리에서 대신 한다 — 홀수 주는 exerciseId.
+   * 반복 범위는 그 종목에 맞춘 것. 없으면(예전 프로그램 · 내 루틴 · 대신할 종목이 없는 자리) 늘 exerciseId.
+   */
+  alternate?: SlotAlternate;
+}
+
+export interface SlotAlternate {
+  exerciseId: string;
+  repRange: RepRange;
 }
 
 export interface SessionTemplate {

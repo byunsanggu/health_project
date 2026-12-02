@@ -240,7 +240,24 @@ function readProgram(raw: unknown): TrainingProgram | null {
       (slot.repRange.min as number) <= (slot.repRange.max as number)));
   if (!templatesOk) return null;
   if (!isPlain(raw.weeklyTargets) || !Object.values(raw.weeklyTargets).every((value) => isNumber(value, 0, 100))) return null;
-  return raw as unknown as TrainingProgram;
+  /*
+   * 격주로 번갈아 할 종목(slot.alternate)은 덤이다 — 모양이 틀렸거나 지금 앱에 없는 종목이면 그 칸만 버리고 프로그램은 그대로
+   * 쓴다. 없는 예전 백업은 그대로(앱이 한 번 채운다).
+   */
+  const templates = (raw.templates as Record<string, unknown>[]).map((template) => ({
+    ...template,
+    slots: (template.slots as Record<string, unknown>[]).map((slot) => {
+      const alternate = slot.alternate;
+      if (alternate === undefined) return slot;
+      const ok = isPlain(alternate) && typeof alternate.exerciseId === 'string' && EXERCISE_IDS.has(alternate.exerciseId) &&
+        isPlain(alternate.repRange) && isInteger(alternate.repRange.min, 1, 100) && isInteger(alternate.repRange.max, 1, 100) &&
+        (alternate.repRange.min as number) <= (alternate.repRange.max as number);
+      if (ok) return slot;
+      const { alternate: _drop, ...rest } = slot;
+      return rest;
+    }),
+  }));
+  return { ...raw, templates } as unknown as TrainingProgram;
 }
 
 function readLifter(raw: unknown): LifterProfile | null {

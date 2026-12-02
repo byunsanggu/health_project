@@ -150,6 +150,11 @@ export interface TrainingProgram {
   templates: SessionTemplate[];
   /** 부위별 주간 목표 유효 세트 */
   weeklyTargets: Partial<Record<MuscleGroup, number>>;
+  /**
+   * 격주로 번갈아 할 종목(slot.alternate)을 채운 판(VARIETY_VERSION). 없으면 이 기능 전에 짠 프로그램 —
+   * 앱이 fillAlternates로 한 번 채운다(지금 종목은 그대로).
+   */
+  variety?: number;
 }
 
 export interface OnboardingResult {
@@ -1019,6 +1024,13 @@ export function buildProgram(
       .map((slot) => slot.exerciseId),
   );
   /*
+   * 지난 과정에 격주로 하던 종목(slot.alternate)도 바꿔 끼울 대상이다 — 그걸 이번 과정 메인으로 다시 주면 "바뀐 종목"이라고
+   * 해 놓고 2주에 한 번 하던 것을 또 하는 셈이다. 다른 후보가 없으면 그래도 들어온다(rotateOut은 먼저 피하는 것뿐이다).
+   */
+  for (const slot of (options.previous?.templates ?? []).flatMap((template) => template.slots)) {
+    if (slot.alternate) rotateOut.add(slot.alternate.exerciseId);
+  }
+  /*
    * 지난 블록의 메인 종목 — 바꿔 끼우는 보조 자리가 가져가지 않는다. 상체 A 보조 가슴 자리가 인클라인 덤벨프레스로 바뀌면서
    * 상체 B의 메인(인클라인 덤벨프레스)이 플로어 프레스로 밀렸다 — 메인은 블록이 바뀌어도 그대로여야 기록이 이어진다.
    */
@@ -1156,9 +1168,17 @@ export function buildProgram(
       const rotated = keepInstead
         ? pickExercise(slot, pool.filter((item) => !weakerSwap(item, keepInstead, slot, level)), fresh, context) ?? keepInstead
         : pickExercise(slot, pool, fresh, context);
-      const first = rotated ??
+      let first = rotated ??
         pickExercise(slot, pool, base, context) ??
         pickExercise(slot, pool, today, context);
+      /*
+       * 고립 자리에 큰 운동이 왔으면(바꿔 끼울 새 고립 종목이 다 떨어졌다) 지난 과정에 쓴 것이라도 이번 주에 안 쓴 고립 종목을
+       * 다시 쓴다 — 삼두 고립 자리에 클로즈그립 벤치프레스 10~15회가 들어오지 않게. 그런 종목이 없으면 그대로(덤벨 루마니안).
+       */
+      if (slot.role === 'isolation' && first && first.pattern !== 'isolation' && first.pattern !== 'core') {
+        const small = pool.filter((item) => item.pattern === 'isolation' || item.pattern === 'core');
+        first = pickExercise(slot, small, base, context) ?? first;
+      }
       /*
        * 메인 자리는 지난 블록 메인을 그대로 — 다른 날 보조에서 빠진 워킹 런지가 점수가 높다고 전신 C의 메인(스텝업)을
        * 가져가면, 블록마다 기록이 끊긴다. 이번 블록에 새로 배우는 바벨 종목(초보에서 올라오는 중)만 메인을 바꾼다.
@@ -1542,11 +1562,25 @@ export function buildProgram(
   const ranged = assignRepRanges(templates, answers.goals, level, answers.repStyle);
 
   /*
+   * 고립 자리마다 격주로 번갈아 할 종목 — 남은 자리(줄인 계획이면 줄인 뒤)에 붙인다. 지난 과정에 쓴 종목(메인 · 격주 종목)은
+   * 될 수 있으면 피한다.
+   */
+  const previousAll = (options.previous?.templates ?? []).flatMap((template) => template.slots)
+    .flatMap((slot) => (slot.alternate ? [slot.exerciseId, slot.alternate.exerciseId] : [slot.exerciseId]));
+  const alternateInput: AlternateInput = {
+    equipmentIds: answers.gym.equipmentIds, pain, level, goals: answers.goals, repStyle: answers.repStyle,
+    technicalIntroduced: introduced, avoid: previousAll,
+  };
+  const finish = (program: TrainingProgram): TrainingProgram => ({
+    ...program, templates: withAlternates(program.templates, pool, alternateInput), variety: VARIETY_VERSION,
+  });
+
+  /*
    * 체력 기르기(크로스핏식) — 근력 운동은 큰 운동 위주로 짧게 줄이고, 남는 시간에 마무리 운동을 붙인다.
    * 한 시간짜리 근력 운동 뒤에 숨찬 운동 10분을 더 얹으면 둘 다 흐려진다.
    */
   if (goalPlan.conditioning && days > 1) {
-    return {
+    return finish({
       name: SPLIT_NAMES[days] ?? `주 ${days}회`,
       daysPerWeek: days,
       caution: goalPlan.goals.includes('hypertrophy')
@@ -1555,7 +1589,7 @@ export function buildProgram(
           '부위마다 한 주 세트가 근육을 키우는 최소보다 적을 수 있습니다 — 체력이 먼저인 계획이라 그렇습니다.',
       templates: trimForConditioning(ranged, level, goalPlan.goals.includes('hypertrophy')),
       weeklyTargets,
-    };
+    });
   }
 
   /*
@@ -1563,22 +1597,146 @@ export function buildProgram(
    * 숨기지 않는다(유지에는 그 정도로 충분하다).
    */
   if (goalPlan.goals.length === 1 && goalPlan.primary === 'general' && days > 1) {
-    return {
+    return finish({
       name: SPLIT_NAMES[days] ?? `주 ${days}회`,
       daysPerWeek: days,
       caution: '건강 유지 계획이라 종목과 세트를 줄여 40분 안팎으로 짰습니다. 지금 몸을 지키기에는 충분하고, 근육을 더 키우려면 목표를 바꾸세요.',
       templates: trimForMaintenance(ranged, level),
       weeklyTargets,
-    };
+    });
   }
 
-  return {
+  return finish({
     name: SPLIT_NAMES[days] ?? `주 ${days}회`,
     daysPerWeek: days,
     caution: cautionFor(days, ranged, landmarks, answers.gym.equipmentIds, levelProfile(level).startingRir, level),
     templates: ranged,
     weeklyTargets,
-  };
+  });
+}
+
+/* ── 격주로 번갈아 하는 종목 ───────────────────────────────── */
+
+/**
+ * 번갈아 할 종목을 고르는 규칙의 판. 프로그램에 적어 두고(TrainingProgram.variety), 없거나 다르면 앱이 저장된
+ * 프로그램에 한 번 채운다 — 지금 하는 종목은 건드리지 않고 비어 있는 자리만.
+ */
+export const VARIETY_VERSION = 1;
+
+export interface AlternateInput {
+  equipmentIds: readonly string[];
+  pain?: readonly PainReport[];
+  level: TrainingLevel;
+  goals: readonly TrainingGoal[];
+  repStyle?: RepStyle;
+  technicalIntroduced?: readonly string[];
+  /** 번갈아 할 종목을 붙이지 않을 종목 — 멈춘 종목 처방으로 바꿔 넣은 종목처럼 사람이 정해 둔 자리 */
+  keep?: Iterable<string>;
+  /** 될 수 있으면 피할 종목 — 지난 과정에 쓴 종목 */
+  avoid?: Iterable<string>;
+}
+
+/**
+ * 저장된 프로그램의 고립 자리에 격주로 번갈아 할 종목을 채운다 — 이 기능 전에 짠 프로그램 · 백업에서 온 프로그램.
+ * 지금 종목 · 세트 · 반복은 그대로, 이미 있는 것은 그대로, 내 루틴은 손대지 않는다.
+ */
+export function fillAlternates(program: TrainingProgram, input: AlternateInput): TrainingProgram {
+  if (program.custom) return program;
+  const pool = availableExercises(input.equipmentIds, EXERCISES).filter((exercise) => !painKeepsOut(exercise, input.pain ?? []));
+  return { ...program, templates: withAlternates(program.templates, pool, input), variety: VARIETY_VERSION };
+}
+
+/** 그 종목이 가장 많이 쓰는 부위. */
+function topMuscle(exercise: Exercise): MuscleGroup | undefined {
+  return (Object.entries(exercise.contribution) as [MuscleGroup, number][]).sort((a, b) => b[1] - a[1])[0]?.[0];
+}
+
+/**
+ * 고립 자리(레터럴 레이즈 · 푸시다운 · 카프레이즈 …)마다 격주로 대신 할 종목 하나.
+ *
+ * 한 과정(4~6주) 동안 같은 날 같은 작은 운동만 하면 지루하고, 같은 근육도 각도 · 기구를 바꿔 쓰는 편이 낫다. 그렇다고 주마다
+ * 다 바꾸면 무게가 늘었는지 볼 수 없다. 그래서 메인 · 보조는 과정 내내 그대로 두고, 고립 자리만 홀수 주 · 짝수 주로 번갈아
+ * 한다 — 두 종목 다 2주에 한 번씩 돌아와 종목마다 기록으로 무게를 올리는 셈은 그대로다(variety.ts가 주를 고른다).
+ *
+ * 고르는 기준은 처음 짤 때와 같다(pickExercise — 기구 · 통증으로 거른 후보, 초보에게 미루는 종목, 같은 날 같은 동작 두 판 금지).
+ * 더해서
+ *   · 같은 근육을 비슷하게 쓰는 것 — 그 자리 종목보다 그 부위를 덜 쓰거나, 무게를 싣던 것을 맨몸으로 바꾸지 않는다(weakerSwap).
+ *     작은 운동 자리에는 작은 운동만(레그컬 ↔ 스티프 레그 데드리프트는 아니다)
+ *   · 초로 버티는 종목(플랭크)은 주고받지 않는다 — 반복 · 초가 주마다 바뀌면 기록이 엉킨다
+ *   · 될 수 있으면 이번 주 어디에도 없는 종목 → 아니면 짝수 주에 겹치지 않는 종목(다른 날 고립 종목은 그 주에 빠진다)
+ *     → 그것도 없으면 그날 것만 피해서. 그래서 상체 A · B의 같은 부위 자리가 같은 주에 같은 종목이 되지 않는다.
+ */
+function withAlternates(
+  templates: readonly SessionTemplate[],
+  pool: readonly Exercise[],
+  input: AlternateInput,
+): SessionTemplate[] {
+  const { level } = input;
+  const keep = new Set(input.keep ?? []);
+  const avoid = new Set(input.avoid ?? []);
+  const style = input.repStyle ?? 'auto';
+  const goalPlan = planGoals(input.goals);
+  const strengthOnly = goalPlan.goals.includes('strength') && !goalPlan.goals.includes('hypertrophy');
+  const loadablePull = pool.some((exercise) => LOADABLE_PULLS.has(exercise.id));
+  const loadedPatterns = new Set(pool
+    .filter((exercise) => (exercise.pattern === 'squat' || exercise.pattern === 'lunge') && !isUnloaded(exercise))
+    .map((exercise) => exercise.pattern));
+
+  const open = templates.filter((template) => !template.fixed);
+  // 이번 주에 나오는 모든 종목, 매주 나오는 종목(메인 · 보조), 이미 정한 격주 종목
+  const weekIds = new Set(open.flatMap((template) => template.slots.map((slot) => slot.exerciseId)));
+  const everyWeek = new Set(open.flatMap((template) => template.slots
+    .filter((slot) => slot.role !== 'isolation').map((slot) => slot.exerciseId)));
+  const chosen = new Set(open.flatMap((template) => template.slots
+    .flatMap((slot) => (slot.alternate ? [slot.alternate.exerciseId] : []))));
+  const weekBodyweight = open.flatMap((template) => template.slots)
+    .filter((slot) => exerciseById(slot.exerciseId)?.equipment === 'bodyweight').length;
+
+  return templates.map((template) => {
+    if (template.fixed) return template;
+    const dayMains = template.slots.map((slot) => exerciseById(slot.exerciseId)).filter((item): item is Exercise => Boolean(item));
+    const dayAlternates = template.slots
+      .map((slot) => (slot.alternate ? exerciseById(slot.alternate.exerciseId) : undefined))
+      .filter((item): item is Exercise => Boolean(item));
+    let touched = false;
+    const slots = template.slots.map((slot): SessionSlot => {
+      if (slot.role !== 'isolation' || slot.alternate || keep.has(slot.exerciseId)) return slot;
+      const main = exerciseById(slot.exerciseId);
+      if (!main || isTimed(main)) return slot;
+      const muscle = topMuscle(main);
+      if (!muscle) return slot;
+      const spec: SlotSpec = { muscle, role: 'isolation' };
+      const sessionLoad = new Map<Joint, number>();
+      for (const item of dayMains) if (item.id !== main.id) addJointLoad(sessionLoad, item);
+      // 그날 것(이 자리 종목 포함)과는 같은 동작 두 판이 되지 않게(noSwap) — 푸시업 자리에 인클라인 푸시업을 주지 않는다
+      const today = [...dayMains, ...dayAlternates];
+      const context: PickContext = {
+        level, sessionLoad, introduced: input.technicalIntroduced, today, weekBodyweight, beforeHeavyHinge: false,
+        loadablePull, strengthOnly, noSwap: true, loadedPatterns,
+      };
+      // 작은 운동 자리에는 작은 운동만 — 레그컬 자리에 스티프 레그 데드리프트 10~15회가 들어오지 않게
+      const small = (item: Exercise) => item.pattern === 'isolation' || item.pattern === 'core';
+      const candidates = pool.filter((item) => item.id !== main.id && !isTimed(item) &&
+        (!small(main) || small(item)) && !weakerSwap(item, main, spec, level));
+      const todayIds = today.map((item) => item.id);
+      const tiers = [
+        new Set([...weekIds, ...chosen, ...avoid, ...todayIds]),
+        new Set([...everyWeek, ...chosen, ...todayIds]),
+        new Set(todayIds),
+      ];
+      let pick: Exercise | undefined;
+      for (const used of tiers) {
+        pick = pickExercise(spec, candidates, used, context);
+        if (pick) break;
+      }
+      if (!pick) return slot;
+      chosen.add(pick.id);
+      dayAlternates.push(pick);
+      touched = true;
+      return { ...slot, alternate: { exerciseId: pick.id, repRange: repRangeFor(pick, 'isolation', input.goals, level, false, style) } };
+    });
+    return touched ? { ...template, slots } : template;
+  });
 }
 
 /** 마무리 운동이 붙는 날, 근력 운동이 과정 안에서 늘 수 있는 세트 수. */
@@ -1907,7 +2065,12 @@ export function assignRepRanges(
           heavyPatterns.add(key);
           heavyToday += 1;
         }
-        return { ...slot, repRange: repRangeFor(exercise, slot.role, goals, level, heavy, style) };
+        // 격주로 번갈아 하는 종목도 같은 규칙으로(고립 자리라 무겁게 하는 칸은 없다)
+        const other = slot.alternate ? exerciseById(slot.alternate.exerciseId) : undefined;
+        const alternate = slot.alternate && other
+          ? { alternate: { exerciseId: other.id, repRange: repRangeFor(other, slot.role, goals, level, false, style) } }
+          : {};
+        return { ...slot, repRange: repRangeFor(exercise, slot.role, goals, level, heavy, style), ...alternate };
       }),
     };
   });

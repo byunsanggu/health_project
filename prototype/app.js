@@ -1516,6 +1516,8 @@
 
   /** 시나리오를 적용하고 오늘 세션까지 다시 만든다. */
   function loadScenario(id, silent) {
+    // 예전 프로그램이면 격주 종목을 한 번 채운다(지금 종목은 그대로)
+    ensureAlternates();
     if (LIVE) { loadLive(); return; }
     var scenario = SCENARIOS.filter(function (s) { return s.id === id; })[0];
     state.scenario = id;
@@ -1819,6 +1821,91 @@
     };
   }
 
+  /* ── 격주로 번갈아 하는 작은 운동(엔진 variety.ts) ─────────────
+     메인 · 보조는 과정 내내 그대로, 고립 자리는 쌓는 주 중 짝수 주에 번갈아 할 종목(slot.alternate)으로. 가볍게 하는 주는
+     원래 종목. 세션을 짜는 곳(오늘 · 다음 운동 예고 · 두 번째 운동 미리 보기 · 보충 운동 · 서킷 근력 파트 · PT · 바로 시작)은
+     모두 weekTemplatesFor로 그 주의 템플릿을 받는다 — 같은 날 같은 종목이 나온다. */
+
+  /** 그 날짜가 번갈아 할 종목을 하는 주인가. 내 루틴은 아니다. */
+  function alternatesOn(date) {
+    if (!state.program || state.customRoutine || state.program.custom) return false;
+    if (state.block) return E.alternateWeek(E.blockStatus(state.block, date || state.todayDate || todayISO()));
+    // 개발 판(블록 없음) — 그 주 처방의 주차로
+    return Boolean(state.plan && state.plan.phase !== 'deload' && state.plan.weekInBlock % 2 === 0);
+  }
+
+  /** 지금 헬스장 기구로 할 수 있는 종목 id — 기구 목록이 같으면 다시 세지 않는다. */
+  function gymExerciseIds() {
+    var ids = circuitEquipmentIds();
+    var key = ids.join(',');
+    if (!state.gymExerciseCache || state.gymExerciseCache.key !== key) {
+      var set = {};
+      E.availableExercises(ids).forEach(function (exercise) { set[exercise.id] = true; });
+      state.gymExerciseCache = { key: key, set: set };
+    }
+    return state.gymExerciseCache.set;
+  }
+
+  /**
+   * 이 자리를 이번 주 번갈아 할 종목으로 해도 되는가. 아니면 원래 종목 그대로(번갈아 한다는 말도 빠진다).
+   *   · 사람이 뺀 종목 — 원래 종목을 뺐으면 그 자리는 아예 빠지고(대신 넣지 않는다), 번갈아 할 종목을 뺐으면 원래 종목만
+   *   · 멈춘 종목 처방으로 바꿔 넣은 자리 — 사람이 고른 종목이 매주
+   *   · 지금 헬스장에 없는 기구 · 오늘 아픈 관절에 부담이 큰 종목
+   * 오늘만 뺀 종목은 여기서 보지 않는다 — 번갈아 할 종목을 오늘만 빼면 원래 종목이 대신 나오지 않고 그 자리가 빠진다(withExclusions).
+   * (원래 종목, 번갈아 할 종목) → 참 · 거짓을 돌려주는 함수를 만든다.
+   */
+  function alternateGuard() {
+    // 한 번 셀 것은 먼저 — 세션을 짤 때마다 자리마다 다시 세지 않는다
+    var excluded = E.excludedIds(state.exclusions || [], state.todayDate || todayISO());
+    var fixes = state.plateauFixes || {};
+    var reachable = gymExerciseIds();
+    var pain = activePain();
+    return function (mainId, alternateId) {
+      var other = index.get(alternateId);
+      if (!other) return false;
+      if (excluded.has(mainId) || excluded.has(alternateId)) return false;
+      if (fixes[mainId] && fixes[mainId].kind === 'swap') return false;
+      if (state.gym && !E.isAvailableAt(other, state.gym)) return false;
+      if (!reachable[alternateId]) return false;
+      if (pain.length) {
+        var action = E.screenExercise(other, pain).action;
+        if (action === 'stop' || action === 'substitute') return false;
+      }
+      return true;
+    };
+  }
+
+  /** 그 날짜 주에 할 템플릿(번갈아 할 종목을 끼운 것). 템플릿을 고치지 않는다 — 프로그램에 다시 저장하지 않는다. */
+  function weekTemplatesFor(date) {
+    if (!state.program || !state.program.templates) return [];
+    return E.templatesForWeek(state.program.templates, alternatesOn(date), alternateGuard());
+  }
+
+  /**
+   * 격주 종목이 없는 예전 프로그램(이 기능 전에 짠 것 · 예전 백업)에 한 번 채운다 — 지금 종목 · 세트 · 반복은 그대로.
+   * 멈춘 종목 처방으로 바꿔 넣은 종목 자리는 비워 둔다(사람이 고른 종목). 내 루틴은 손대지 않는다.
+   */
+  function ensureAlternates() {
+    var program = state.program;
+    if (!program || !program.templates || program.custom || state.customRoutine) return;
+    if (program.variety === E.VARIETY_VERSION || !state.answers || !state.answers.gym) return;
+    var fixes = state.plateauFixes || {};
+    try {
+      state.program = E.fillAlternates(program, {
+        equipmentIds: state.answers.gym.equipmentIds || [],
+        pain: state.answers.pain || [],
+        level: (state.block && state.block.level) || (state.lifter && state.lifter.level) || state.answers.selfReportedLevel,
+        goals: state.answers.goals || [],
+        repStyle: state.answers.repStyle,
+        technicalIntroduced: (state.block && state.block.technicalIntroduced) || undefined,
+        keep: Object.keys(fixes).filter(function (id) { return fixes[id] && fixes[id].kind === 'swap'; }),
+      });
+    } catch (err) {
+      // 덤이다 — 못 채우면 예전처럼 매주 같은 종목
+      void err;
+    }
+  }
+
 
   /**
    * 실제 판에서는 단계의 시작 RIR부터 한 주에 하나씩 조인다.
@@ -1920,7 +2007,11 @@
      * 앞이 아니라 뒤다. 프로그램이 짜 준 것이 먼저고, 더 하고 싶은
      * 것은 그다음이다 — 순서는 직접 바꿀 수 있다.
      */
-    var baseTemplate = state.program.templates[currentTemplateIndex()];
+    // 이번 주에 할 템플릿 — 짝수 주면 작은 운동 몇 개가 번갈아 할 종목(weekTemplatesFor)
+    var weekTemplates = weekTemplatesFor(state.todayDate);
+    var baseTemplate = weekTemplates[currentTemplateIndex()];
+    // 오늘 종목마다 격주로 번갈아 하는 짝 — 자세히 목록의 한 줄("격주로 ○○와 번갈아 합니다")
+    state.altPartners = E.alternatePartners(baseTemplate);
     var template = state.extraLifts.length === 0 ? baseTemplate : {
       name: baseTemplate.name,
       // 내 루틴의 날이면 끼워 넣어도 정한 세트 그대로다
@@ -1992,7 +2083,7 @@
       lifter: state.lifter,
       // 세트 수는 한 주를 통째로 보고 나눈다 — 날마다 따로 정하면 주마다 흔들린다
       // 과정 방식의 세트 배수도 여기서 건다 — 근력 과정은 오래 쉬는 대신 세트가 적다
-      week: { templates: E.withStyleVolume(state.program.templates, state.style), day: currentTemplateIndex() },
+      week: { templates: E.withStyleVolume(weekTemplates, state.style), day: currentTemplateIndex() },
       landmarks: state.landmarks,
     });
 
@@ -2397,7 +2488,7 @@
   function weekHeadroom(today) {
     var opts = rirOptions();
     var plannedLogs = E.plannedWeekLogs({
-      templates: state.program.templates, plan: state.plan, index: index, landmarks: state.landmarks,
+      templates: weekTemplatesFor(state.todayDate), plan: state.plan, index: index, landmarks: state.landmarks,
       history: state.history, level: state.lifter && state.lifter.level,
     });
     var planned = E.aggregateVolume(plannedLogs, index, opts);
@@ -5534,7 +5625,8 @@
    * (그 종목 빼고 4종목까지 · 2세트씩, 엔진 extraPartItems). 못 짜면 null.
    */
   function dayPreview(at, extraDone) {
-    var templates = state.program.templates;
+    // 오늘 하는 운동이라 이번 주 템플릿(격주 종목) — 미리 본 것과 시작한 것이 같다
+    var templates = weekTemplatesFor(state.todayDate);
     var template = templates[at];
     if (!template) return null;
     try {
@@ -6214,7 +6306,11 @@
         templates: state.program.templates.map(function (template) {
           return Object.assign({}, template, {
             slots: template.slots.map(function (slot) {
-              return slot.exerciseId === exercise.id ? Object.assign({}, slot, { exerciseId: to.id }) : slot;
+              if (slot.exerciseId !== exercise.id) return slot;
+              // 고른 종목을 매주 한다 — 격주로 번갈아 하던 종목은 이 자리에서 뺀다
+              var swapped = Object.assign({}, slot, { exerciseId: to.id });
+              delete swapped.alternate;
+              return swapped;
             }),
           });
         }),
@@ -6677,6 +6773,9 @@
     var nextIndex = !LIVE ? (currentTemplateIndex() + 1) % templates.length
       // 오늘 운동 다음 — 하루 두 번 운동한 날(두 번째가 프로그램 다음 날)이면 둘을 다 지나서
       : sameWeek ? programDaysThroughToday() % templates.length : 0;
+    // 그날이 속한 주의 템플릿 — 다음 주로 넘어가면 격주 종목이 바뀐다(금요일에 본 예고와 월요일 화면이 같게).
+    // 날을 모르면(이번 주에 남은 계획일이 없다) 다음 주다
+    templates = weekTemplatesFor(known ? date : E.addDays(state.monday, 7));
     var template = templates[nextIndex];
     if (!template) return null;
 
@@ -7234,6 +7333,9 @@
           return simplePlanRow(lift, null);
         })));
       }
+      // 지금 종목이 언제까지인지 한 줄 — 시작 전에만(조용히, 목록 바로 아래)
+      var variety = beforeStart ? varietyLine() : null;
+      if (variety) screen.appendChild(variety);
       if (!state.started && !everClosedWorkout()) {
         screen.appendChild(el('p', { class: 'hint-line first-hint', text: '첫 운동부터 차례로 합니다. 그림이나 이름을 누르면 동작을 보여 드립니다.' }));
       }
@@ -7326,6 +7428,14 @@
       second ? (secondUntouched() ? secondBackLink() : null)
         : fresh && !restDay && !state.started ? circuitSwapLink() : null,
     ]));
+  }
+
+  /** 격주로 번갈아 하는 짝이 있으면 한 줄 — "격주로 덤벨 레터럴 레이즈와 번갈아 합니다"(이번 주가 어느 쪽이든 짝 이름). */
+  function partnerLine(lift) {
+    var partnerId = state.altPartners && state.altPartners[lift.exercise.id];
+    var partner = partnerId ? index.get(partnerId) : null;
+    if (!partner) return null;
+    return el('span', { class: 'alt-line', text: E.alternationLine(partner.name) });
   }
 
   /** "상체 A" → "상체 (가슴·등·팔)" — 쉬운 날 이름(긴 것). 알림에서 시작하는 한 장의 제목에 쓴다. */
@@ -7541,6 +7651,8 @@
               'aria-label': lift.exercise.name + ' ' + liftSummaryLine(lift) + ' — 눌러서 뜻 보기',
               onclick: function () { openSetsHelp(lift); },
             }, [document.createTextNode(liftSummaryLine(lift))]),
+          // 격주로 번갈아 하는 작은 운동이면 조용히 한 줄
+          reordering ? null : partnerLine(lift),
         ]),
         done > 0 ? el('span', { class: 'plan-done', text: done + '/' + lift.sets.length }) : null,
         tail,
@@ -7563,6 +7675,9 @@
     var firstHint = !reordering && !state.started && !everClosedWorkout()
       ? el('p', { class: 'hint-line first-hint', text: '위에서부터 한 종목씩 합니다. 이름을 누르면 동작을, 세트 줄을 누르면 뜻을 보여 드립니다.' })
       : null;
+    // 지금 종목이 언제까지인지 — 간단히와 같은 한 줄, 시작 전에만
+    var varietyNote = !reordering && !state.started && state.todaySets.length === 0 && !state.sessionStartedAt && !todayRestDay()
+      ? varietyLine() : null;
 
     screen.appendChild(mobilitySheet(moves));
 
@@ -7619,6 +7734,7 @@
         ]);
       }))),
       el('div', { class: 'sheet-body tight' }, [el('div', { class: 'summary-list' }, rows)]),
+      varietyNote ? el('div', { class: 'sheet-body variety-wrap' }, [varietyNote]) : null,
       firstHint ? el('div', { class: 'sheet-body first-hint-wrap' }, [firstHint]) : null,
       !reordering ? null : el('div', { class: 'sheet-body order-done' }, [
         state.liftOrder ? el('button', {
@@ -15938,7 +16054,7 @@
     var plan = E.weeklyConditioningPlan({
       goals: state.answers.goals || [],
       level: state.lifter.level,
-      templates: state.program.templates.map(withExclusions),
+      templates: weekTemplatesFor(state.todayDate).map(withExclusions),
       equipmentIds: circuitEquipmentIds(),
       weekInBlock: state.plan ? state.plan.weekInBlock : 1,
       deload: Boolean(state.plan && state.plan.phase === 'deload'),
@@ -16454,7 +16570,7 @@
    */
   function nextDayMuscles() {
     if (!state.program || circuitFocusOn()) return [];
-    var templates = state.program.templates || [];
+    var templates = weekTemplatesFor(state.todayDate);
     if (templates.length < 2) return [];
     // 하루 두 번째 서킷 · 유산소면 차례(scheduledTemplateIndex)가 이미 첫 운동 다음 날이다 — 그날이 다음 운동 날
     var parts = secondPart();
@@ -22424,7 +22540,7 @@
     var planned = state.customRoutine
       ? E.templateWeekLogs(state.program.templates, undefined, state.plan.targetRir)
       : E.plannedWeekLogs({
-        templates: state.program.templates, plan: state.plan, index: index, landmarks: state.landmarks,
+        templates: weekTemplatesFor(state.todayDate), plan: state.plan, index: index, landmarks: state.landmarks,
         history: state.history, level: state.lifter && state.lifter.level,
       });
     var check = E.growthCheck({
@@ -24634,6 +24750,130 @@
     return el('div', { class: 'notice block-news' }, body);
   }
 
+  /* ── 보조 종목이 언제 바뀌는지 · 지금 바꾸기 ─────────────────
+     "다음 주에 또 하체 A면 또 똑같은 운동 아니야?" — 과정마다 보조 종목을 바꾸는 것은 이미 하고 있었는데 바뀌기 전에는
+     어디에도 안 보였다. 오늘 화면에 한 줄(언제 바뀌는지), 프로그램 칸에 규칙 한 줄과 "지금 바꾸기". */
+
+  /**
+   * 보조 종목을 지금 새로 고르면 — 과정이 바뀔 때와 같은 다시 짜기(지금 프로그램을 지난 과정으로 넘긴다, 메인은 그대로).
+   * 같은 조건이면 다시 짜지 않는다. 내 루틴이면 null.
+   */
+  function refreshPreview() {
+    if (!state.program || !state.program.templates || !state.answers || !state.lifter) return null;
+    if (state.customRoutine || state.program.custom) return null;
+    var built = state.block ? E.programOptionsFor(state.block, state.program)
+      : { level: state.lifter.level, options: { previous: state.program } };
+    var key = JSON.stringify([state.program.templates, state.answers, built.level,
+      built.options.blendToward || null, built.options.technicalIntroduced || null]);
+    if (state.refreshCache && state.refreshCache.key === key) return state.refreshCache.value;
+    var value = null;
+    try {
+      var program = E.buildProgram(state.answers, built.level, built.options);
+      value = { program: program, changes: E.programChanges(state.program, program) };
+    } catch (err) {
+      value = null;
+    }
+    state.refreshCache = { key: key, value: value };
+    return value;
+  }
+
+  /** 지금 운동 중인가(근력 · 서킷) — 그동안은 프로그램 종목을 바꾸는 길을 내놓지 않는다. */
+  function workoutRunning() {
+    if (state.started || (state.sessionStartedAt && !state.sessionClosed)) return true;
+    return Boolean(state.circuitRun && state.circuitRun.date === state.todayDate && state.circuitRun.phase !== 'done');
+  }
+
+  /**
+   * 오늘 남긴 운동이 있는가. 그런 날은 보조 종목을 바꾸지 않는다 — 기록한 세트 밑에서 종목이 바뀌면 오늘 화면 · 요약 · 다음
+   * 무게가 어긋난다. 다음 날(새 하루)부터 다시 고를 수 있다.
+   */
+  function recordedToday() {
+    return state.todaySets.length > 0 || (state.circuitSets || []).length > 0 || circuitTodayList().length > 0 || Boolean(secondPart());
+  }
+
+  /**
+   * 오늘 화면 한 줄 — "이번 과정 3주째 · 가볍게 하는 주를 지나 12월 29일부터 보조 종목이 바뀝니다"(가볍게 하는 주면
+   * "다음 주 새 과정 — 보조 종목이 바뀝니다"). 앱이 짠 프로그램이고, 다시 짜면 실제로 바뀌는 종목이 있을 때만 —
+   * 바꿀 게 없는 기구에서 "바뀝니다"라고 하면 거짓말이 된다.
+   */
+  function varietyLine() {
+    if (!state.block || !state.program || state.customRoutine || state.program.custom || !state.todayDate) return null;
+    var text = E.varietyHint(state.block, state.todayDate);
+    if (!text) return null;
+    var preview = refreshPreview();
+    if (!preview || preview.changes.length === 0) return null;
+    return el('p', { class: 'hint-line variety-line', text: text });
+  }
+
+  /** 프로그램 칸의 "보조 종목 새로 고르기" — 운동 중에는 없고, 오늘 기록이 있거나 바꿀 것이 없으면 그렇다고 한 줄. */
+  function refreshRow() {
+    if (workoutRunning()) return null;
+    if (recordedToday()) {
+      return el('p', { class: 'hint-line refresh-later', text: '오늘 운동 기록이 있어 보조 종목은 내일부터 새로 고를 수 있습니다.' });
+    }
+    var preview = refreshPreview();
+    if (!preview) return null;
+    if (preview.changes.length === 0) {
+      return el('p', { class: 'hint-line refresh-none', text: '지금 기구로는 바꿔 넣을 보조 종목이 없습니다.' });
+    }
+    return el('button', { type: 'button', class: 'link-btn refresh-open', text: '보조 종목 새로 고르기 · 메인은 그대로', onclick: openRefreshSheet });
+  }
+
+  /** 바뀌는 종목을 먼저 보여 주고, 확인하면 바꾼다. */
+  function openRefreshSheet() {
+    var preview = refreshPreview();
+    if (!preview || !preview.changes.length || workoutRunning() || recordedToday()) { render(); return; }
+    var body = [
+      el('p', { class: 'hint-line', text: '보조 · 작은 운동을 비슷한 다른 종목으로 바꿉니다. 메인 종목과 지금 과정 · 주차는 그대로입니다.' }),
+      el('div', { class: 'list-label', text: '바뀌는 종목 ' + preview.changes.length + '개' }),
+    ];
+    preview.changes.forEach(function (change) {
+      body.push(el('div', { class: 'delta refresh-change' }, [
+        el('span', { text: change.from }),
+        el('span', { class: 'num flat', text: '→' }),
+        el('span', { text: change.to }),
+      ]));
+    });
+    body.push(el('p', { class: 'hint-line', text: '바꾼 뒤 잠깐 동안은 되돌릴 수 있습니다. 다음 과정에는 평소처럼 또 바뀝니다.' }));
+    body.push(el('div', { class: 'chip-row refresh-actions' }, [
+      el('button', { type: 'button', class: 'finish refresh-apply', text: '이대로 바꾸기', onclick: applyRefresh }),
+      el('button', { type: 'button', class: 'finish quiet refresh-keep', text: '그대로 두기', onclick: function () { modal.close(); } }),
+    ]));
+    openModal('보조 종목 새로 고르기', '메인은 그대로', body);
+  }
+
+  /**
+   * 새로 고른 프로그램으로 바꾼다 — 과정 · 날짜 · 주차는 그대로. 다른 날 · 순서 · 묶음은 지난 종목 기준이라 비운다(과정이
+   * 바뀔 때와 같다). 아래에 "되돌리기" — 바꾸기 전 프로그램 그대로(같은 것)로 돌린다.
+   */
+  function applyRefresh() {
+    var preview = refreshPreview();
+    if (!preview || !preview.changes.length || workoutRunning() || recordedToday()) { modal.close(); render(); return; }
+    var before = { program: state.program, dayOverride: state.dayOverride, liftOrder: state.liftOrder, supersets: state.supersets };
+    var count = preview.changes.length;
+    state.program = preview.program;
+    state.dayOverride = null;
+    state.liftOrder = null;
+    state.supersets = [];
+    modal.close();
+    rebuildSession();
+    pushLog('프로그램', '보조 종목 ' + count + '개를 새로 골랐습니다. 메인 종목과 지금 과정은 그대로입니다.');
+    persist();
+    render();
+    ptToast('보조 종목 ' + count + '개를 바꿨습니다', '되돌리기', function () {
+      // 그 사이 운동을 시작했으면 하던 운동 밑에서 다시 바꾸지 않는다
+      if (workoutRunning() || recordedToday()) return;
+      state.program = before.program;
+      state.dayOverride = before.dayOverride;
+      state.liftOrder = before.liftOrder;
+      state.supersets = before.supersets;
+      rebuildSession();
+      pushLog('프로그램', '보조 종목을 바꾸기 전으로 되돌렸습니다.');
+      persist();
+      render();
+    }, 8000);
+  }
+
   /** 지금 프로그램이 어디쯤인지 — 단계 · 블록 · 주차. */
   function programSummaryLine() {
     var parts = [state.program.name, E.LEVEL_LABELS_KO[state.lifter.level]];
@@ -24672,6 +24912,12 @@
         var exercise = index.get(answers.mainLifts[pattern]);
         return exercise ? exercise.name : null;
       }).filter(Boolean);
+      // 무엇이 언제 바뀌고 무엇이 그대로인지 — 바뀌기 전에는 어디에도 안 보여서 같은 운동을 끝없이 하는 줄 알았다
+      var levelNow = (state.block && state.block.level) || state.lifter.level;
+      body.push(el('p', { class: 'hint-line variety-rule', text:
+        E.varietyRuleLine(E.levelProfile(levelNow).accumulationWeeks, E.hasAlternates(state.program.templates)) }));
+      var refresh = refreshRow();
+      if (refresh) body.push(refresh);
       body.push(el('p', { class: 'hint-line', text: '더 키우고 싶은 부위: ' + (picks.length ? picks.join(', ') : '없음') }));
       body.push(el('p', { class: 'hint-line', text: '먼저 하는 큰 운동: ' + (mains.length ? mains.join(', ') : '자동') }));
       body.push(el('div', { class: 'chip-row' }, [
@@ -29729,7 +29975,9 @@
    */
   function openProgramView() {
     var result = E.runOnboarding(state.answers);
-    var templates = (state.program && state.program.templates) || result.program.templates;
+    // 격주 종목은 지금 할 수 있는 것만 보인다(뺀 종목 · 없는 기구는 빠진다)
+    var templates = state.program && state.program.templates
+      ? E.templatesForWeek(state.program.templates, false, alternateGuard()) : result.program.templates;
     var growth = E.growthCheck({
       planned: E.templateWeekLogs(templates, undefined, result.firstWeek.targetRir), done: [],
       landmarks: E.landmarksFor(result.level.level), index: index,
@@ -29749,14 +29997,16 @@
     templates.forEach(function (template) {
       body.push(el('div', { class: 'sheet program-day' }, [
         el('div', { class: 'sheet-head' }, [el('h3', { text: E.dayPlainName(template.name) })]),
-        el('div', { class: 'sheet-body' }, template.slots.map(function (slot) {
+        el('div', { class: 'sheet-body' }, [].concat.apply([], template.slots.map(function (slot) {
           var exercise = index.get(slot.exerciseId);
-          return el('div', { class: 'delta' }, [
+          // 격주로 번갈아 하는 종목은 그 줄 아래 작게
+          var other = slot.alternate ? index.get(slot.alternate.exerciseId) : null;
+          return [el('div', { class: 'delta' }, [
             el('span', { text: exercise ? exercise.name : slot.exerciseId }),
             el('span', { class: 'num', text: slot.sets + '세트' }),
             el('span', { class: 'num flat', text: E.countRangeLabel(slot.exerciseId, slot.repRange) }),
-          ]);
-        })),
+          ]), other ? el('p', { class: 'hint-line alt-note', text: E.alternationLine(other.name) }) : null];
+        }))),
       ]));
     });
     openModal('전체 프로그램', null, body);

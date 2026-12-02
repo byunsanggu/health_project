@@ -270,14 +270,20 @@ function startingSets(
     const own = base[d]![i]!;
     const nth = seen.get(slot.exerciseId) ?? 0;
     seen.set(slot.exerciseId, nth + 1);
-    const days = perVisit.get(slot.exerciseId);
+    /*
+     * 격주로 번갈아 하는 자리(variety.ts)는 지난주에 짝 종목을 했다 — 그 자리가 지난주에 한 세트에서 출발한다.
+     * 안 그러면 작은 운동 자리는 주마다 템플릿 세트로 돌아간다.
+     */
+    const id = !done.has(slot.exerciseId) && slot.alternate && done.has(slot.alternate.exerciseId)
+      ? slot.alternate.exerciseId : slot.exerciseId;
+    const days = perVisit.get(id);
     /*
      * 지난주에도 같은 횟수만큼 나왔으면 그 자리의 그날 세트에서 출발한다. 전에는 주 합계를 자리마다
      * 나눠 반올림해서, 풀 날 레터럴 3세트가 다른 날 2세트와 섞여 2세트로 돌아갔다(블록 안에서 줄었다).
      */
     const share = days && days.length === visits.get(slot.exerciseId)
       ? days[nth]!
-      : Math.round((done.get(slot.exerciseId) ?? 0) * own / (planned.get(slot.exerciseId) ?? own));
+      : Math.round((done.get(id) ?? 0) * own / (planned.get(slot.exerciseId) ?? own));
     return Math.min(own + SLOT_SWING, Math.max(own, share));
   }));
 }

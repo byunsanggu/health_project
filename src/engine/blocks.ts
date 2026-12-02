@@ -371,8 +371,19 @@ export interface ProgramChange {
   to: string;
 }
 
+/** 그 종목이 가장 많이 쓰는 부위 — 바뀐 종목을 짝지을 때. */
+function mainMuscleOf(exerciseId: string): string | undefined {
+  const exercise = exerciseById(exerciseId);
+  if (!exercise) return undefined;
+  return Object.entries(exercise.contribution).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0]?.[0];
+}
+
 /**
- * 두 프로그램 사이에 바뀐 종목. 같은 날 같은 자리끼리 비교한다.
+ * 두 프로그램 사이에 바뀐 종목 — 같은 날 안에서, 빠진 종목과 새로 들어온 종목을 짝짓는다.
+ *
+ * 같은 순번끼리만 비교하면 다시 짤 때 자리가 밀린 날(작은 운동은 뒤로 · 자리 수가 다르다) "케이블 레터럴 레이즈 → 클로즈그립
+ * 벤치프레스"처럼 엉뚱하게 짝지었고, 순서만 바뀐 종목도 바뀐 것으로 셌다. 그래서 그날 빠진 종목마다 새로 들어온 종목 중
+ * 같은 순번 · 같은 부위 → 같은 역할 · 같은 부위 → 같은 부위 → 같은 순번 → 남은 것 순서로 하나씩 짝짓는다.
  */
 export function programChanges(before: TrainingProgram, after: TrainingProgram): ProgramChange[] {
   const changes: ProgramChange[] = [];
@@ -380,17 +391,26 @@ export function programChanges(before: TrainingProgram, after: TrainingProgram):
   after.templates.forEach((template, dayIndex) => {
     const old = before.templates[dayIndex];
     if (!old) return;
-    template.slots.forEach((slot, slotIndex) => {
-      const was = old.slots[slotIndex];
-      if (!was || was.exerciseId === slot.exerciseId) return;
-      const key = `${was.exerciseId}>${slot.exerciseId}`;
-      if (seen.has(key)) return;
+    const now = new Set(template.slots.map((slot) => slot.exerciseId));
+    const was = new Set(old.slots.map((slot) => slot.exerciseId));
+    const added = template.slots.filter((slot) => !was.has(slot.exerciseId));
+    for (const [index, slot] of old.slots.entries()) {
+      if (now.has(slot.exerciseId) || added.length === 0) continue;
+      const muscle = mainMuscleOf(slot.exerciseId);
+      const at = (item: (typeof added)[number]) => template.slots.indexOf(item) === index;
+      const same = (item: (typeof added)[number]) => muscle !== undefined && mainMuscleOf(item.exerciseId) === muscle;
+      const pair = added.find((item) => at(item) && same(item)) ??
+        added.find((item) => item.role === slot.role && same(item)) ??
+        added.find(same) ?? added.find(at) ?? added[0]!;
+      added.splice(added.indexOf(pair), 1);
+      const key = `${slot.exerciseId}>${pair.exerciseId}`;
+      if (seen.has(key)) continue;
       seen.add(key);
       changes.push({
-        from: exerciseById(was.exerciseId)?.name ?? was.exerciseId,
-        to: exerciseById(slot.exerciseId)?.name ?? slot.exerciseId,
+        from: exerciseById(slot.exerciseId)?.name ?? slot.exerciseId,
+        to: exerciseById(pair.exerciseId)?.name ?? pair.exerciseId,
       });
-    });
+    }
   });
   return changes;
 }
