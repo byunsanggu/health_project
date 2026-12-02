@@ -267,6 +267,7 @@ describe('턱걸이 — 검색 · 서킷', () => {
     assert.equal(pullUpReady({ level: 'intermediate', history: [proof('2026-11-20', 4)], today }), false, '4개는 아직');
     assert.equal(pullUpReady({ level: 'intermediate', history: [proof('2026-11-20', 8, 'assisted-pull-up')], today }), false, '어시스트는 세지 않는다');
     assert.equal(pullUpReady({ level: 'intermediate', history: [proof('2026-11-20', 8, 'pull-up', true)], today }), false, '워밍업은 세지 않는다');
+    assert.equal(pullUpReady({ level: 'intermediate', history: [{ date: '2026-11-20', sets: [{ exerciseId: 'pull-up', weightKg: -20, reps: 8, rir: 2 }] }], today }), false, '밴드 보조(마이너스 무게)는 세지 않는다');
     assert.equal(pullUpReady({ level: 'intermediate', history: [proof('2026-09-01', 8)], today }), false, '8주보다 오래됐다');
     assert.equal(pullUpReady({ level: 'advanced', history: [], today }), true);
     assert.equal(pullUpReady({ level: 'beginner', history: [proof('2026-11-20', 10)], today }), false);

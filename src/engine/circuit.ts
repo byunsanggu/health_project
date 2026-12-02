@@ -823,14 +823,14 @@ export const PULL_UP_PROOF_DAYS = 56;
 
 /**
  * 서킷에 풀업을 넣어도 되는가 — 고급 이상이거나, 최근 8주 안에 맨몸 풀업 · 친업을 한 세트 5개 이상 한 기록이 있다(어시스트
- * 풀업은 다른 종목이라 세지 않는다). 초보는 늘 아니다. 지친 채 매달려 하는 동작이라, 한 번에 5개를 못 하는 사람에게 넣으면
+ * 풀업은 다른 종목이라 세지 않고, 밴드 보조로 적은 마이너스 무게 세트도 세지 않는다). 초보는 늘 아니다. 지친 채 매달려 하는 동작이라, 한 번에 5개를 못 하는 사람에게 넣으면
  * 반동으로 하거나 매달려 있기만 한다. 풀업 바가 있는지는 서킷의 기구 목록이 본다.
  */
 export function pullUpReady(input: { level: TrainingLevel; history: readonly Pick<SessionLog, 'date' | 'sets'>[]; today: string }): boolean {
   if (input.level === 'beginner') return false;
   if (input.level === 'advanced' || input.level === 'expert') return true;
   return input.history.some((session) => session.date <= input.today && daysBetween(session.date, input.today) <= PULL_UP_PROOF_DAYS &&
-    (session.sets ?? []).some((set) => PULL_UPS.has(set.exerciseId) && !set.warmup && set.reps >= PULL_UP_PROOF_REPS));
+    (session.sets ?? []).some((set) => PULL_UPS.has(set.exerciseId) && !set.warmup && !(set.weightKg < 0) && set.reps >= PULL_UP_PROOF_REPS));
 }
 
 interface Pool {
