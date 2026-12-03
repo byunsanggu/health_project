@@ -9,7 +9,8 @@ import type { SessionLog, TrainingLevel } from './types.ts';
  * 훈련 블록 — 축적 몇 주 + 디로드 한 주.
  *
  * 블록이 끝나면 트레이너가 하는 일을 그대로 한다. 출석과 기록을 보고 단계를
- * 올릴지 정하고, 메인 종목은 두고 보조 종목을 바꾼다. 단계는 **한 번에 올리지
+ * 올릴지 정하고, 메인 종목은 두고 보조 종목을 바꾼다(메인은 두 블록마다 비슷한
+ * 종목으로 바꿨다가 돌아온다 — mainVariants.ts). 단계는 **한 번에 올리지
  * 않는다.** 초보 볼륨에서 중급 볼륨으로 바로 뛰면 첫 2주는 버텨도 3주차에
  * 무너진다. 두 블록에 걸쳐 절반씩 옮기고, 바벨 종목도 한 블록에 하나씩 들인다.
  */
@@ -375,6 +376,8 @@ export interface ProgramChange {
    */
   fromAlternate?: string;
   toAlternate?: string;
+  /** 메인 자리끼리 바뀐 것(메인을 짝으로 · 새로 배우는 바벨 종목) — 새 과정 카드는 메인을 따로 보여 준다 */
+  main?: boolean;
 }
 
 /** 그 종목이 가장 많이 쓰는 부위 — 바뀐 종목을 짝지을 때. */
@@ -425,6 +428,7 @@ export function programChanges(before: TrainingProgram, after: TrainingProgram):
       if (seen.has(key)) continue;
       seen.add(key);
       const change: ProgramChange = { from: nameOf(slot.exerciseId), to: nameOf(pair.exerciseId) };
+      if (slot.role === 'primary' && pair.role === 'primary') change.main = true;
       const fromAlternate = slot.alternate?.exerciseId;
       const toAlternate = pair.alternate?.exerciseId;
       if (fromAlternate !== toAlternate) {

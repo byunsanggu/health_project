@@ -109,6 +109,8 @@ export const ANCHOR_FACTORS: Record<string, AnchorFactor> = {
   'leg-press-calf-raise': { anchor: 'squat', factor: 1.2 },
 
   'sumo-deadlift': { anchor: 'deadlift', factor: 1.0 },
+  // 손잡이가 몸 옆이라 컨벤셔널보다 조금 더 드는 사람이 많다 — 처음 무게를 짐작할 때는 같게(낮은 쪽으로) 본다
+  'trap-bar-deadlift': { anchor: 'deadlift', factor: 1.0 },
   'stiff-leg-deadlift': { anchor: 'deadlift', factor: 0.65 },
   'good-morning': { anchor: 'deadlift', factor: 0.45 },
   'cable-pull-through': { anchor: 'deadlift', factor: 0.35 },
@@ -195,6 +197,55 @@ export interface StartingLoadInput {
   index?: ReadonlyMap<string, Exercise>;
   /** 그 헬스장에서 만들 수 있는 중량으로 맞춘다 */
   loading?: LoadingSpec | null;
+  /**
+   * 가까운 종목 — 메인을 비슷한 종목으로 바꿨을 때 원래 메인 · 다른 짝(mainVariants.ts mainSiblings). 이 중 최근에 한 종목의
+   * 기록이 있으면 그 기록으로 짐작한다(relatedStart).
+   */
+  related?: readonly string[];
+}
+
+/** 가까운 종목 기록으로 짐작할 때 — 그 종목을 마지막으로 한 날, 그날 가장 잘한 세트의 추정 1RM. */
+interface RecentRelated {
+  exerciseId: string;
+  label: string;
+  date: string;
+  /** 그 종목의 추정 1RM(kg, 덤벨이면 한쪽) */
+  oneRepMax: number;
+  factor: number;
+}
+
+/**
+ * 가까운 종목 중 가장 최근에 한 것 — 같은 앵커로 환산할 수 있는 종목만(ANCHOR_FACTORS), 그 종목을 마지막으로 한 날의 가장 잘한
+ * 본세트로. 주 1회 무거운 세트 · 아파서 낮춘 세트 · 도와주는 기계는 뺀다. 같은 날이면 앵커에 가까운(계수가 큰) 종목.
+ */
+function recentRelated(
+  anchor: Anchor,
+  related: readonly string[],
+  history: readonly SessionLog[],
+  index?: ReadonlyMap<string, Exercise>,
+): RecentRelated | null {
+  let best: RecentRelated | null = null;
+  for (const exerciseId of related) {
+    const mapping = ANCHOR_FACTORS[exerciseId];
+    if (!mapping || mapping.anchor !== anchor || isAssisted(exerciseId)) continue;
+    let date: string | null = null;
+    let top = 0;
+    for (const session of history) {
+      if (date !== null && session.date < date) continue;
+      let dayTop = 0;
+      for (const set of session.sets) {
+        if (set.exerciseId !== exerciseId || set.warmup || set.top || set.painCut || set.reps <= 0 || set.weightKg <= 0) continue;
+        dayTop = Math.max(dayTop, estimate1RM(set));
+      }
+      if (dayTop <= 0) continue;
+      if (date === null || session.date > date) { date = session.date; top = dayTop; } else top = Math.max(top, dayTop);
+    }
+    if (date === null) continue;
+    if (!best || date > best.date || (date === best.date && mapping.factor > best.factor)) {
+      best = { exerciseId, label: index?.get(exerciseId)?.name ?? exerciseId, date, oneRepMax: top, factor: mapping.factor };
+    }
+  }
+  return best;
 }
 
 /** 첫 수행 종목의 중량을 제안한다. */
@@ -212,6 +263,29 @@ export function suggestStartingLoad(input: StartingLoadInput): StartingLoad {
       method: 'unknown',
       confidence: 'low',
       rationale: '처음 하는 종목이라 무게를 짐작할 수 없습니다. 가볍게 한 세트 해 보고, 숫자를 눌러 무게를 고치세요.',
+    };
+  }
+
+  /*
+   * 메인을 비슷한 종목으로 바꾼 첫날(인클라인 바벨프레스) — 원래 메인(바벨 벤치프레스)의 최근 기록으로. 앵커 하나로 뭉뚱그린
+   * 아래 길은 그 앵커에 가장 가까운 종목의 가장 오래된 기록을 쓰기도 해서(몇 달 전 벤치), 바꾼 짝은 가까운 종목의 최근 기록을 먼저 본다.
+   * 계수 비로 옮기고, 처음이라 아래와 같이 90%로 낮춰 그 기구로 들 수 있는 무게로 내린다.
+   */
+  const sibling = input.related?.length && !isAssisted(input.exercise)
+    ? recentRelated(mapping.anchor, input.related, input.history ?? [], input.index) : null;
+  if (sibling) {
+    const target1RM = (sibling.oneRepMax / sibling.factor) * mapping.factor;
+    const working = workingWeightFor(target1RM, input.repRange.max, input.targetRir) * 0.9;
+    const weightKg = input.loading
+      ? nearestLoadable(working, input.loading, 'down')
+      : Math.floor(working / 0.5 + 1e-9) * 0.5;
+    return {
+      ...base,
+      weightKg,
+      method: 'related-lift',
+      confidence: 'medium',
+      rationale: `${sibling.label} 최근 기록(한 번에 들 힘 약 ${round(sibling.oneRepMax, 0.5)}kg)으로 짐작한 무게입니다. ` +
+        `처음 하는 종목이라 ${input.repRange.max}회를 하고도 ${input.targetRir}개쯤 남게 가볍게 잡았습니다. 가벼우면 숫자를 눌러 올리세요.`,
     };
   }
 

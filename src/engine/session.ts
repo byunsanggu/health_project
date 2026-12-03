@@ -19,6 +19,7 @@ import {
 import { describeGymWeight, weightHistoryFor } from './gymWeight.ts';
 import { guessStep, learnStack, learnable, observedWeights } from './stackLearn.ts';
 import { suggestStartingLoad, type LifterProfile, type StartingLoad } from './strength.ts';
+import { mainSiblings } from './mainVariants.ts';
 import { withParticle } from './korean.ts';
 import { NO_CALIBRATION, calibrateRir, type RirCalibration } from './rirCalibration.ts';
 import type { WeeklyPlan } from './mesocycle.ts';
@@ -394,6 +395,7 @@ export function buildSession(input: BuildSessionInput): PlannedSession {
       }
     } else if (prescription.weightKg === null) {
       // 첫 수행. 관련 종목 기록이나 체중 기준선에서 출발점을 제안한다.
+      // 메인을 비슷한 종목으로 바꾼 첫날이면 원래 메인 · 다른 짝의 최근 기록으로(mainVariants.ts)
       startingLoad = suggestStartingLoad({
         exercise,
         repRange,
@@ -402,6 +404,7 @@ export function buildSession(input: BuildSessionInput): PlannedSession {
         history: input.history,
         index: input.index,
         loading,
+        related: slot.role === 'primary' && !substitutedFrom ? mainSiblings(exercise.id) : undefined,
       });
       weightKg = startingLoad.weightKg;
       // 처음 하는 종목이어도 아픈 날이면 낮춘다 — 안내는 "25% 낮춥니다"라고 하면서 그대로 내주던 것

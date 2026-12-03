@@ -2,6 +2,7 @@ import { addDays } from './volume.ts';
 import { blockStatus, type BlockStatus, type TrainingBlock } from './blocks.ts';
 import { exerciseById } from './exercises.ts';
 import { dayShortName, withParticle } from './korean.ts';
+import { mainSwapHint, type MainSwapNames } from './mainVariants.ts';
 import type { SessionSlot, SessionTemplate } from './session.ts';
 
 /**
@@ -9,7 +10,8 @@ import type { SessionSlot, SessionTemplate } from './session.ts';
  *
  * "다음 주에 또 하체 A면 또 똑같은 운동 아니야?" → "그냥 다음 주에는 똑같은 부위 운동인데 다른 운동 하는 건 어때?"
  *
- *   · 메인(role 'primary') — 과정 내내 그대로. 근력은 그 종목에 붙고, 무게가 늘었는지 거기서 본다.
+ *   · 메인(role 'primary') — 과정 내내 그대로. 근력은 그 종목에 붙고, 무게가 늘었는지 거기서 본다. 두 과정마다 비슷한 종목으로
+ *     바꿨다가 돌아오는 것은 과정이 바뀔 때만 한다(mainVariants.ts).
  *   · 보조 · 고립 — 홀수 주는 그 자리 종목, 짝수 주는 번갈아 할 종목(slot.alternate, onboarding.ts가 고른다 — 보조 자리는
  *     같은 동작 갈래 안에서). 둘 다 2주에 한 번씩 돌아오니 종목마다 기록으로 무게를 올리는 셈은 그대로다.
  *   · 가볍게 하는 주는 원래 종목 — 무게를 덜어 내는 주에 처음 보는 종목을 주지 않는다. 쌓는 주가 홀수(5주)든 짝수(4 · 6주)든
@@ -143,11 +145,20 @@ export function varietyHint(
   today: string,
   day: VarietyDay | null,
   rotates: () => boolean = () => true,
+  mainSwaps: () => readonly MainSwapNames[] = () => [],
 ): string | null {
   if (!day) return null;
   const status = blockStatus(block, today);
   const rotateLine = (lead: string) => (rotates() ? lead + staysLine(day.primaries) : null);
-  if (status.stage === 'deload') return rotateLine('다음 주부터 보조 종목을 새로 고릅니다');
+  if (status.stage === 'deload') {
+    /*
+     * 다음 과정에 그날 메인이 짝으로 바뀌거나 돌아오면(mainVariants.ts) "그대로" 대신 그 이야기를 한 번 —
+     * "다음 주부터 보조 종목을 새로 고르고 메인도 바꿉니다 · 바벨 벤치프레스 → 인클라인 바벨프레스"
+     */
+    const swaps = mainSwaps().filter((swap) => day.primaries.includes(swap.from));
+    if (swaps.length > 0) return mainSwapHint(swaps, rotates());
+    return rotateLine('다음 주부터 보조 종목을 새로 고릅니다');
+  }
   if (status.stage !== 'accumulation') return null;
   const stays = staysLine([...day.primaries, ...day.steady]);
   if (alternateWeek(status)) return day.alternates ? `지난주와 다른 종목으로 합니다${stays}` : null;
@@ -159,11 +170,14 @@ export function varietyHint(
 
 /**
  * 프로그램 칸의 규칙 — 무엇이 언제 바뀌고 무엇이 그대로인지, 두 문장.
- * 번갈아 하는 자리가 없으면(매트뿐인 집) 과정마다 새로 고르는 것만 말한다.
+ * 번갈아 하는 자리가 없으면(매트뿐인 집) 과정마다 새로 고르는 것만 말한다. 메인이 두 과정마다 짝으로 바뀌는 프로그램이면
+ * (mainsRotate — 초보 · 내 루틴 · 바꿀 짝이 없는 기구는 아니다) 둘째 문장에 그 말을 한 마디 더한다.
  */
-export function varietyRuleLine(alternates: boolean): string {
+export function varietyRuleLine(alternates: boolean, mainsRotate = false): string {
   return (alternates
     ? '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. '
     : '몇 주마다 보조 종목을 새로 고릅니다. ') +
-    '메인 종목은 그대로 둬서 무게가 늘었는지 봅니다.';
+    (mainsRotate
+      ? '메인 종목은 그대로 둬서 무게가 늘었는지 보고, 두 과정마다 비슷한 종목으로 바꿨다가 다시 돌아옵니다.'
+      : '메인 종목은 그대로 둬서 무게가 늘었는지 봅니다.');
 }

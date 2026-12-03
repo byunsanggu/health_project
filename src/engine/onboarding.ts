@@ -24,6 +24,7 @@ import type {
 } from './types.ts';
 import { planGoals, repRangeForGoals, type TrainingGoal } from './goals.ts';
 import { weeklyConditioningPlan, type WeeklyConditioningPlan } from './conditioning.ts';
+import { INCLINE_PRESSES, MAIN_FAMILIES, mainPairStarts, primaryIds, type MainSwap } from './mainVariants.ts';
 
 
 export interface OnboardingAnswers {
@@ -130,6 +131,30 @@ export interface ProgramOptions {
    * 초보에서 올라온 사람에게 바벨 종목을 한 블록에 하나씩 들이는 장치다.
    */
   technicalIntroduced?: readonly string[];
+  /**
+   * 새 과정으로 넘어가는 다시 짜기(앱의 advanceBlockIfDone)만 준다 — 짝 과정이 시작되면(3 · 5 · 7번째) 메인을 비슷한 종목으로
+   * 바꾸거나 원래 메인으로 되돌린다(planMainSwaps). 없으면(처음 짤 때 · 보조 종목 새로 고르기 · 다듬기) 메인은 하던 대로다.
+   */
+  mainRotation?: MainRotation;
+  /**
+   * 지금 짝으로 하는 메인 { 짝: 원래 메인 } — 지난 프로그램 없이 다시 짤 때(다듬기 · 주 몇 번 바꾸기) 과정 한가운데서 원래
+   * 메인으로 돌아가지 않게. previous가 있으면 거기 적힌 것(previous.mainHomes)도 같이 본다.
+   */
+  mainHomes?: Readonly<Record<string, string>>;
+}
+
+/** 새 과정으로 넘어갈 때 메인을 바꿀지 정하는 데 쓰는 것(planMainSwaps). */
+export interface MainRotation {
+  /** 새 과정 번호 — 3 · 5 · 7번째로 넘어갈 때만 바꾸거나 되돌린다(mainPairStarts) */
+  block: number;
+  /** 맨몸 풀업을 할 수 있다고 보였다(circuit.ts pullUpReady) — 풀다운 메인의 짝으로 풀업을 줄 수 있다. 고급 이상은 없어도 된다 */
+  pullUpReady?: boolean;
+  /** 근력 과정 · 한계 돌파 과정 중이다 — 바벨 주 종목(isStrengthLift)은 바꾸지 않는다. 목표에 근력이 있어도 같다 */
+  strengthFocus?: boolean;
+  /** 사람이 뺀 종목 — 짝으로 주지 않는다 */
+  exclude?: readonly string[];
+  /** 지금 아픈 곳(오늘 적은 통증) — 설문의 통증에 더해 본다 */
+  pain?: readonly PainReport[];
 }
 
 export interface TrainingProgram {
@@ -155,6 +180,11 @@ export interface TrainingProgram {
    * 앱이 fillAlternates로 한 번 채운다(지금 종목은 그대로).
    */
   variety?: number;
+  /**
+   * 메인을 비슷한 종목으로 바꿔 하는 동안 { 지금 하는 짝: 원래 메인 } (mainVariants.ts). 짝 과정이 끝나면 원래 메인으로
+   * 돌아가는 데 쓴다. 없으면 메인이 다 원래 메인이다(이 기능 전에 짠 프로그램도).
+   */
+  mainHomes?: Record<string, string>;
 }
 
 export interface OnboardingResult {
@@ -1015,6 +1045,31 @@ export function buildProgram(
   }
   const reserved = new Set([...pinned.values()].map((exercise) => exercise.id));
 
+  /*
+   * 메인을 비슷한 종목으로 — 짝 과정이 시작될 때만 바꾸거나 되돌리고(planMainSwaps), 그 밖에는 지금 짝으로 하는 메인을 그대로 둔다.
+   * swapTo는 메인 자리에서 고른 종목 → 대신 할 종목. 지난 프로그램이 있으면 메인 자리는 지난 메인(previousMainInSlot)을 고르니
+   * 짝을 그대로 두는 것은 저절로 되고, 지난 프로그램 없이 다시 짤 때(다듬기)는 원래 메인을 고르면 짝으로 바꿔 끼운다.
+   * 바꿔 들어갈 종목(mainOnly)은 보조 · 고립 자리가 가져가지 않고, 짝 · 원래 메인과 비슷한 종목(mainNear)은 될 수 있으면 피한다 —
+   * 인클라인 바벨프레스가 메인인 날 보조 가슴 자리에 바벨 벤치프레스가 오지 않게.
+   */
+  const held: Record<string, string> = { ...(options.previous?.mainHomes ?? {}), ...(options.mainHomes ?? {}) };
+  const mainSwaps = options.mainRotation && options.previous
+    ? planMainSwaps(options.previous, answers, level, options.mainRotation, introduced) : [];
+  const swapTo = new Map<string, string>(mainSwaps.map((swap) => [swap.from, swap.to]));
+  for (const [variant, home] of Object.entries(held)) {
+    if (variant !== home && !swapTo.has(variant) && !swapTo.has(home)) swapTo.set(home, variant);
+  }
+  const mainOnly = new Set(swapTo.values());
+  const mainNear = new Set([...swapTo.keys(), ...swapTo.values()]);
+  /*
+   * 쉬는 원래 메인 — 짝으로 하는 동안 보조 · 고립 자리(격주 짝 포함)에도 주지 않는다. 프론트 스쿼트를 메인으로 하는 두 과정 동안
+   * 다른 날 보조로 백 스쿼트를 하면 바꾼 의미가 없다. 돌아온 짝(되돌린 것)은 여기 들지 않는다.
+   */
+  const returnedNow = new Set(mainSwaps.filter((swap) => swap.back).map((swap) => swap.from));
+  const resting = new Set([...swapTo.keys()].filter((id) => !returnedNow.has(id)));
+  /** 보조 · 고립 자리가 가져가지 않는 종목 — 바꿔 들어갈 메인 · 쉬는 원래 메인 */
+  const offFor = (slot: SlotSpec): string[] => (slot.role === 'primary' ? [] : [...mainOnly, ...resting]);
+
   // 지난 블록의 보조 · 고립 종목 — 이번 블록에서는 다른 것으로 바꿔 끼운다.
   const rotateOut = new Set(
     (options.previous?.templates ?? [])
@@ -1157,8 +1212,18 @@ export function buildProgram(
     // 보조 · 고립 자리는 지난 블록 종목을 먼저 피한다.
     const chooseFor = (slot: SlotSpec, repeatable: readonly string[], also: readonly string[] = []): Exercise | undefined => {
       const today = new Set([...usedToday, ...also]);
-      const base = new Set([...today, ...repeatable, ...reserved]);
-      const fresh = slot.role === 'primary' ? base : new Set([...base, ...rotateOut, ...previousMains]);
+      // 바꿔 들어갈 메인(mainOnly)은 점수로 고르지 않는다 — 그 메인 자리에 swapTo로만 들어간다
+      const base = new Set([...today, ...repeatable, ...reserved, ...mainOnly, ...offFor(slot)]);
+      /*
+       * 메인이 짝으로 바뀌는 중이면 오늘 메인과 거의 같은 종목(기구만 바꾼 판 · 손잡이만 바꾼 풀다운)도 될 수 있으면 피한다 —
+       * 인클라인 바벨프레스 날의 보조 가슴 자리에 인클라인 덤벨프레스가 오지 않게.
+       */
+      const todayMains = mainOnly.size > 0 && slot.role !== 'primary'
+        ? picked.filter((item) => item.slot.role === 'primary').map((item) => item.exercise) : [];
+      const mainTwins = todayMains.length > 0
+        ? pool.filter((item) => todayMains.some((main) => nearTwin(item, main))).map((item) => item.id) : [];
+      const fresh = slot.role === 'primary' ? base : new Set([...base, ...rotateOut, ...previousMains, ...mainNear, ...mainTwins]);
+      const lastResort = new Set([...today, ...offFor(slot)]);
       /*
        * 과정이 바뀌어 보조 · 고립을 바꿔 끼울 때, 바꾼 쪽이 지난 종목보다 못하면 지난 종목을 그대로 둔다 — 바꾸는 이유는
        * 새 자극이지 약한 종목이 아니다. 루마니안 데드리프트가 백 익스텐션이, 핵 스쿼트가 레그 익스텐션이, 집의 시티드 덤벨
@@ -1170,7 +1235,7 @@ export function buildProgram(
         : pickExercise(slot, pool, fresh, context);
       let first = rotated ??
         pickExercise(slot, pool, base, context) ??
-        pickExercise(slot, pool, today, context);
+        pickExercise(slot, pool, lastResort, context);
       /*
        * 고립 자리에 큰 운동이 왔으면(바꿔 끼울 새 고립 종목이 다 떨어졌다) 지난 과정에 쓴 것이라도 이번 주에 안 쓴 고립 종목을
        * 다시 쓴다 — 삼두 고립 자리에 클로즈그립 벤치프레스 10~15회가 들어오지 않게. 그런 종목이 없으면 그대로(덤벨 루마니안).
@@ -1193,7 +1258,7 @@ export function buildProgram(
         (first.contribution[slot.muscle] ?? 0) < 0.75;
       if (slot.role === 'accessory' && slot.patterns && smallPick && !slot.patterns.includes('isolation')) {
         const patterns = slot.patterns;
-        const same = pickExercise(slot, pool.filter((item) => patterns.includes(item.pattern)), new Set([...today, ...reserved]), context);
+        const same = pickExercise(slot, pool.filter((item) => patterns.includes(item.pattern)), new Set([...lastResort, ...reserved]), context);
         if (same) return same;
       }
       if (slot.role === 'primary' && first) {
@@ -1207,7 +1272,7 @@ export function buildProgram(
        * 덤벨 루마니안을 하체 A에서 써서 하체 B 둔근 자리에 스윙이 들어갔다. 대신 줄 종목이 있으면 이번 주에 쓴 것이라도 그쪽.
        */
       const notInstead = pool.filter((item) => !betterInstead(first, item, slot, context)).map((item) => item.id);
-      return pickExercise(slot, pool, new Set([...today, ...reserved, ...notInstead]), context) ?? first;
+      return pickExercise(slot, pool, new Set([...lastResort, ...reserved, ...mainOnly, ...notInstead]), context) ?? first;
     };
     const take = (exercise: Exercise) => {
       usedToday.add(exercise.id);
@@ -1266,6 +1331,14 @@ export function buildProgram(
             (level === 'beginner' ? undefined : pickExercise(slot, pool.filter((item) => !LIGHT_BODYWEIGHT.has(item.id)), again, context));
           if (loaded) exercise = loaded;
         }
+        // 메인을 짝으로(또는 원래 메인으로) — 짝 과정이 시작될 때 정한 것, 지금 짝으로 하는 것(swapTo). 직접 고른 메인은 그대로
+        const target = exercise && slot.role === 'primary' ? swapTo.get(exercise.id) : undefined;
+        const into = target ? pool.find((item) => item.id === target) : undefined;
+        if (exercise && into && !usedToday.has(into.id)) {
+          // 바꾼 원래 종목도 이번 주에 쓴 것으로 — 다음 날 메인 자리가 그걸 다시 골라 같은 짝이 두 번 나오지 않게
+          usedThisWeek.add(exercise.id);
+          exercise = into;
+        }
       }
       if (!exercise) return;
 
@@ -1289,7 +1362,7 @@ export function buildProgram(
         context.noSwap = true;
         const notInstead = pool.filter((item) => !betterInstead(twin.exercise, item, twin.slot, context)).map((item) => item.id);
         const instead = pickExercise(twin.slot, pool,
-          new Set([...usedToday, ...reserved, chosen.id, ...notInstead]), context);
+          new Set([...usedToday, ...reserved, ...offFor(twin.slot), chosen.id, ...notInstead]), context);
         context.noSwap = false;
         if (instead) {
           release(twin.exercise);
@@ -1335,7 +1408,7 @@ export function buildProgram(
         context.today = picked.filter((other) => other !== item).map((other) => other.exercise);
         context.weekBodyweight = weekBodyweight;
         context.noSwap = strict;
-        const instead = pickExercise(item.slot, pool.filter(loadedLower), new Set([...usedToday, ...reserved]), context);
+        const instead = pickExercise(item.slot, pool.filter(loadedLower), new Set([...usedToday, ...reserved, ...mainOnly]), context);
         context.noSwap = false;
         if (!instead) continue;
         release(item.exercise);
@@ -1569,11 +1642,29 @@ export function buildProgram(
     .flatMap((slot) => (slot.alternate ? [slot.exerciseId, slot.alternate.exerciseId] : [slot.exerciseId]));
   const alternateInput: AlternateInput = {
     equipmentIds: answers.gym.equipmentIds, pain, level, goals: answers.goals, repStyle: answers.repStyle,
-    technicalIntroduced: introduced, avoid: previousAll,
+    technicalIntroduced: introduced, avoid: [...previousAll, ...mainNear], exclude: [...mainOnly, ...resting],
   };
-  const finish = (program: TrainingProgram): TrainingProgram => ({
-    ...program, templates: withAlternates(program.templates, pool, alternateInput), variety: VARIETY_VERSION,
-  });
+  /*
+   * 지금 짝으로 하는 메인 { 짝: 원래 메인 } — 이번에 짝으로 간 것, 지난 과정부터 짝으로 하던 것(되돌린 것 · 원래 메인도 메인으로
+   * 다시 들어온 것 · 이번 프로그램에 없는 것은 뺀다). 다음 짝 과정이 시작되면 이걸 보고 원래 메인으로 돌아간다.
+   */
+  const homesOf = (templates: readonly SessionTemplate[]): Record<string, string> => {
+    const mains = new Set(primaryIds(templates));
+    const homes: Record<string, string> = {};
+    const returned = new Set(mainSwaps.filter((swap) => swap.back).map((swap) => swap.from));
+    for (const swap of mainSwaps) if (!swap.back && mains.has(swap.to) && !mains.has(swap.from)) homes[swap.to] = swap.from;
+    for (const [variant, home] of Object.entries(held)) {
+      if (!returned.has(variant) && !homes[variant] && mains.has(variant) && !mains.has(home)) homes[variant] = home;
+    }
+    return homes;
+  };
+  const finish = (program: TrainingProgram): TrainingProgram => {
+    const homes = homesOf(program.templates);
+    return {
+      ...program, templates: withAlternates(program.templates, pool, alternateInput), variety: VARIETY_VERSION,
+      ...(Object.keys(homes).length > 0 ? { mainHomes: homes } : {}),
+    };
+  };
 
   /*
    * 체력 기르기(크로스핏식) — 근력 운동은 큰 운동 위주로 짧게 줄이고, 남는 시간에 마무리 운동을 붙인다.
@@ -1615,6 +1706,108 @@ export function buildProgram(
   });
 }
 
+/* ── 메인을 비슷한 종목으로(두 과정마다) ───────────────────── */
+
+/**
+ * 새 과정으로 넘어갈 때 메인을 어떻게 바꿀지 — 지난 프로그램(previous)의 메인마다 짝(mainVariants.ts MAIN_FAMILIES)으로 가거나
+ * 원래 메인으로 돌아온다. 짝 과정이 시작될 때(3 · 5 · 7번째 과정, mainPairStarts)만 바꾸고, 그 밖의 과정에는 하던 대로 둔다 —
+ * 과정 한가운데서는 바꾸지 않는다(앱은 새 과정으로 넘어갈 때만 rotation을 준다). 짝으로 하던 메인은 다음 짝 과정이 시작될 때
+ * 돌아오고, 원래 메인을 지켜야 하게 됐으면(근력 목표 · 직접 고름) 그 전이라도 다음 과정에 돌아온다.
+ *
+ * 바꾸지 않는 것
+ *   · 내 루틴 · 초보(운동량 단계가 초보면 메인을 하나도 바꾸지 않는다)
+ *   · 직접 고른 메인(answers.mainLifts)
+ *   · 근력 목표(목표에 근력 · 근력 과정 · 한계 돌파 과정)의 바벨 주 종목(isStrengthLift) — 그 무게를 올리는 게 목표다
+ *   · 바벨 종목을 아직 배우는 중이면(technicalIntroduced가 아직 있다) 배운 · 배우는 기술 종목 메인은 그대로, 짝으로도 아직 안 배운
+ *     기술 종목(프론트 스쿼트 …)은 주지 않는다
+ *   · 짝이 그 헬스장에 없거나, 뺀 종목이거나, 아파서 못 하는 종목이거나(설문 · 오늘 통증), 아픈 관절에 원래 메인보다 부담이
+ *     크면(무릎이 아픈 사람의 백 스쿼트 → 프론트 스쿼트) 다음 짝으로, 다 안 되면 원래 메인 그대로
+ *   · 짝이 그 주에 이미 메인이거나 다른 메인의 짝으로 정해졌으면 다음 짝으로 — 짝은 그 주에 새 종목이다
+ *   · 가슴 메인 둘이 다 인클라인이 되지 않게(바벨 벤치 → 인클라인 바벨프레스면 덤벨 벤치는 플랫 그대로)
+ *   · 풀업은 할 수 있다고 보인 사람(pullUpReady) · 고급 이상만 풀다운의 짝으로
+ */
+export function planMainSwaps(
+  previous: TrainingProgram,
+  answers: OnboardingAnswers,
+  level: TrainingLevel,
+  rotation: MainRotation,
+  technicalIntroduced?: readonly string[],
+): MainSwap[] {
+  if (previous.custom || level === 'beginner') return [];
+  const pain = [...(answers.pain ?? []), ...(rotation.pain ?? [])];
+  const reachable = new Map(availableExercises(answers.gym.equipmentIds, EXERCISES)
+    .filter((exercise) => !painKeepsOut(exercise, pain))
+    .map((exercise) => [exercise.id, exercise] as const));
+  const excluded = new Set(rotation.exclude ?? []);
+  const pinned = new Set(Object.values(answers.mainLifts ?? {}).filter((id): id is string => typeof id === 'string'));
+  const strength = Boolean(rotation.strengthFocus) || planGoals(answers.goals).goals.includes('strength');
+  const kept = (id: string): boolean => {
+    const exercise = exerciseById(id);
+    return pinned.has(id) || (strength && exercise !== undefined && isStrengthLift(exercise));
+  };
+  const learning = technicalIntroduced;
+  const pullUps = Boolean(rotation.pullUpReady) || level === 'advanced' || level === 'expert';
+  const sore = pain.filter((report) => report.score >= 1).map((report) => report.joint);
+  // 아픈 관절(설문 · 오늘 통증, 1점 이상)에 원래 메인보다 조금이라도 부담이 큰 짝은 주지 않는다
+  const harder = (candidate: Exercise, main: Exercise) => sore.some((joint) =>
+    (candidate.jointStress[joint] ?? 0) > (main.jointStress[joint] ?? 0) + 1e-9);
+
+  const pairStart = mainPairStarts(rotation.block);
+  const held = previous.mainHomes ?? {};
+  const mains = primaryIds(previous.templates);
+  /*
+   * 짝 과정이 시작될 때 지금 짝으로 하는 메인이 하나라도 있으면 이번에는 돌아오기만 한다 — 지난번에 못 바꾼 메인(그때는 덤벨 벤치가
+   * 인클라인이 될 수 없었다)이 이번에 혼자 짝으로 가면 메인마다 바뀌는 때가 어긋난다. 1~2 A · 3~4 B · 5~6 A를 프로그램 전체가 같이 간다.
+   */
+  const returning = mains.some((id) => held[id] !== undefined);
+  const next = new Map<string, string>();
+  const out: MainSwap[] = [];
+  // 다음 과정의 다른 메인 — 이미 정한 것은 정한 대로
+  const others = (except: string) => mains.filter((id) => id !== except).map((id) => next.get(id) ?? id);
+  for (const id of mains) {
+    const home = held[id];
+    if (home !== undefined) {
+      if (!pairStart && !kept(home)) continue;
+      if (!reachable.has(home) || excluded.has(home) || others(id).includes(home)) continue;
+      next.set(id, home);
+      out.push({ from: id, to: home, back: true });
+      continue;
+    }
+    if (!pairStart || returning || kept(id)) continue;
+    const main = exerciseById(id);
+    if (!main || (learning && TECHNICAL_LIFTS.has(id))) continue;
+    const week = new Set([...mains, ...next.values()]);
+    const pick = (MAIN_FAMILIES[id] ?? []).find((candidateId) => {
+      const candidate = reachable.get(candidateId);
+      if (!candidate || excluded.has(candidateId) || week.has(candidateId) || pinned.has(candidateId)) return false;
+      if (learning && TECHNICAL_LIFTS.has(candidateId) && !learning.includes(candidateId)) return false;
+      if (BODYWEIGHT_PULLS.has(candidateId) && !BODYWEIGHT_PULLS.has(id) && !pullUps) return false;
+      if (harder(candidate, main)) return false;
+      return !(INCLINE_PRESSES.has(candidateId) && others(id).some((other) => INCLINE_PRESSES.has(other)));
+    });
+    if (!pick) continue;
+    next.set(id, pick);
+    out.push({ from: id, to: pick, back: false });
+  }
+  return out;
+}
+
+/**
+ * 이 프로그램에 짝 과정마다 바뀔 메인이 하나라도 있는가 — 프로그램 칸 규칙 문장("두 과정마다 비슷한 종목으로")을 넣을지.
+ * 지금 짝으로 하는 메인이 있으면 돌아올 것이니 참.
+ */
+export function mainsRotate(
+  program: TrainingProgram,
+  answers: OnboardingAnswers,
+  level: TrainingLevel,
+  rotation: Omit<MainRotation, 'block'> = {},
+  technicalIntroduced?: readonly string[],
+): boolean {
+  if (program.custom || level === 'beginner') return false;
+  if (Object.keys(program.mainHomes ?? {}).length > 0) return true;
+  return planMainSwaps(program, answers, level, { ...rotation, block: 3 }, technicalIntroduced).length > 0;
+}
+
 /* ── 격주로 번갈아 하는 종목 ───────────────────────────────── */
 
 /**
@@ -1636,6 +1829,8 @@ export interface AlternateInput {
   keep?: Iterable<string>;
   /** 될 수 있으면 피할 종목 — 지난 과정에 쓴 종목 */
   avoid?: Iterable<string>;
+  /** 짝으로 주지 않을 종목 — 메인 자리의 짝 · 쉬는 원래 메인(mainVariants.ts) */
+  exclude?: Iterable<string>;
 }
 
 /**
@@ -1737,6 +1932,7 @@ function withAlternates(
   const { level } = input;
   const keep = new Set(input.keep ?? []);
   const avoid = new Set(input.avoid ?? []);
+  const excluded = new Set(input.exclude ?? []);
   const style = input.repStyle ?? 'auto';
   const goalPlan = planGoals(input.goals);
   const strengthOnly = goalPlan.goals.includes('strength') && !goalPlan.goals.includes('hypertrophy');
@@ -1768,6 +1964,8 @@ function withAlternates(
     if (template.fixed) return template;
     const beforeHeavyHinge = heavyHingeDay(current[dayIndex + 1]);
     const dayMains = template.slots.map((slot) => exerciseById(slot.exerciseId)).filter((item): item is Exercise => Boolean(item));
+    const dayPrimaries = template.slots.filter((slot) => slot.role === 'primary')
+      .map((slot) => exerciseById(slot.exerciseId)).filter((item): item is Exercise => Boolean(item));
     const dayAlternates = template.slots
       .map((slot) => (slot.alternate ? exerciseById(slot.alternate.exerciseId) : undefined))
       .filter((item): item is Exercise => Boolean(item));
@@ -1796,13 +1994,15 @@ function withAlternates(
       };
       // 작은 운동 자리에는 작은 운동만 — 레그컬 자리에 스티프 레그 데드리프트 10~15회가 들어오지 않게
       const small = (item: Exercise) => item.pattern === 'isolation' || item.pattern === 'core';
-      const candidates = pool.filter((item) => item.id !== main.id && !isTimed(item) && !offLimits(item) &&
+      const candidates = pool.filter((item) => item.id !== main.id && !isTimed(item) && !offLimits(item) && !excluded.has(item.id) &&
         (!small(main) || small(item)) && !weakerSwap(item, main, spec, level) &&
         // 보조 자리 — 같은 동작 갈래, 무게를 싣던 자리는 무게 싣는 종목(레그프레스 ↔ 맨몸 스쿼트는 아니다)
         (!family || (family.includes(item.pattern) && (isUnloaded(main) || !isUnloaded(item)) && !weakerOnMain(item, main))));
       const todayIds = [main.id, ...today.map((item) => item.id)];
-      const fresh = new Set([...weekIds, ...chosen, ...avoid, ...todayIds]);
-      const notWeekly = new Set([...everyWeek, ...chosen, ...todayIds]);
+      // 그날 메인과 거의 같은 종목(기구만 바꾼 판 · 손잡이만 바꾼 풀다운)은 될 수 있으면 짝으로 주지 않는다
+      const mainTwins = candidates.filter((item) => dayPrimaries.some((primary) => nearTwin(item, primary))).map((item) => item.id);
+      const fresh = new Set([...weekIds, ...chosen, ...avoid, ...todayIds, ...mainTwins]);
+      const notWeekly = new Set([...everyWeek, ...chosen, ...todayIds, ...mainTwins]);
       const dayOnly = new Set(todayIds);
       // 보조 자리는 기구만 바꾼 같은 동작을 뒤로 — 다른 종목이 있으면 그쪽(바벨 ↔ 덤벨 루마니안보다 루마니안 ↔ 스티프 레그)
       const distinct = family ? candidates.filter((item) => !nearTwin(item, main)) : candidates;

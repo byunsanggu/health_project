@@ -1665,13 +1665,20 @@
     // 내 루틴은 다시 짜지 않는다 — 종목 · 세트는 사용자가 정한 대로 간다
     var mine = Boolean(state.customRoutine);
     var built = E.programOptionsFor(next, state.program);
+    // 짝 과정이 시작되면(3 · 5 · 7번째) 메인도 비슷한 종목으로 바꾸거나 처음 종목으로 되돌린다 — 새 과정으로 넘어갈 때만
+    built.options.mainRotation = mainRotationFor(next.number);
     var program = mine ? state.program : E.buildProgram(state.answers, built.level, built.options);
+    var mainSwaps = mine ? [] : E.mainSwapNames(E.mainSwapsBetween(state.program, program));
 
     state.blockNews = {
       number: next.number,
       decision: review.decision,
       reasons: review.reasons,
-      changes: mine ? [] : E.programChanges(state.program, program),
+      // 메인을 짝으로 바꾼 자리는 따로(mains) — "바뀐 종목"에는 나머지(새로 배우는 바벨 종목은 그대로 여기)
+      changes: mine ? [] : E.programChanges(state.program, program).filter(function (change) {
+        return !(change.main && mainSwaps.some(function (swap) { return swap.from === change.from && swap.to === change.to; }));
+      }),
+      mains: mainSwaps,
       introduced: mine ? null : E.newlyIntroduced(before, next),
       routine: mine,
       level: next.level,
@@ -1679,11 +1686,64 @@
     };
     state.program = program;
     state.block = next;
+    state.nextMainCache = null;
     if (mine) return;
     // 다른 날 · 다른 순서는 지난 프로그램 기준이었다.
     state.dayOverride = null;
     state.liftOrder = null;
     state.supersets = [];
+  }
+
+  /**
+   * 새 과정에서 메인을 비슷한 종목으로 바꿀지 정할 때 넘기는 것(엔진 planMainSwaps) — 그 과정 번호, 풀업을 할 수 있다고
+   * 보였는지(서킷과 같은 기준), 근력 · 한계 돌파 과정인지(바벨 주 종목은 그대로), 뺀 종목, 오늘 아픈 곳.
+   */
+  function mainRotationFor(number) {
+    var exclude = [];
+    E.excludedIds(state.exclusions || [], state.todayDate || todayISO()).forEach(function (id) { exclude.push(id); });
+    return {
+      block: number,
+      pullUpReady: circuitPullUpReady(),
+      strengthFocus: state.style === 'strength' || state.style === 'peak',
+      exclude: exclude,
+      pain: activePain(),
+    };
+  }
+
+  /**
+   * 다음 과정에 바뀔 메인(이름) — 가볍게 하는 주의 오늘 한 줄 · 내 프로그램의 "다음" 줄이 미리 말한다. 다음 과정이 짝 과정의
+   * 첫 과정(3 · 5 · 7번째)일 때만, 지금 과정 단계 그대로 셈한다(넘어갈 때 단계가 오르면 조금 다를 수 있다). 내 루틴은 없다.
+   */
+  function nextMainSwaps() {
+    if (!state.block || !state.program || !state.program.templates || !state.answers || !state.answers.gym) return [];
+    if (state.customRoutine || state.program.custom || !E.mainPairStarts(state.block.number + 1)) return [];
+    var rotation = mainRotationFor(state.block.number + 1);
+    var key = JSON.stringify([state.program.templates, state.program.mainHomes || null, state.answers, state.block.level,
+      state.block.technicalIntroduced || null, rotation]);
+    if (state.nextMainCache && state.nextMainCache.key === key) return state.nextMainCache.value;
+    var value = [];
+    try {
+      value = E.mainSwapNames(E.planMainSwaps(state.program, state.answers, state.block.level, rotation,
+        state.block.technicalIntroduced || undefined));
+    } catch (err) {
+      value = [];
+    }
+    state.nextMainCache = { key: key, value: value };
+    return value;
+  }
+
+  /** 이 프로그램은 메인이 두 과정마다 짝으로 바뀌는가 — 프로그램 칸 규칙 문장에 한 마디 더할지. */
+  function mainsRotateNow() {
+    if (!state.program || !state.answers || !state.answers.gym || state.customRoutine || state.program.custom) return false;
+    var level = state.block ? state.block.level : state.lifter && state.lifter.level;
+    if (!level) return false;
+    try {
+      var rotation = mainRotationFor(3);
+      delete rotation.block;
+      return E.mainsRotate(state.program, state.answers, level, rotation, (state.block && state.block.technicalIntroduced) || undefined);
+    } catch (err) {
+      return false;
+    }
   }
 
   /** 8주 이상 쌓이면 개인 관측으로 랜드마크를 옮긴다. */
@@ -6385,6 +6445,8 @@
         custom: Boolean(state.customRoutine), templates: state.program.templates, history: state.history,
         availableIds: E.availableExercises((state.answers && state.answers.gym && state.answers.gym.equipmentIds) || [])
           .map(function (item) { return item.id; }),
+        // 다음 과정에 메인이 짝으로 바뀌거나 돌아오면 "다음" 줄이 말한다
+        mainSwaps: nextMainSwaps(),
       });
     } catch (err) {
       return null;
@@ -24734,9 +24796,23 @@
       body.push(el('p', { class: 'hint-line', text:
         '새로 배우는 종목: ' + news.introduced + '. 첫 2주는 무게보다 자세입니다 — 가볍게, 끝까지 같은 모양으로.' }));
     }
+    // 메인을 비슷한 종목으로 바꿨거나 처음 종목으로 돌아왔으면 먼저 — "메인 종목도 바꿉니다" · 바벨 벤치프레스 → 인클라인 바벨프레스
+    var mains = news.mains || [];
+    E.mainSwapNews(mains).forEach(function (group) {
+      body.push(el('div', { class: 'list-label news-main-label', text: group.title }));
+      group.rows.forEach(function (row) {
+        body.push(el('div', { class: 'delta news-change news-main' }, [
+          el('span', { text: row.from }),
+          el('span', { class: 'num flat', text: '→' }),
+          el('span', { text: row.to }),
+        ]));
+      });
+      body.push(el('p', { class: 'hint-line news-main-note', text: group.note }));
+    });
     if (news.changes.length > 0) {
       // 자리마다 한 줄 — 격주로 번갈아 하는 짝이 바뀌었으면 그 아래 작게. 길면 앞 여섯 자리만, 나머지는 개수로
-      body.push(el('div', { class: 'list-label', text: '바뀐 종목 · 메인은 그대로' }));
+      var mainRows = news.changes.some(function (change) { return change.main; });
+      body.push(el('div', { class: 'list-label', text: mainRows ? '바뀐 종목' : mains.length ? '바뀐 보조 종목' : '바뀐 종목 · 메인은 그대로' }));
       news.changes.slice(0, 6).forEach(function (change) {
         changeRows(change, 'news-change').forEach(function (row) { body.push(row); });
       });
@@ -24804,7 +24880,7 @@
       // 과정이 바뀌면 새로 고른다는 말은 다시 짜서 실제로 바뀌는 종목이 있을 때만
       var preview = refreshPreview();
       return Boolean(preview && preview.changes.length > 0);
-    });
+    }, nextMainSwaps);
     if (!text) return null;
     return el('p', { class: 'hint-line variety-line', text: text });
   }
@@ -24939,7 +25015,7 @@
         return exercise ? exercise.name : null;
       }).filter(Boolean);
       // 무엇이 바뀌고 무엇이 그대로인지 — 같은 부위를 주마다 다른 종목으로, 메인은 그대로, 몇 주마다 새로
-      body.push(el('p', { class: 'hint-line variety-rule', text: E.varietyRuleLine(E.hasAlternates(state.program.templates)) }));
+      body.push(el('p', { class: 'hint-line variety-rule', text: E.varietyRuleLine(E.hasAlternates(state.program.templates), mainsRotateNow()) }));
       var refresh = refreshRow();
       if (refresh) body.push(refresh);
       body.push(el('p', { class: 'hint-line', text: '더 키우고 싶은 부위: ' + (picks.length ? picks.join(', ') : '없음') }));
@@ -25024,6 +25100,8 @@
   function rebuildProgramInPlace() {
     var level = state.block ? state.block.level : state.lifter.level;
     var options = state.block ? E.programOptionsFor(state.block).options : {};
+    // 지금 짝으로 하는 메인은 과정이 끝날 때까지 그대로(과정 한가운데서 처음 종목으로 돌아가지 않게)
+    if (state.program && state.program.mainHomes) options.mainHomes = state.program.mainHomes;
     state.program = E.buildProgram(state.answers, level, options);
     state.dayOverride = null;
     state.liftOrder = null;
@@ -25056,6 +25134,7 @@
   function programFor(answers) {
     var level = state.block ? state.block.level : state.lifter.level;
     var options = state.block ? E.programOptionsFor(state.block).options : {};
+    if (state.program && state.program.mainHomes) options.mainHomes = state.program.mainHomes;
     return E.buildProgram(answers, level, options);
   }
 

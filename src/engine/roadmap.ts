@@ -3,6 +3,7 @@ import { exerciseById, isAssisted, isTimed } from './exercises.ts';
 import { planGoals, type TrainingGoal } from './goals.ts';
 import { withParticle } from './korean.ts';
 import { LEVEL_LABELS_KO } from './levels.ts';
+import { mainSwapNextLine, type MainSwapNames } from './mainVariants.ts';
 import type { SessionTemplate } from './session.ts';
 import type { TrainingStyle } from './styles.ts';
 import type { SessionLog } from './types.ts';
@@ -57,6 +58,8 @@ export interface RoadmapInput {
   history: readonly SessionLog[];
   /** 그 헬스장에서 할 수 있는 종목 — 다음에 배울 바벨 종목을 고를 때 */
   availableIds?: Iterable<string>;
+  /** 다음 과정에 바뀌는 메인(이름, mainVariants.ts) — 짝으로 가거나 처음 종목으로 돌아온다. 없으면 메인은 그대로 */
+  mainSwaps?: readonly MainSwapNames[];
 }
 
 const STYLE_TITLES: Record<TrainingStyle, string> = {
@@ -163,7 +166,8 @@ function nextFor(input: RoadmapInput, accumulation: number, deload: boolean): st
     parts.push('내 루틴은 다음 과정에도 종목이 그대로입니다.');
     return parts.join(' ');
   }
-  parts.push('메인 종목은 그대로 두고, 보조 운동 몇 개를 비슷한 다른 운동으로 바꿉니다.');
+  const mains = mainSwapNextLine(input.mainSwaps ?? []);
+  parts.push(mains ? `보조 운동 몇 개를 비슷한 다른 운동으로 바꾸고, ${mains}` : '메인 종목은 그대로 두고, 보조 운동 몇 개를 비슷한 다른 운동으로 바꿉니다.');
   if (block.transition) {
     parts.push(`꾸준히 하면 ${LEVEL_LABELS_KO[block.transition.to]} 운동량으로 마저 올라갑니다.`);
   } else if (block.level === 'beginner') {

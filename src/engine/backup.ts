@@ -257,6 +257,17 @@ function readProgram(raw: unknown): TrainingProgram | null {
       return rest;
     }),
   }));
+  /*
+   * 짝으로 하는 메인 { 짝: 원래 메인 }(mainHomes)도 덤이다 — 모양이 틀렸거나 지금 앱에 없는 종목이 있으면 버린다(그러면 지금
+   * 메인을 원래 메인으로 보고, 다음 짝 과정에 다시 정한다).
+   */
+  const homes = raw.mainHomes;
+  const homesOk = isPlain(homes) && Object.entries(homes).every(([variant, home]) =>
+    EXERCISE_IDS.has(variant) && typeof home === 'string' && EXERCISE_IDS.has(home));
+  if (homes !== undefined && !homesOk) {
+    const { mainHomes: _drop, ...rest } = raw;
+    return { ...rest, templates } as unknown as TrainingProgram;
+  }
   return { ...raw, templates } as unknown as TrainingProgram;
 }
 
