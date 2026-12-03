@@ -537,6 +537,212 @@
     pushMyWeek();
     // 기록과 설정을 서버로. 올릴 것이 없으면 안에서 그냥 돌아간다.
     syncSoon();
+    // 하는 중인 것(휴식 · 세던 개수 · PT 자리 · 적던 유산소)은 따로 가벼운 칸에(saveLive)
+    saveLive();
+  }
+
+  /* ── 하는 중인 것 — 홈 버튼을 눌렀다 돌아와도 그대로 ─────────────
+   *
+   * 폰에서 홈을 누르면 둘 중 하나다. 페이지가 살아 있다가 돌아오거나(화면만 숨었다 다시 보인다), 꺼졌다가
+   * 처음부터 다시 열리거나(아이폰 홈 화면 앱은 자주, 안드로이드는 메모리가 모자랄 때). 꺼지면 메모리에만 있던 것이
+   * 사라진다 — 돌던 휴식, 세던 개수, PT가 어디까지 했는지, 적던 유산소. "홈 눌렀다가 다시 들어가면 갯수 초기화".
+   * 그래서 그것만 작은 칸 하나에 따로 적어 두고 다시 열 때 잇는다(resumeLiveAfterLoad).
+   *
+   * 오늘 것만(날짜가 붙는다) · 이 폰에만(서버 설정 묶음에도 백업에도 안 실린다 — 저장소 묶음 밖의 칸이다).
+   * 큰 저장(persist)은 오늘 기록을 다시 만들고 동기화 · 알림 예약까지 하므로, 이것은 이 칸 하나만 쓴다 —
+   * 누를 때마다 · 화면을 떠날 때마다 써도 가볍다. 시계는 끝나는 시각으로 적는다(휴식 · 버티기) — 꺼져 있던 동안도 맞게 흐른다.
+   */
+  var LIVE_KEY = 'volume-coach.proto.live';
+
+  function liveSnapshot() {
+    var snap = { date: state.todayDate };
+    if (state.cardioDraft && state.cardioDraft.exerciseId) snap.cardio = Object.assign({}, state.cardioDraft);
+    var five = fiveMinToday();
+    if (five) snap.fiveMinMs = five.activeMs || 0;
+    if (!state.started || state.sessionClosed) return snap;
+    var rest = state.rest;
+    if (rest) {
+      snap.rest = {
+        exerciseId: rest.exerciseId, exerciseName: rest.exerciseName, setNumber: rest.setNumber, next: rest.next,
+        total: rest.total, endsAt: rest.endsAt, reason: rest.reason || '', adjusted: Boolean(rest.adjusted),
+        frozenLeft: rest.frozenLeft == null ? null : rest.frozenLeft,
+      };
+    }
+    // 세는 중이거나 세다가 멈춘 세트 — PT의 개수 · 혼자 하는 버티기의 초
+    var run = countRun();
+    var lift = run && state.lifts[run.liftIndex];
+    if (lift) {
+      snap.count = {
+        exerciseId: lift.exercise.id, liftIndex: run.liftIndex, setIndex: run.setIndex, rep: run.rep || 0,
+        hold: Boolean(run.hold), holdSeconds: run.holdSeconds || 0, leadLeft: run.leadLeft || 0,
+        // 버티기의 0초가 시작하는(한) 시각 — startHold의 시간표 그대로. 다시 열면 여기서부터 흐른 초로 잇는다
+        zeroAt: state.counting === run && run.hold ? run.startedAt + ((run.lead || 0) - (run.from || 0)) * 1000 : null,
+      };
+    }
+    var pt = state.ptRun;
+    if (ptOn() && pt && pt.day === state.todayDate) snap.pt = ptLiveSnapshot(pt);
+    return snap;
+  }
+
+  /** PT가 어디까지 했는지 — 멈춰 있으면 멈춘 자리, 하는 중이면 지금 멈춘다면 적을 자리(ptPlace) */
+  function ptLiveSnapshot(pt) {
+    var place = pt.paused ? { phase: pt.pausedPhase, warm: pt.pausedWarm } : ptPlace(pt);
+    var out = {
+      paused: Boolean(pt.paused), why: pt.pausedWhy || null, prepped: Boolean(pt.prepped), cooled: Boolean(pt.cooled),
+      phase: pt.cool ? 'cool' : place.phase || null,
+    };
+    if (pt.cool) out.cool = { index: Math.max(0, pt.cool.index) };
+    var warm = place.warm;
+    var lift = warm && state.lifts[warm.liftIndex];
+    if (lift) {
+      out.warm = {
+        exerciseId: lift.exercise.id, liftIndex: warm.liftIndex, index: warm.index, phase: warm.phase, rep: warm.rep || 0,
+        reps: warm.reps, total: warm.total, leadLeft: warm.leadLeft || 0, restLeft: warm.restLeft || 0,
+      };
+    }
+    return out;
+  }
+
+  function saveLive() {
+    if (wiping || state.onboarding.active) return;
+    try { localStorage.setItem(LIVE_KEY, JSON.stringify(liveSnapshot())); } catch (err) { void err; }
+  }
+
+  function readLive() {
+    try {
+      var raw = localStorage.getItem(LIVE_KEY);
+      var live = raw ? JSON.parse(raw) : null;
+      return live && typeof live === 'object' ? live : null;
+    } catch (err) { return null; }
+  }
+
+  /** 적어 둔 종목의 지금 자리 — 순서가 그대로면 그 자리, 아니면 같은 종목을 찾는다. 없으면 -1 */
+  function liveLiftIndex(exerciseId, hint) {
+    var at = state.lifts[hint];
+    if (at && at.exercise.id === exerciseId) return hint;
+    for (var i = 0; i < state.lifts.length; i += 1) {
+      if (state.lifts[i].exercise.id === exerciseId) return i;
+    }
+    return -1;
+  }
+
+  /**
+   * 다시 열었을 때 — 적어 둔 것이 오늘 것이면 그 자리로. 적던 유산소 · 5분만 하기의 움직인 시간 · 돌던 휴식(끝나는 시각
+   * 그대로, 그새 끝났으면 없다) · 혼자 하던 버티기(흐른 초로 잇는다) · PT는 그 세트 · 그 개수(워밍업 · 스트레칭은 그 자리)에서
+   * 멈춘 채로 "▶ 계속"을 기다린다 — 다시 열린 페이지는 손으로 한 번 눌러야 소리를 낼 수 있다.
+   */
+  function resumeLiveAfterLoad(live) {
+    if (!live || !state.todayDate || live.date !== state.todayDate || state.onboarding.active) return;
+    var cardio = live.cardio;
+    if (cardio && !state.cardioDraft && E.cardioById(cardio.exerciseId)) {
+      state.cardioDraft = {
+        exerciseId: cardio.exerciseId, minutes: Number(cardio.minutes) || 20,
+        zone: typeof cardio.zone === 'string' ? cardio.zone : 'steady', before: Boolean(cardio.before),
+      };
+    }
+    var five = fiveMinToday();
+    if (five && live.fiveMinMs > (five.activeMs || 0)) five.activeMs = live.fiveMinMs;
+    if (!state.started || state.sessionClosed) return;
+    var rest = live.rest;
+    var frozen = rest && rest.frozenLeft != null;
+    if (rest && !state.rest && liveLiftIndex(rest.exerciseId, -1) >= 0 && (frozen ? rest.frozenLeft > 0 : rest.endsAt > Date.now())) {
+      state.rest = {
+        exerciseId: rest.exerciseId, exerciseName: rest.exerciseName, setNumber: rest.setNumber, next: rest.next,
+        total: rest.total, endsAt: rest.endsAt, reason: rest.reason, adjusted: Boolean(rest.adjusted),
+        frozenLeft: frozen ? rest.frozenLeft : null,
+      };
+      if (!frozen) {
+        state.restTicker = setInterval(tickRest, 250);
+        acquireWakeLock();
+        if (state.restAlerts !== false) notifyWorker({ type: 'rest:start', endsAt: rest.endsAt, body: '휴식이 끝났습니다.' });
+      }
+    }
+    if (ptOn()) resumePtAfterLoad(live.pt, live.count);
+    else if (live.count && live.count.hold) resumeHoldAfterLoad(live.count);
+  }
+
+  /** 혼자 하던 버티기 — 흐른 초부터 잇는다. 목표 초가 그새 다 지났으면 끝까지 간 것처럼 목표 초를 칸에 */
+  function resumeHoldAfterLoad(count) {
+    var liftIndex = liveLiftIndex(count.exerciseId, count.liftIndex);
+    var lift = state.lifts[liftIndex];
+    var set = lift && lift.sets[count.setIndex];
+    if (!set || set.done || !isHold(lift.exercise) || state.counting || state.rest) return;
+    var seconds = Math.max(1, Math.round(set.targetReps.max) || 30);
+    var held = count.zeroAt ? Math.max(count.rep || 0, Math.floor((Date.now() - count.zeroAt) / 1000)) : count.rep || 0;
+    if (held >= seconds) { set.reps = seconds; return; }
+    if (held > 0) startHold(liftIndex, count.setIndex, 0, held);
+    else startHold(liftIndex, count.setIndex, count.zeroAt ? Math.max(1, Math.ceil((count.zeroAt - Date.now()) / 1000)) : 3, 0);
+  }
+
+  /**
+   * PT — 그 자리에서 멈춘 채로 다시 띄운다. 세던 세트면 그 개수, 워밍업이면 그 워밍업, 스트레칭이면 그 동작, 쉬던 중이면
+   * 남은 휴식(끝나는 시각 그대로 흐른다). 쉬는 시간이 그새 끝났으면 다음 세트 준비에서. 몸 풀기는 따로 이어진다(ptPrep).
+   */
+  function resumePtAfterLoad(snap, count) {
+    if (!snap || snap.phase === 'prep' || state.counting) return;
+    var pt = ensurePtRun();
+    pt.prepped = true;
+    if (snap.cooled) { pt.cooled = true; return; }
+    var phase = null;
+    var pausedCount = null;
+    var pausedWarm = null;
+    var resume = null;
+    if (snap.phase === 'cool' && snap.cool) {
+      var steps = E.cooldownFor(trainedMusclesToday());
+      if (!steps.length) return;
+      clearLastRest();
+      pt.cool = { steps: steps, index: Math.min(steps.length - 1, Math.max(0, snap.cool.index | 0)), endsAt: null, timers: [] };
+    } else if (snap.phase === 'warm' && snap.warm) {
+      var warmAt = liveLiftIndex(snap.warm.exerciseId, snap.warm.liftIndex);
+      var warmLift = state.lifts[warmAt];
+      if (warmLift && needsWarmup(warmLift) && snap.warm.index < warmLift.warmup.sets.length) {
+        phase = 'warm';
+        pausedWarm = Object.assign({}, snap.warm, { liftIndex: warmAt, total: snap.warm.total || warmLift.warmup.sets.length });
+        delete pausedWarm.exerciseId;
+        resume = { liftIndex: warmAt, warmIndex: snap.warm.index + (snap.warm.phase === 'rest' ? 1 : 0) };
+      }
+    } else if (snap.phase === 'count' && count) {
+      var countAt = liveLiftIndex(count.exerciseId, count.liftIndex);
+      var counted = state.lifts[countAt] && state.lifts[countAt].sets[count.setIndex];
+      if (counted && !counted.done) {
+        phase = 'count';
+        pausedCount = {
+          liftIndex: countAt, setIndex: count.setIndex, rep: count.rep || 0, hold: Boolean(count.hold), holdSeconds: count.holdSeconds || 0,
+          leadLeft: count.rep > 0 ? 0 : count.leadLeft || AUTO_LEAD_SECONDS, timers: [],
+        };
+        resume = { liftIndex: countAt, setIndex: count.setIndex, rep: count.rep || 0 };
+      }
+    } else if (snap.phase === 'rest' && state.rest) {
+      phase = 'rest';
+    }
+    if (!phase && !pt.cool) {
+      // 쉬는 시간이 그새 끝났거나 그 자리가 없어졌다 — 다음 세트 준비에서 멈춰 둔다
+      var ref = focusSetRef();
+      if (!ref) return;
+      phase = 'count';
+      pausedCount = { liftIndex: ref.liftIndex, setIndex: ref.setIndex, rep: 0, leadLeft: AUTO_LEAD_SECONDS, timers: [] };
+      resume = { liftIndex: ref.liftIndex, setIndex: ref.setIndex, rep: 0 };
+    }
+    pt.paused = true;
+    // 손으로 멈춘 채였으면 그대로(휴식 시계도 멈춘 채) — 아니면 다녀온 것(휴식은 흐르고, 계속을 누르면 잇는다)
+    pt.pausedWhy = snap.paused && !snap.why ? null : 'reload';
+    pt.pausedAt = Date.now();
+    pt.pausedPhase = phase;
+    pt.pausedCount = pausedCount;
+    pt.pausedWarm = pausedWarm;
+    pt.pausedPrepLeft = null;
+    pt.resume = resume;
+  }
+
+  /*
+   * 화면을 떠난다(홈 · 다른 앱 · 잠금 · 앱 전환) — 그대로 꺼질 수 있다. 치던 숫자는 칸을 떠난 것으로 넣고(그 칸이 하는 대로
+   * 맞추고 저장한다), 하는 중인 것을 적어 둔다. 숫자 칸만 — 글 칸은 떠난다고 무엇을 넣으면 안 된다.
+   */
+  function saveOnLeave() {
+    var active = document.activeElement;
+    var mode = active && active.tagName === 'INPUT' ? (active.getAttribute('inputmode') || '') : '';
+    if (active && active.tagName === 'INPUT' && (active.type === 'number' || mode === 'numeric' || mode === 'decimal')) active.blur();
+    saveLive();
   }
 
   /**
@@ -2420,6 +2626,10 @@
       carryForward(liftIndex, edit.order, edit.key, edit.value);
       if (edit.key === 'weightKg') { rescaleWarmup(lift, edit.order, before, set.weightKg); set.estimated = false; }
     });
+    // 끝낸(건너뛴) 워밍업 — 다시 짜도 · 다시 열어도 또 하지 않는다(markWarmupDone)
+    state.lifts.forEach(function (lift) {
+      if (extras.warmEnded && extras.warmEnded[lift.exercise.id]) lift.warmupDone = true;
+    });
     // PT 화면에서 직접 고친 워밍업 무게 — 첫 세트 무게를 따라 다시 맞춘 뒤에 얹는다(고칠 때 그 값까지 적어 둔다)
     Object.keys(extras.warmKg || {}).forEach(function (id) {
       var lift = state.lifts.filter(function (one) { return one.exercise.id === id; })[0];
@@ -2932,6 +3142,7 @@
           : '다음 종목으로 넘어가세요.')) + (ptOn() ? ' 앱을 열고 ▶ 계속을 누르면 세어 드립니다.' : ''),
     });
     renderRest();
+    saveLive();
   }
 
   /** 알림에서 "+30초"를 눌렀을 때. 타이머를 다시 예약한다. */
@@ -2949,6 +3160,7 @@
       state.rest.frozenLeft += seconds;
       state.rest.total = Math.max(state.rest.frozenLeft, state.rest.total + seconds);
       refreshRest();
+      saveLive();
       return;
     }
 
@@ -2964,6 +3176,7 @@
       body: seconds > 0 ? '연장한 휴식이 끝났습니다.' : '휴식이 끝났습니다.',
     });
     refreshRest();
+    saveLive();
   }
 
   /**
@@ -3072,6 +3285,7 @@
     if (!ptKeepsScreen() && !pocketOn()) releaseWakeLock();
     notifyWorker({ type: 'rest:stop' });
     renderRest();
+    saveLive();
     /*
      * 평소에는 휴식 막대만 다시 그린다 — 쉬는 동안 손대던 숫자칸이
      * 끊기지 않게 하려는 것이다.
@@ -10638,6 +10852,7 @@
     run.timers.forEach(function (id) { clearTimeout(id); });
     state.counting = null;
     stopSpeech();
+    saveLive();
 
     /*
      * 멈춘 자리까지를 기록으로 제안한다. 앱은 실제 반복을 못 봤으므로
@@ -10805,6 +11020,7 @@
     });
 
     render();
+    saveLive();
   }
 
   /**
@@ -10836,7 +11052,7 @@
     // cues · lead는 화면이 꺼질 때 남은 말을 소리 파일로 잇는 데 쓴다(lockPlan) — 혼자 할 때는 말이 없다
     var run = {
       liftIndex: liftIndex, setIndex: setIndex, rep: from, timers: [], startedAt: Date.now(), cues: talk ? cues : [],
-      lead: lead, leadLeft: lead, hold: true, holdSeconds: seconds,
+      lead: lead, leadLeft: lead, hold: true, holdSeconds: seconds, from: from,
     };
     state.counting = run;
     for (var left = lead; left > 0; left -= 1) {
@@ -10879,6 +11095,7 @@
       });
     }
     render();
+    saveLive();
   }
 
   /** 세는 중 화면의 큰 숫자 — 버티기는 남은 초, 개수는 센 개수 */
@@ -12506,6 +12723,19 @@
   }
 
   /**
+   * 이 종목 워밍업은 끝났다(다 했거나 건너뛰었다) — 오늘 것(todayExtras)에도 적는다. 전에는 화면의 종목에만 붙어 있어서,
+   * 워밍업을 건너뛰고 1세트를 세던 중에 앱이 꺼졌다 다시 열리면(또는 세션을 다시 짜면) PT가 워밍업부터 다시 했다.
+   */
+  function markWarmupDone(lift) {
+    lift.warmupDone = true;
+    var extras = todayExtras();
+    if (!extras.warmEnded) extras.warmEnded = {};
+    if (extras.warmEnded[lift.exercise.id]) return;
+    extras.warmEnded[lift.exercise.id] = true;
+    persist();
+  }
+
+  /**
    * 워밍업을 같이 한다 — 무게를 불러 주고, 개수를 세고, 짧게 쉬고, 올린다.
    * 끝나면 그대로 첫 본세트로 들어간다. 건너뛸 수 있다.
    */
@@ -12562,6 +12792,7 @@
       // 준비 시간을 화면에 센다 — 긴 설명 뒤에 언제 시작하는지 모르고 "준비"만 보고 있지 않게
       run.leadEndsAt = Date.now() + lead * 1000;
       render();
+      saveLive();
       var cues = E.buildCues({ repRange: { min: steps[i].reps, max: steps[i].reps }, tempo: tempoOf(lift.exercise), leadInSeconds: lead });
       later(function () { run.leadEndsAt = null; speak('시작'); showCount('시작', ''); }, lead * 1000);
       var end = 0;
@@ -12582,6 +12813,7 @@
         run.endsAt = Date.now() + steps[i].restSeconds * 1000;
         coachSay([E.warmupRestLine(state.coach.style, steps[i].restSeconds)]);
         render();
+        saveLive();
         later(function () { step(i + 1); }, steps[i].restSeconds * 1000);
       } else {
         finishWarmup(liftIndex, true);
@@ -12608,7 +12840,7 @@
       pt.warm.timers.forEach(function (id) { clearTimeout(id); });
       pt.warm = null;
     }
-    if (lift) lift.warmupDone = true;
+    if (lift) markWarmupDone(lift);
     var line = spoken ? E.warmupDoneLine(state.coach.style) : '';
     if (pt && pt.startTimer) { clearTimeout(pt.startTimer); pt.startTimer = null; }
     /*
@@ -12904,6 +13136,7 @@
     var talk = Math.ceil(spokenSeconds(line)) * 1000;
     run.endsAt = Date.now() + talk + item.seconds * 1000;
     render();
+    saveLive();
     if (i === 0) screen.scrollTop = 0;
     if (item.sides) later(function () { coachSay([E.cooldownSwitchLine(state.coach.style)]); render(); }, talk + item.seconds * 500);
     later(function () { cooldownStep(run, i + 1); }, talk + item.seconds * 1000);
@@ -12957,7 +13190,7 @@
       return el('div', { class: 'pt-cool' }, [
         el('div', { class: 'label', text: '마무리 스트레칭 · 일시정지' }),
         el('div', { class: 'pt-cool-name', text: item.name }),
-        el('p', { class: 'hint-line', text: state.ptRun.pausedWhy === 'background'
+        el('p', { class: 'hint-line', text: ptAway(state.ptRun)
           ? '다른 앱에 다녀오셔서 멈춰 두었습니다.' : '멈춰 두었습니다.' }),
         el('div', { class: 'pt-cool-actions' }, [
           el('button', { type: 'button', class: 'pick', text: '▶ 이어서', onclick: resumePt }),
@@ -13197,28 +13430,13 @@
     // 10분 넘게 멈춰 두면 화면을 놓는다(ptScreenTick)
     pt.pausedAt = Date.now();
     if (pt.startTimer) { clearTimeout(pt.startTimer); pt.startTimer = null; }
-    // 어디까지 했는지 적어 둔다 — 돌아오면 거기서부터.
-    pt.resume = null;
-    if (state.counting) {
-      pt.resume = { liftIndex: state.counting.liftIndex, setIndex: state.counting.setIndex, rep: state.counting.rep };
-    } else if (pt.warm) {
-      // 워밍업 세트 사이에 쉬던 중이면 다음 워밍업 세트부터
-      pt.resume = { liftIndex: pt.warm.liftIndex, warmIndex: pt.warm.index + (pt.warm.phase === 'rest' ? 1 : 0) };
-    }
-    /*
-     * 멈춘 화면은 멈춘 그 화면 그대로 — 다른 "일시정지" 화면으로 바꾸지 않는다. 그리려고 그 순간을 적어 둔다
-     * (세던 개수 · 남은 준비 초 · 워밍업 자리 · 몸 풀기 남은 초). 계속은 예전처럼 pt.resume으로 잇는다.
-     */
-    var now = Date.now();
-    pt.pausedPhase = pt.prep ? 'prep' : pt.warm ? 'warm' : state.counting ? 'count' : state.rest ? 'rest' : null;
-    pt.pausedCount = state.counting ? Object.assign({}, state.counting, { timers: [] }) : null;
-    pt.pausedWarm = pt.warm ? {
-      liftIndex: pt.warm.liftIndex, index: pt.warm.index, phase: pt.warm.phase, rep: pt.warm.rep || 0, reps: pt.warm.reps, total: pt.warm.total,
-      leadLeft: pt.warm.leadEndsAt ? Math.max(0, Math.ceil((pt.warm.leadEndsAt - now) / 1000)) : 0,
-      restLeft: pt.warm.endsAt ? Math.max(0, Math.ceil((pt.warm.endsAt - now) / 1000)) : 0,
-    } : null;
-    pt.pausedPrepLeft = pt.prep && pt.prep.endsAt && pt.prep.steps[Math.max(0, pt.prep.index)]
-      ? Math.min(pt.prep.steps[Math.max(0, pt.prep.index)].seconds, Math.max(0, Math.ceil((pt.prep.endsAt - now) / 1000))) : null;
+    // 어디까지 했는지 적어 둔다 — 돌아오면 거기서부터(pt.resume). 멈춘 화면은 멈춘 그 화면 그대로 그린다(ptPlace)
+    var place = ptPlace(pt);
+    pt.resume = place.resume;
+    pt.pausedPhase = place.phase;
+    pt.pausedCount = place.count;
+    pt.pausedWarm = place.warm;
+    pt.pausedPrepLeft = place.prepLeft;
     // 손으로 멈춘 휴식은 시계도 멈춘다. 화면을 꺼서 멈춘 것은 그대로 흐른다(잠금 소리 파일 · 돌아와서 맞추기)
     if (state.rest && !why) freezeRest();
     stopCounting(false, true);
@@ -13234,6 +13452,39 @@
       pt.prep.endsAt = null;
     }
     stopSpeech();
+    saveLive();
+  }
+
+  /**
+   * PT가 지금 어디쯤인가 — 멈출 때 그 화면을 그리려고(pausePt), 앱이 꺼졌다 다시 열릴 때 이으려고(liveSnapshot) 적는 것.
+   * resume: 계속을 누르면 이을 자리(세던 개수 · 워밍업 세트 사이에 쉬던 중이면 다음 워밍업 세트부터).
+   * 나머지는 멈춘 화면이 그릴 그 순간(세던 개수 · 남은 준비 초 · 워밍업 자리 · 몸 풀기 남은 초).
+   */
+  function ptPlace(pt) {
+    var now = Date.now();
+    var resume = null;
+    if (state.counting) {
+      resume = { liftIndex: state.counting.liftIndex, setIndex: state.counting.setIndex, rep: state.counting.rep };
+    } else if (pt.warm) {
+      resume = { liftIndex: pt.warm.liftIndex, warmIndex: pt.warm.index + (pt.warm.phase === 'rest' ? 1 : 0) };
+    }
+    return {
+      resume: resume,
+      phase: pt.prep ? 'prep' : pt.warm ? 'warm' : state.counting ? 'count' : state.rest ? 'rest' : null,
+      count: state.counting ? Object.assign({}, state.counting, { timers: [] }) : null,
+      warm: pt.warm ? {
+        liftIndex: pt.warm.liftIndex, index: pt.warm.index, phase: pt.warm.phase, rep: pt.warm.rep || 0, reps: pt.warm.reps, total: pt.warm.total,
+        leadLeft: pt.warm.leadEndsAt ? Math.max(0, Math.ceil((pt.warm.leadEndsAt - now) / 1000)) : 0,
+        restLeft: pt.warm.endsAt ? Math.max(0, Math.ceil((pt.warm.endsAt - now) / 1000)) : 0,
+      } : null,
+      prepLeft: pt.prep && pt.prep.endsAt && pt.prep.steps[Math.max(0, pt.prep.index)]
+        ? Math.min(pt.prep.steps[Math.max(0, pt.prep.index)].seconds, Math.max(0, Math.ceil((pt.prep.endsAt - now) / 1000))) : null,
+    };
+  }
+
+  /** 다른 앱에 다녀와서 멈춘 것인가 — 화면이 꺼졌을 때(background) · 그사이 앱이 꺼졌다 다시 열렸을 때(reload) */
+  function ptAway(pt) {
+    return Boolean(pt && (pt.pausedWhy === 'background' || pt.pausedWhy === 'reload'));
   }
 
   function clearPausedView(pt) {
@@ -13256,6 +13507,7 @@
     if (state.rest) acquireWakeLock();
     ptHoldScreen();
     state.autoCountedFor = null;
+    saveLive();
   }
 
   /** 손으로 멈춘 휴식 — 남은 시간을 그대로 둔다(시계 · 휴식 끝 소리 · 알림을 멈춘다). */
@@ -13293,6 +13545,7 @@
     state.autoCountedFor = null;
     var at = pt.resume;
     pt.resume = null;
+    saveLive();
     // 스트레칭 중에 멈췄으면 하던 스트레칭을 다시 한다.
     if (pt.cool) { speak(E.resumeLine(state.coach.style)); cooldownStep(pt.cool, Math.max(0, pt.cool.index)); return; }
     // 몸 풀기 중에 멈췄으면 하던 동작부터
@@ -13765,7 +14018,7 @@
       view.pic = lift ? focusPic(lift.exercise, false, '') : null;
       view.badge = focusBadge(focusNumNode('focus-num', '', 'Ⅱ', 'wide'), '멈춤', true);
       view.line = el('div', { class: 'focus-what cue' }, [
-        el('span', { text: pt.pausedWhy === 'background'
+        el('span', { text: ptAway(pt)
           ? '다른 앱에 다녀오셔서 멈춰 두었습니다.'
           : (pt.resume && pt.resume.rep > 0 ? pt.resume.rep + '개까지 했습니다. 이어서 세겠습니다.'
             : state.rest ? '쉬는 중에 멈췄습니다. 휴식이 끝나도 계속을 누를 때까지 기다립니다.'
@@ -13838,7 +14091,7 @@
       (phase === 'warm' && warmNow && warmNow.phase === 'set' && warmNow.rep > 0);
     var numNote = view.sets < 0 && state.ptNumNote ? state.ptNumNote : null;
     if (numNote) focusHost.appendChild(el('p', { class: 'focus-note pt-num-note', role: 'status', text: numNote.text }));
-    else if (paused && phase !== 'paused' && pt.pausedWhy === 'background') {
+    else if (paused && phase !== 'paused' && ptAway(pt)) {
       focusHost.appendChild(el('p', { class: 'focus-note focus-paused-why', role: 'status', text: '다른 앱에 다녀오셔서 멈춰 두었습니다.' }));
     } else if (view.hint && (repping || !state.coachLine)) {
       focusHost.appendChild(el('p', { class: 'focus-note focus-hint', text: view.hint }));
@@ -13983,7 +14236,7 @@
     if (pt && pt.warm) {
       pt.warm.timers.forEach(function (id) { clearTimeout(id); });
       pt.warm = null;
-      if (state.lifts[liftIndex]) state.lifts[liftIndex].warmupDone = true;
+      if (state.lifts[liftIndex]) markWarmupDone(state.lifts[liftIndex]);
     }
     if (state.counting) stopCounting(false, true);
     hurtWhileResting(liftIndex, setIndex);
@@ -14935,7 +15188,7 @@
        * 멈춘 채로 뺐다 — 다시 시작하지 않는다. 멈춘 화면은 1세트 준비로 바뀌고, 계속을 누르면 1세트를 센다
        * (워밍업은 끝난 것으로 둔다 — 안 그러면 계속이 남은 워밍업을 처음부터 다시 한다).
        */
-      lift.warmupDone = true;
+      markWarmupDone(lift);
       var firstOpen = lift.sets.findIndex(function (one) { return !one.done; });
       pt.pausedPhase = firstOpen >= 0 ? 'count' : null;
       pt.pausedWarm = null;
@@ -15048,7 +15301,7 @@
         el('b', { text: pt.paused ? 'PT 일시정지' : (pt.prep ? 'PT · 몸 푸는 중' : 'PT 진행 중') }),
         el('span', { class: 'count-tempo', text: Math.floor(elapsedSeconds() / 60) + '분 / ' + planned + '분' }),
       ]),
-      pt.paused && pt.pausedWhy === 'background'
+      pt.paused && ptAway(pt)
         ? el('p', { class: 'hint-line pt-away', text: '다른 앱에 다녀오셔서 멈춰 두었습니다. ▶ 계속을 누르면 멈춘 데서부터 이어서 세어 드립니다.' })
         : null,
     ]);
@@ -19318,6 +19571,7 @@
           class: 'cardio-row' + (check.level === 'avoid' ? ' blocked' : ''),
           onclick: function () {
             state.cardioDraft = { exerciseId: exercise.id, minutes: 20, zone: 'steady', before: false };
+            saveLive();
             render();
           },
         }, [
@@ -19343,7 +19597,7 @@
         el('b', { text: exercise.name }),
         el('button', {
           type: 'button', class: 'demo-open', text: '다른 종목',
-          onclick: function () { state.cardioDraft = null; render(); },
+          onclick: function () { state.cardioDraft = null; saveLive(); render(); },
         }),
       ]));
 
@@ -19360,7 +19614,7 @@
         return el('button', {
           type: 'button', class: 'pick', 'aria-pressed': String(draft.minutes === minutes),
           text: minutes + '분',
-          onclick: function () { draft.minutes = minutes; render(); },
+          onclick: function () { draft.minutes = minutes; saveLive(); render(); },
         });
       })));
 
@@ -19370,7 +19624,7 @@
           type: 'button', class: 'pick', 'aria-pressed': String(draft.zone === zone.id),
           title: zone.talk,
           text: zone.label,
-          onclick: function () { draft.zone = zone.id; render(); },
+          onclick: function () { draft.zone = zone.id; saveLive(); render(); },
         });
       })));
       body.appendChild(el('p', { class: 'hint-line', text:
@@ -30122,6 +30376,8 @@
 
   // 3D 근육 그림 장을 먼저 읽기 시작한다 — 첫 화면을 그리는 동안 끝나 있게
   body3dReady();
+  // 하는 중이던 것 — 되살리는 동안 저장이 이 칸을 덮기 전에 먼저 읽어 둔다
+  var bootLive = readLive();
   if (!restore()) loadScenario('normal', true);
   // 하던 서킷이 오늘 것이면 멈춘 채로 다시 띄운다(어제 것이면 치운다)
   resumeCircuitAfterLoad();
@@ -30131,6 +30387,14 @@
   registerWorker();
   // 코치 목소리를 쓰는 사람이면 이 폰에 받아 둔다 (처음 한 번, 약 9MB)
   if (ptOn() || state.voiceOn) fetchCoachVoice();
+  // 홈 버튼에 꺼졌다 다시 열렸으면 하던 그 자리로 — 돌던 휴식 · 세던 개수 · PT 자리 · 적던 유산소(saveLive)
+  resumeLiveAfterLoad(bootLive);
+  // 화면을 떠날 때마다 적어 둔다 — 위의 화면 꺼짐 처리(PT 멈춤 · 휴식 소리)가 끝난 뒤에 돈다
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible') saveOnLeave();
+  });
+  window.addEventListener('pagehide', saveOnLeave);
+  document.addEventListener('freeze', saveOnLeave);
   render();
   // 동의 문구가 바뀌었고 동의했던 선택 항목이 그 안에 있으면 — 오늘 화면 위에 한 번만 묻는다
   // (알림의 "바로 운동 시작"으로 열렸으면 운동이 먼저다 — 다음에 열 때 묻는다)
