@@ -13,13 +13,15 @@ export async function cycleA(page, ms = 4000) {
 export async function cycleB(page, ms = 4000) {
   await page.clock.runFor(ms);
   await page.reload();
-  await page.waitForSelector('.tabbar [role="tab"], #focus:not([hidden])');
+  await page.waitForFunction(() => document.readyState === 'complete' && (document.getElementById('screen').childElementCount > 0 || !document.getElementById('focus').hidden));
   await page.clock.runFor(300);
 }
 
 export function row(name, before, a, b) {
   const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
-  return { name, before, a, b, A: same(before, a) ? 'kept' : 'RESET', B: same(before, b) ? 'kept' : 'RESET' };
+  const r0 = { name, before, a, b, A: same(before, a) ? 'kept' : 'RESET', B: same(before, b) ? 'kept' : 'RESET' };
+  report([r0]);
+  return r0;
 }
 
 export function report(rows) {
