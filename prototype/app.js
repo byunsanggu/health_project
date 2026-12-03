@@ -13845,7 +13845,6 @@
       }
       view.more.push(el('p', { class: 'focus-next', text: nextUpLine(ref.liftIndex, ref.setIndex) }));
       view.more.push(focusSetChips(ref.liftIndex, rep === 0));
-      menu.sets = rep === 0 ? { liftIndex: ref.liftIndex, pick: ref.setIndex } : null;
       menu.hurt = function () { ptHurt(ref.liftIndex, ref.setIndex); };
       if (paused && rep > 0) {
         // 멈춘 채로 끝낸다 — 멈춘 개수까지 적는다(세던 중에 "세트 완료"를 누른 것과 같다)
@@ -13871,8 +13870,10 @@
       view.skip = ptSkipSetTarget(ref.liftIndex, ref.setIndex);
     } else if (phase === 'rest') {
       var restLift = state.lifts.findIndex(function (item) { return item.exercise.id === state.rest.exerciseId; });
-      if (state.ptSets && !ptSetsOpenFor(restLift)) state.ptSets = null;
-      view.sets = ptSetsOpenFor(restLift) ? restLift : -1;
+      // 세트 고치기 — 방금 한 운동(자세히의 "고치기" · 세트 칸) 또는 쉬고 나서 할 세트(화면의 "2세트 / 3세트"를 눌러서)
+      var setsAt = ptSetsOpenFor(restLift) ? restLift : ref && ptSetsOpenFor(ref.liftIndex) ? ref.liftIndex : -1;
+      if (state.ptSets && setsAt < 0) state.ptSets = null;
+      view.sets = setsAt;
       var nextLift = ref ? ref.lift : null;
       view.kicker = switching ? '다음 운동' : '';
       view.name = nextLift ? nextLift.exercise.name : '오늘 할 세트를 마쳤습니다';
@@ -13898,7 +13899,6 @@
       if (logged) view.more.push(logged);
       if (restLift >= 0) view.more.push(focusSetChips(restLift, true));
       menu.title = nextLift ? nextLift.exercise.name : menu.title;
-      menu.sets = restLift >= 0 ? { liftIndex: restLift, pick: state.rest.setNumber - 1 } : null;
       menu.hurt = ref ? function () { hurtWhileResting(ref.liftIndex, ref.setIndex); } : null;
       menu.shorter = true;
       view.go = paused ? resume : {
@@ -13976,9 +13976,11 @@
         : focusBadge(focusNumNode('focus-num', 'count', String(warm.rep)), paused ? '멈춤' : '개', paused, true);
       // 쉬는 동안에는 다음 워밍업 무게를, 준비 중에는 지금 워밍업 무게를 여기서 바꾼다
       var nextWarm = resting && warm.index + 1 < warmSets.length;
-      view.line = nextWarm ? focusWarmLine(warm.liftIndex, warm.index + 1, warmTotal, true, true)
-        : focusWarmLine(warm.liftIndex, warm.index, warmTotal, leading, false);
       var first = lift ? lift.sets.findIndex(function (one) { return !one.done; }) : -1;
+      // 워밍업 사이 · 준비 중에는 "워밍업 1/2"를 누르면 본세트 고치기(첫 세트가 골라진 채로) — 세는 중에는 글자만
+      var openSets = warmEditable && first >= 0 ? function () { openPtSets(warm.liftIndex, first); } : null;
+      view.line = nextWarm ? focusWarmLine(warm.liftIndex, warm.index + 1, warmTotal, true, true, openSets)
+        : focusWarmLine(warm.liftIndex, warm.index, warmTotal, leading, false, openSets);
       // 워밍업 체크 — 다 센 것은 ✓, 지금 하는 것은 굵게
       if (lift && warmSets.length > 1) {
         var ticks = warmupChecked(lift);
@@ -13997,7 +13999,6 @@
           ' × ' + repsText(lift.sets[first].targetReps, lift.exercise) }));
         view.more.push(focusSetChips(warm.liftIndex, warmEditable));
       }
-      menu.sets = warmEditable ? { liftIndex: warm.liftIndex, pick: Math.max(0, first) } : null;
       menu.dropWarm = warmEditable ? function () { ptDropWarmups(warm.liftIndex); } : null;
       menu.skipWarm = function () { ptUnpauseQuiet(); stopSpeech(); skipWarmup(warm.liftIndex); };
       menu.hurt = function () { ptHurt(warm.liftIndex, Math.max(0, first)); };
@@ -14051,7 +14052,7 @@
       ]),
       el('button', {
         type: 'button', class: 'demo-open lift-more stage-more focus-menu', text: '⋯',
-        'aria-label': '더 보기 — PT 끄기 · 빠르기 · 주머니 모드 · 세트 고치기 · 운동 끝내기',
+        'aria-label': '더 보기 — PT 끄기 · 빠르기 · 주머니 모드 · 운동 끝내기',
         onclick: function () { openFocusMenu(menu); },
       }),
     ]));
@@ -14144,7 +14145,9 @@
 
   /**
    * PT 화면의 ⋯ — 세트 하는 동안 늘 보일 필요는 없는 것 전부. 창 제목 아래에 운동한 시간.
-   * o.sets(세트 고치기) · o.dropWarm · o.skipWarm · o.skipPrep · o.shorter · o.hurt · o.finish는 그 단계에서만.
+   * o.dropWarm · o.skipWarm · o.skipPrep · o.shorter · o.hurt · o.finish는 그 단계에서만.
+   * 세트 고치기는 여기 없다 — 화면의 "1세트 / 3세트"(워밍업 중에는 "워밍업 1/2")를 누르면 열린다(focusSetsHead).
+   * 메인 화면에서 고치면 다 고쳐지는데 같은 것을 ⋯에 또 둘 까닭이 없다.
    */
   function openFocusMenu(o) {
     var options = [];
@@ -14164,11 +14167,6 @@
       run: function () { setKeepAwake(!awake); openFocusMenu(o); },
     });
     if (o.finish) add('세트 완료', o.finish.hint, function () { modal.close(); o.finish.run(); });
-    if (o.sets) {
-      add('세트 고치기', '한 세트 더 · 덜, 무게 · 개수를 고칩니다', function () { modal.close(); openPtSets(o.sets.liftIndex, o.sets.pick); });
-    } else if (o.phase === 'count' || o.phase === 'warm') {
-      add('세트 고치기', '세는 중에는 고칠 수 없습니다 — 세트가 끝나면 고칩니다', null);
-    }
     if (o.dropWarm) add('워밍업 빼기', '남은 워밍업을 오늘 목록에서 빼고 바로 본세트로 갑니다', function () { modal.close(); o.dropWarm(); });
     if (o.skipWarm) add('워밍업 건너뛰기', '워밍업은 목록에 두고 바로 본세트로 갑니다', function () { modal.close(); o.skipWarm(); });
     if (o.skipPrep) add('몸 풀기 건너뛰기', '바로 첫 운동으로 갑니다', function () { modal.close(); o.skipPrep(); });
@@ -14605,12 +14603,29 @@
     return node;
   }
 
+  /**
+   * 한 줄 맨 앞 "1세트 / 3세트 · "(워밍업이면 "워밍업 1/2 · "). open이 있으면(준비 중 · 쉬는 동안 · 워밍업 사이) 누르면 세트 고치기 —
+   * 한 세트 더 · 덜, 무게 · 개수. 글자는 그대로 두고 점선 밑줄만(조용히). 세는 중에는 글자만 — 누를 수 없다는 말도 없다.
+   */
+  function focusSetsHead(text, label, open) {
+    if (!open) return el('span', { class: 'focus-what-head', text: text });
+    // 밑줄은 "1세트 / 3세트"에만 — 뒤의 " · "는 글자 그대로
+    return el('span', { class: 'focus-what-head' }, [
+      el('button', {
+        type: 'button', class: 'focus-sets-open', text: label,
+        'aria-label': label + ' — 세트 고치기(한 세트 더 · 덜, 무게 · 개수)', onclick: open,
+      }),
+      el('span', { text: text.slice(label.length) }),
+    ]);
+  }
+
   function focusSetLine(liftIndex, setIndex, editable) {
     var lift = state.lifts[liftIndex];
     var set = lift && lift.sets[setIndex];
     if (!set) return null;
     // 건너뛴 세트가 있으면 번호는 원래 자리 그대로(setNo) — "2세트 / 3세트"
-    var head = el('span', { class: 'focus-what-head', text: setNo(lift, setIndex) + '세트 / ' + setTotal(lift) + '세트 · ' });
+    var where = setNo(lift, setIndex) + '세트 / ' + setTotal(lift) + '세트';
+    var head = focusSetsHead(where + ' · ', where, editable && !set.done ? function () { openPtSets(liftIndex, setIndex); } : null);
     var unit = countUnit(lift.exercise);
     var unloaded = !(set.weightKg > 0) && E.isUnloaded(lift.exercise);
     if (!editable || set.done) {
@@ -14636,12 +14651,13 @@
   }
 
   /** 워밍업 한 줄 — "워밍업 1/3 · 27.5kg × 5회". 준비 중(지금 워밍업) · 워밍업 사이(다음 워밍업)에는 무게를 눌러 친다. */
-  function focusWarmLine(liftIndex, index, total, editable, next) {
+  function focusWarmLine(liftIndex, index, total, editable, next, openSets) {
     var lift = state.lifts[liftIndex];
     var one = lift && lift.warmup && lift.warmup.sets[index];
     if (!one) return null;
     var cls = 'focus-what' + (next ? ' focus-warm-next' : '');
-    var head = el('span', { class: 'focus-what-head', text: (next ? '다음 · ' : '') + '워밍업 ' + (index + 1) + '/' + total + ' · ' });
+    var where = (next ? '다음 · ' : '') + '워밍업 ' + (index + 1) + '/' + total;
+    var head = focusSetsHead(where + ' · ', where, openSets || null);
     var tail = ' × ' + one.reps + '회';
     if (!editable || (!(one.weightKg > 0) && E.isUnloaded(lift.exercise))) {
       return el('div', { class: cls }, [head, el('span', { class: 'pt-weight-text', text: loadText(lift, one.weightKg) + tail })]);

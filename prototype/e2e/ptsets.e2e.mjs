@@ -1,4 +1,5 @@
-// PT 화면에서도 세트를 고친다 — 쉬는 동안 "세트 고치기"를 열면
+// PT 화면에서도 세트를 고친다 — 화면의 "1세트 / 3세트"(준비 중 · 쉬는 동안)나 자세히의 "고치기"로 세트 고치기를 열면
+//   (⋯에는 세트 고치기가 없다 — 메인 화면에서 고치면 다 고쳐진다)
 //   · + 세트 / − 세트 (세는 세트는 안 빠지고, 쉬는 중에는 다음 세트도 뺄 수 있다 → "이번 종목은 여기까지")
 //   · 앞에 적은 세트를 골라 무게 · 개수 고치기
 //   · 남은 세트의 목표 개수 − / +
@@ -37,11 +38,17 @@ export default async function ({ page, url, shot }) {
     await skipWarm(page);
     await runUntil(page, 'count');
   }
-  // 준비 중에도 ⋯에 "세트 고치기"가 있다 — 열어서 + 세트 · − 세트, 준비 숫자는 그대로 보인다
+  // ⋯에는 세트 고치기가 없다
   await page.locator('#focus .focus-menu').click();
-  check(await page.locator('dialog .menu-row:not([disabled])', { hasText: '세트 고치기' }).count() === 1, '준비 중에 "세트 고치기"가 없습니다');
-  await page.locator('dialog .menu-row', { hasText: '세트 고치기' }).click();
+  check(await page.locator('dialog .menu-row', { hasText: '세트 고치기' }).count() === 0, '⋯에 "세트 고치기"가 남아 있습니다');
+  await page.locator('dialog .modal-close').click();
+  // 준비 중에는 화면의 "1세트 / 3세트"를 누르면 세트 고치기 — 열어서 + 세트 · − 세트, 준비 숫자는 그대로 보인다
+  const head = page.locator('#focus .focus-what .focus-sets-open');
+  check(await head.count() === 1 && (await head.textContent()).startsWith('1세트 / 3세트'), '준비 중에 "1세트 / 3세트"를 누를 수 없습니다');
+  check(/세트 고치기/.test(await head.getAttribute('aria-label')), '"1세트 / 3세트"에 무엇을 하는지 이름이 없습니다: ' + await head.getAttribute('aria-label'));
+  await head.click();
   check(await chips(page).count() === 3, '준비 중 세트 고치기에 세트가 3개가 아닙니다');
+  check(await page.locator('#focus .pt-sets .pt-set-chip.picked', { hasText: '1세트' }).count() === 1, '지금 세트(1세트)가 골라진 채로 열리지 않습니다');
   check(await page.locator('#focus #focus-num').count() === 1, '세트 고치기를 열었더니 준비 숫자가 사라졌습니다');
   await page.locator('#focus .pt-sets-btn.plus').click();
   check(await chips(page).count() === 4, '준비 중 + 세트가 안 됩니다');
@@ -50,10 +57,9 @@ export default async function ({ page, url, shot }) {
   await page.locator('#focus .focus-fix', { hasText: '확인' }).click();
   check(await page.locator('#focus .pt-sets').count() === 0, '준비 중 확인을 눌렀는데 안 닫힙니다');
   for (let i = 0; i < 120 && await reps(page) < 1; i += 1) await page.clock.runFor(500);
-  // 세는 중에는 없다
-  await page.locator('#focus .focus-menu').click();
-  check(await page.locator('dialog .menu-row[disabled]', { hasText: '세트 고치기' }).count() === 1, '세는 중에 "세트 고치기"를 누를 수 있습니다');
-  await page.locator('dialog .modal-close').click();
+  // 세는 중에는 "1세트 / 3세트"가 글자만 — 누를 수 없고, 누를 수 없다는 말도 없다
+  check(await page.locator('#focus .focus-sets-open').count() === 0, '세는 중에 "1세트 / 3세트"를 누를 수 있습니다');
+  check((await page.locator('#focus .focus-what-head').first().textContent()).startsWith('1세트 / 3세트'), '세는 중에 세트 줄이 사라졌습니다');
   // 세는 중에 일시정지 — 같은 화면(종목 · 몇 세트 · 무게), 센 개수에서 멈추고 "▶ 계속"
   await ptPause(page);
   check(await focusPhase(page) === 'paused', '세는 중에 멈추지 않았습니다');
@@ -72,6 +78,13 @@ export default async function ({ page, url, shot }) {
   await ptGo(page, '세트 완료');
   await runUntil(page, 'rest');
   await page.clock.runFor(500);
+  // 쉬는 동안에도 화면의 "2세트 / 3세트"(쉬고 나서 할 세트)를 누르면 세트 고치기 — 그 세트가 골라진 채로
+  const restHead = page.locator('#focus .focus-what .focus-sets-open');
+  check(await restHead.count() === 1 && (await restHead.textContent()).startsWith('2세트 / 3세트'), '쉬는 동안 "2세트 / 3세트"를 누를 수 없습니다');
+  await restHead.click();
+  check(await page.locator('#focus .pt-sets .pt-set-chip.picked', { hasText: '2세트' }).count() === 1, '쉬는 동안 세트 고치기가 2세트로 열리지 않습니다');
+  await page.locator('#focus .focus-fix', { hasText: '확인' }).click();
+  check(await page.locator('#focus .pt-sets').count() === 0, '쉬는 동안 세트 고치기가 안 닫힙니다');
   const startSets = await chipsAfterOpen(page);
   check(startSets === 3, '처음 세트 수가 3이 아닙니다: ' + startSets);
   const id = (await saved(page)).todaySets[0].exerciseId;

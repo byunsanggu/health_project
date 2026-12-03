@@ -107,6 +107,10 @@ export default async function ({ page, url, shot }) {
   await page.waitForTimeout(1000);
   await page.clock.runFor(500);
   if (await focusPhase(page) === null && await page.locator('.start-cta').count()) await begin(page);
-  await runUntil(page, ['warm', 'count', 'rest'], { maxMs: 20000 });
+  // 다시 열린 PT는 그 자리(종목이 바뀌는 휴식)에서 멈춘 채 "▶ 계속"을 기다린다 — 다시 열린 페이지는 한 번 눌러야 소리를 낸다(resume.e2e)
+  await runUntil(page, ['warm', 'count', 'rest', 'paused'], { maxMs: 20000 });
   check((await focusText(page, '.focus-progress .progress-count')).includes('2 /'), '다시 켰더니 멈춘 종목으로 돌아갔습니다: ' + await focusText(page, '.focus-name'));
+  if (await focusPhase(page) === 'paused') await ptGo(page, '계속');
+  await runUntil(page, ['warm', 'count', 'rest'], { maxMs: 20000 });
+  check((await focusText(page, '.focus-progress .progress-count')).includes('2 /'), '계속을 눌렀더니 멈춘 종목으로 돌아갔습니다: ' + await focusText(page, '.focus-name'));
 }

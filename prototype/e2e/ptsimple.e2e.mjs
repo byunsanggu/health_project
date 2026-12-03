@@ -1,7 +1,8 @@
 // PT 화면을 간단히 — 혼자 운동 화면처럼 그림 하나 · 이름과 한 줄 · 아래에 채운 버튼 하나(다음에 일어날 일) + 일시정지 Ⅱ.
 //   단계마다 버튼 글자가 다음 일을 말한다: 지금 시작 / 다음 동작 · 바로 시작 · 워밍업 완료 · 다음 워밍업 · 세트 완료 ·
 //   다음 세트 시작 · ▶ 계속(멈추면 Ⅱ는 없다). "세트 완료"는 센 개수까지 적고, "다음 세트 시작"은 휴식을 건너뛴다.
-//   나머지(PT 끄기 · 빠르기 · 주머니 모드 · 세트 고치기 · 워밍업 빼기 · 건너뛰기 · 아픈 데 · 운동 끝내기)는 ⋯에, 운동한 시간은 ⋯ 창 제목 아래.
+//   나머지(PT 끄기 · 빠르기 · 주머니 모드 · 워밍업 빼기 · 건너뛰기 · 아픈 데 · 운동 끝내기)는 ⋯에, 운동한 시간은 ⋯ 창 제목 아래.
+//   세트 고치기는 ⋯에 없다 — 화면의 "워밍업 1/2"(워밍업 중) · "1세트 / 3세트"를 누르면 열린다.
 //   "자세히 보기"를 펼친 쪽은 다시 켜도 기억한다.
 //   아래 줄은 [Ⅱ] [채운 버튼] [다음 ›] — 다음 ›의 둘째 줄이 어디로 가는지 말한다(첫 운동 · 워밍업 2 · 본 운동 · 2세트 · 다음 운동).
 import { begin, check, choosePt, focusPhase, focusText, onboard, ptDetail, ptGo, ptMenu, ptPause, runUntil, skipPrep, skipWarm } from './lib.mjs';
@@ -40,9 +41,10 @@ export default async function ({ page, url, shot }) {
   check(await skipSub(page) === '다음 › | 워밍업 2', '워밍업 준비 다음 ›: ' + await skipSub(page));
   await page.locator('#focus .focus-menu').click();
   const rows = (await page.locator('dialog .menu-row .name').allTextContents()).map((text) => text.trim());
-  for (const want of ['PT 끄기', '빠르기', '주머니 모드', '세트 고치기', '워밍업 빼기', '워밍업 건너뛰기', '아픈 데가 있어요', '운동 끝내기']) {
+  for (const want of ['PT 끄기', '빠르기', '주머니 모드', '워밍업 빼기', '워밍업 건너뛰기', '아픈 데가 있어요', '운동 끝내기']) {
     check(rows.some((row) => row.startsWith(want)), `⋯에 "${want}"가 없습니다: ${rows.join(' / ')}`);
   }
+  check(!rows.some((row) => row.startsWith('세트 고치기')), '⋯에 "세트 고치기"가 남아 있습니다: ' + rows.join(' / '));
   check(/운동한 시간 \d+:\d\d/.test(await page.locator('dialog .modal-head .pattern').textContent()), '⋯ 창에 운동한 시간이 없습니다');
   await shot('1-menu');
   await page.locator('dialog .modal-close').click();
@@ -54,12 +56,20 @@ export default async function ({ page, url, shot }) {
   for (let i = 0; i < 60 && await reps(page) < 1; i += 1) await page.clock.runFor(500);
   check(await reps(page) >= 1, '바로 시작을 눌렀는데 워밍업을 세지 않습니다');
   check(await goText(page) === '워밍업 완료', '워밍업 세는 중 버튼: ' + await goText(page));
+  check(await page.locator('#focus .focus-sets-open').count() === 0, '워밍업을 세는 중에 세트 고치기를 열 수 있습니다');
   await ptGo(page, '워밍업 완료');
   await page.clock.runFor(300);
   check(await focusText(page, '#focus-cap') === '휴식', '워밍업 완료 뒤 쉬지 않습니다: ' + await focusText(page, '#focus-cap'));
   check(await goText(page) === '다음 워밍업', '워밍업 사이 버튼: ' + await goText(page));
   check(await skipSub(page) === '다음 › | 본 운동', '워밍업 사이 다음 ›: ' + await skipSub(page));
   check(await page.locator('.warmup-set.done').count() === 1, '워밍업 완료가 목록에 ✓로 안 남았습니다');
+  // 워밍업 사이 — 화면의 "다음 · 워밍업 2/2"를 누르면 본세트 고치기(1세트가 골라진 채로)
+  const warmHead = page.locator('#focus .focus-what .focus-sets-open');
+  check(await warmHead.count() === 1 && /워밍업 2\//.test(await warmHead.textContent()), '워밍업 사이에 세트 고치기를 열 자리가 없습니다');
+  await warmHead.click();
+  check(await page.locator('#focus .pt-sets .pt-set-chip.picked', { hasText: '1세트' }).count() === 1, '워밍업 사이 세트 고치기가 1세트로 열리지 않습니다');
+  await page.locator('#focus .focus-fix', { hasText: '확인' }).click();
+  check(await page.locator('#focus .pt-sets').count() === 0, '워밍업 사이 세트 고치기가 안 닫힙니다');
   await ptGo(page, '다음 워밍업');
   await page.clock.runFor(300);
   check(/워밍업 2\//.test(await focusText(page, '.focus-what')), '다음 워밍업으로 안 넘어갔습니다: ' + await focusText(page, '.focus-what'));
