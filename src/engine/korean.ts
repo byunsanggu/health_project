@@ -47,13 +47,21 @@ const DIGIT_FINAL: Readonly<Record<string, boolean>> = {
 };
 /** ㄹ 받침으로 끝나는 숫자(일 · 칠 · 팔) — '으로' 대신 '로'를 쓴다. */
 const DIGIT_RIEUL = new Set(['1', '7', '8']);
+/**
+ * 동그라미 숫자("상체 ①")도 읽는 소리로 — ①(일)은 받침이 있어 "상체 ①은", ②(이)는 "상체 ②는".
+ * 예전에는 판정을 못 해 받침 없는 쪽("상체 ①는")으로 갔다.
+ */
+const CIRCLED_DIGITS: Readonly<Record<string, string>> = {
+  '①': '1', '②': '2', '③': '3', '④': '4', '⑤': '5', '⑥': '6', '⑦': '7', '⑧': '8', '⑨': '9', '⑩': '0',
+};
 
 /** 마지막 글자에 받침이 있는가. 한글도 숫자도 아니면 null. */
 export function hasFinalConsonant(word: string): boolean | null {
   const trimmed = judgedPart(word);
   if (trimmed.length === 0) return null;
 
-  const last = trimmed[trimmed.length - 1]!;
+  const raw = trimmed[trimmed.length - 1]!;
+  const last = CIRCLED_DIGITS[raw] ?? raw;
   if (DIGIT_FINAL[last] !== undefined) return DIGIT_FINAL[last]!;
   const code = trimmed.charCodeAt(trimmed.length - 1);
   if (code < HANGUL_BASE || code > HANGUL_LAST) return null;
@@ -81,7 +89,8 @@ export function particle(word: string, pair: ParticlePair): string {
   if (pair === '으로/로' && final) {
     // ㄹ 받침(코드 8)은 '로'. 기호를 걷어낸 같은 글자를 봐야 한다.
     const core = judgedPart(word);
-    if (DIGIT_RIEUL.has(core[core.length - 1]!)) return withoutFinal;
+    const end = core[core.length - 1]!;
+    if (DIGIT_RIEUL.has(CIRCLED_DIGITS[end] ?? end)) return withoutFinal;
     const code = core.charCodeAt(core.length - 1);
     if ((code - HANGUL_BASE) % 28 === 8) return withoutFinal;
   }

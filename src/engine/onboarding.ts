@@ -1620,8 +1620,10 @@ export function buildProgram(
 /**
  * 번갈아 할 종목을 고르는 규칙의 판. 프로그램에 적어 두고(TrainingProgram.variety), 없거나 다르면 앱이 저장된
  * 프로그램에 한 번 채운다 — 지금 하는 종목은 건드리지 않고 비어 있는 자리만.
+ *   1 — 고립 자리만
+ *   2 — 보조 자리도(같은 동작 갈래 안에서). 1판 프로그램은 보조 자리에만 짝이 새로 붙고, 고립 자리 짝은 그대로다.
  */
-export const VARIETY_VERSION = 1;
+export const VARIETY_VERSION = 2;
 
 export interface AlternateInput {
   equipmentIds: readonly string[];
@@ -1637,8 +1639,8 @@ export interface AlternateInput {
 }
 
 /**
- * 저장된 프로그램의 고립 자리에 격주로 번갈아 할 종목을 채운다 — 이 기능 전에 짠 프로그램 · 백업에서 온 프로그램.
- * 지금 종목 · 세트 · 반복은 그대로, 이미 있는 것은 그대로, 내 루틴은 손대지 않는다.
+ * 저장된 프로그램의 보조 · 고립 자리에 격주로 번갈아 할 종목을 채운다 — 이 기능 전(또는 앞 판)에 짠 프로그램 · 백업에서 온
+ * 프로그램. 지금 종목 · 세트 · 반복은 그대로, 이미 있는 짝은 그대로, 내 루틴은 손대지 않는다.
  */
 export function fillAlternates(program: TrainingProgram, input: AlternateInput): TrainingProgram {
   if (program.custom) return program;
@@ -1652,19 +1654,80 @@ function topMuscle(exercise: Exercise): MuscleGroup | undefined {
 }
 
 /**
- * 고립 자리(레터럴 레이즈 · 푸시다운 · 카프레이즈 …)마다 격주로 대신 할 종목 하나.
+ * 보조 자리의 짝은 그 자리 동작 갈래 안에서 — 힌지는 힌지(루마니안 ↔ 스티프 레그), 스쿼트 · 런지는 스쿼트 · 런지,
+ * 미는 · 당기는 동작은 같은 방향끼리. 프로그램에는 자리의 동작 목록(SlotSpec.patterns)이 남지 않아서, 그 자리에 고른
+ * 종목의 동작으로 읽는다(고른 종목은 그 자리 동작 목록 안에서 골랐다). 펙덱처럼 한 근육 운동을 받은 보조 자리는 한 근육 운동끼리.
+ */
+const ACCESSORY_FAMILY: Partial<Record<MovementPattern, readonly MovementPattern[]>> = {
+  squat: ['squat', 'lunge'],
+  lunge: ['squat', 'lunge'],
+  hinge: ['hinge'],
+  horizontalPush: ['horizontalPush'],
+  verticalPush: ['verticalPush'],
+  horizontalPull: ['horizontalPull'],
+  verticalPull: ['verticalPull'],
+  isolation: ['isolation'],
+};
+
+/** 기구 이름 — 이것만 다른 두 종목은 같은 동작이다(바벨 루마니안 ↔ 덤벨 루마니안, 시티드 덤벨 숄더프레스 ↔ 머신 숄더프레스). */
+const IMPLEMENT_WORDS = /\b(smith machine|barbell|dumbbell|smith|machine|cable|band|trx|kettlebell|bodyweight|seated|standing)\b/g;
+/** 이름은 달라도 거의 같은 동작 — 손잡이만 바꾼 풀다운, 도움을 받는 풀업, 바닥에서 시작하는 바벨 로우 */
+const NEAR_TWINS: readonly (readonly string[])[] = [
+  ['lat-pulldown', 'neutral-grip-pulldown'],
+  ['pull-up', 'assisted-pull-up'],
+  ['barbell-row', 'pendlay-row'],
+];
+
+function movementKey(exercise: Exercise): string {
+  return exercise.nameEn.toLowerCase().replace(IMPLEMENT_WORDS, ' ').replace(/[^a-z]+/g, ' ').trim();
+}
+
+/**
+ * 보조 자리의 짝이 그 자리 종목이 주로 쓰는 부위를 덜 쓰는가. 자리가 어느 부위 몫인지(SlotSpec.muscle)는 프로그램에 남지
+ * 않는다 — 뒤허벅지 자리의 백 익스텐션(엉덩이 0.7 · 뒤허벅지 0.7) 짝으로 머신 힙 쓰러스트(뒤허벅지 0.5)가 오면 그 자리가
+ * 짝수 주마다 엉덩이 운동이 된다. 그래서
+ *   · 가장 많이 쓰는 부위와 거의 같게(0.1 안) 쓰는 부위는 다 — 0.15 넘게 덜 쓰면 안 된다(weakerSwap과 같은 폭)
+ *   · 그다음으로 많이 쓰는 부위(0.7 이상)는 느슨하게 — 0.3 넘게 덜 쓰지만 않으면(딥스 삼두 0.7 ↔ 벤치프레스 0.5는 된다)
+ */
+function weakerOnMain(candidate: Exercise, main: Exercise): boolean {
+  const entries = Object.entries(main.contribution) as [MuscleGroup, number][];
+  const top = Math.max(0, ...entries.map(([, value]) => value));
+  return entries.some(([muscle, value]) => {
+    const have = candidate.contribution[muscle] ?? 0;
+    if (value >= top - 0.1) return have < value - 0.15 - 1e-9;
+    return value >= 0.7 && have < value - 0.3 - 1e-9;
+  });
+}
+
+/**
+ * 짝으로 주면 "다른 종목"이라고 하기 어려운 두 종목 — 기구만 바꾼 같은 동작(바벨 ↔ 덤벨 루마니안), 같은 동작 두 판
+ * (워킹 런지 ↔ 덤벨 리버스 런지 · 힙 쓰러스트 네 판). 보조 자리는 다른 종목이 있으면 그쪽을 먼저 짝으로 준다.
+ */
+function nearTwin(a: Exercise, b: Exercise): boolean {
+  if (a.id === b.id) return false;
+  if (movementKey(a) === movementKey(b)) return true;
+  return NEAR_TWINS.some((group) => group.includes(a.id) && group.includes(b.id)) || sameMovement(a, b);
+}
+
+/**
+ * 보조 · 고립 자리마다 격주로 대신 할 종목 하나 — "다음 주 하체 A는 같은 부위를 다른 종목으로".
  *
- * 한 과정(4~6주) 동안 같은 날 같은 작은 운동만 하면 지루하고, 같은 근육도 각도 · 기구를 바꿔 쓰는 편이 낫다. 그렇다고 주마다
- * 다 바꾸면 무게가 늘었는지 볼 수 없다. 그래서 메인 · 보조는 과정 내내 그대로 두고, 고립 자리만 홀수 주 · 짝수 주로 번갈아
- * 한다 — 두 종목 다 2주에 한 번씩 돌아와 종목마다 기록으로 무게를 올리는 셈은 그대로다(variety.ts가 주를 고른다).
+ * 한 과정(4~6주) 동안 같은 날 같은 운동만 하면 지루하고, 같은 근육도 각도 · 기구를 바꿔 쓰는 편이 낫다. 그렇다고 주마다
+ * 다 바꾸면 무게가 늘었는지 볼 수 없다. 그래서 메인은 과정 내내 그대로 두고(근력은 그 종목에 붙는다 · 무게가 느는지 거기서 본다),
+ * 보조 · 고립 자리는 홀수 주 · 짝수 주로 번갈아 한다 — 두 종목 다 2주에 한 번씩 돌아와 종목마다 기록으로 무게를 올리는 셈은
+ * 그대로다(variety.ts가 주를 고른다).
  *
  * 고르는 기준은 처음 짤 때와 같다(pickExercise — 기구 · 통증으로 거른 후보, 초보에게 미루는 종목, 같은 날 같은 동작 두 판 금지).
  * 더해서
  *   · 같은 근육을 비슷하게 쓰는 것 — 그 자리 종목보다 그 부위를 덜 쓰거나, 무게를 싣던 것을 맨몸으로 바꾸지 않는다(weakerSwap).
  *     작은 운동 자리에는 작은 운동만(레그컬 ↔ 스티프 레그 데드리프트는 아니다)
+ *   · 보조 자리는 같은 동작 갈래 안에서(ACCESSORY_FAMILY), 무게를 싣던 자리는 초보라도 무게 싣는 종목으로, 기구만 바꾼 같은
+ *     동작(nearTwin)은 다른 게 없을 때만
+ *   · 아직 안 배운 바벨 종목 · 초보가 한 개도 못 하는 맨몸 종목 · 바닥 데드리프트는 짝으로 주지 않는다
  *   · 초로 버티는 종목(플랭크)은 주고받지 않는다 — 반복 · 초가 주마다 바뀌면 기록이 엉킨다
- *   · 될 수 있으면 이번 주 어디에도 없는 종목 → 아니면 짝수 주에 겹치지 않는 종목(다른 날 고립 종목은 그 주에 빠진다)
- *     → 그것도 없으면 그날 것만 피해서. 그래서 상체 A · B의 같은 부위 자리가 같은 주에 같은 종목이 되지 않는다.
+ *   · 될 수 있으면 이번 주 어디에도 없는 종목 → 아니면 매주 하는 메인 · 이미 고른 짝과 겹치지 않는 종목(다른 날 보조 · 고립
+ *     종목은 짝수 주에 빠진다) → 그것도 없으면 그날 것만 피해서. 그래서 A · B 날의 같은 부위 자리가 같은 주에 같은 종목이 되지 않는다.
+ * 보조 자리를 먼저 다 고르고 고립 자리를 고른다 — 보조 자리는 동작 갈래로 후보가 좁아서 먼저 고르게 둔다.
  */
 function withAlternates(
   templates: readonly SessionTemplate[],
@@ -1681,62 +1744,86 @@ function withAlternates(
   const loadedPatterns = new Set(pool
     .filter((exercise) => (exercise.pattern === 'squat' || exercise.pattern === 'lunge') && !isUnloaded(exercise))
     .map((exercise) => exercise.pattern));
+  // 아직 안 배운 바벨 종목 — 초보이거나 초보에서 올라오는 중이면(blocks.ts technicalIntroduced) 짝으로 주지 않는다
+  const learning = input.technicalIntroduced ?? (level === 'beginner' ? [] : undefined);
+  const notYet = (exercise: Exercise) => Boolean(learning && TECHNICAL_LIFTS.has(exercise.id) && !learning.includes(exercise.id));
+  const offLimits = (exercise: Exercise) => notYet(exercise) || HEAVY_PULLS.has(exercise.id) ||
+    (level === 'beginner' && HARD_BODYWEIGHT.has(exercise.id));
 
   const open = templates.filter((template) => !template.fixed);
-  // 이번 주에 나오는 모든 종목, 매주 나오는 종목(메인 · 보조), 이미 정한 격주 종목
+  // 이번 주에 나오는 모든 종목, 매주 나오는 종목(메인 · 짝을 받지 않는 자리), 이미 정한 격주 종목
   const weekIds = new Set(open.flatMap((template) => template.slots.map((slot) => slot.exerciseId)));
   const everyWeek = new Set(open.flatMap((template) => template.slots
-    .filter((slot) => slot.role !== 'isolation').map((slot) => slot.exerciseId)));
+    .filter((slot) => (slot.role !== 'isolation' && slot.role !== 'accessory') || keep.has(slot.exerciseId) || isTimed(slot.exerciseId))
+    .map((slot) => slot.exerciseId)));
   const chosen = new Set(open.flatMap((template) => template.slots
     .flatMap((slot) => (slot.alternate ? [slot.alternate.exerciseId] : []))));
   const weekBodyweight = open.flatMap((template) => template.slots)
     .filter((slot) => exerciseById(slot.exerciseId)?.equipment === 'bodyweight').length;
 
-  return templates.map((template) => {
+  // 다음 날이 무거운 힌지(데드리프트 · 루마니안이 메인) 날 — 오늘 짝으로 허리를 많이 쓰는 로우를 주지 않는다(scoreExercise)
+  const heavyHingeDay = (template: SessionTemplate | undefined) => Boolean(template && !template.fixed && template.slots.some((slot) =>
+    slot.role === 'primary' && exerciseById(slot.exerciseId)?.pattern === 'hinge'));
+  const pass = (current: readonly SessionTemplate[], role: 'accessory' | 'isolation'): SessionTemplate[] => current.map((template, dayIndex) => {
     if (template.fixed) return template;
+    const beforeHeavyHinge = heavyHingeDay(current[dayIndex + 1]);
     const dayMains = template.slots.map((slot) => exerciseById(slot.exerciseId)).filter((item): item is Exercise => Boolean(item));
     const dayAlternates = template.slots
       .map((slot) => (slot.alternate ? exerciseById(slot.alternate.exerciseId) : undefined))
       .filter((item): item is Exercise => Boolean(item));
     let touched = false;
     const slots = template.slots.map((slot): SessionSlot => {
-      if (slot.role !== 'isolation' || slot.alternate || keep.has(slot.exerciseId)) return slot;
+      if (slot.role !== role || slot.alternate || keep.has(slot.exerciseId)) return slot;
       const main = exerciseById(slot.exerciseId);
       if (!main || isTimed(main)) return slot;
       const muscle = topMuscle(main);
-      if (!muscle) return slot;
-      const spec: SlotSpec = { muscle, role: 'isolation' };
+      const family = role === 'accessory' ? ACCESSORY_FAMILY[main.pattern] : undefined;
+      if (!muscle || (role === 'accessory' && !family)) return slot;
+      const spec: SlotSpec = family ? { muscle, role, patterns: [...family] } : { muscle, role };
       const sessionLoad = new Map<Joint, number>();
       for (const item of dayMains) if (item.id !== main.id) addJointLoad(sessionLoad, item);
-      // 그날 것(이 자리 종목 포함)과는 같은 동작 두 판이 되지 않게(noSwap) — 푸시업 자리에 인클라인 푸시업을 주지 않는다
-      const today = [...dayMains, ...dayAlternates];
+      /*
+       * 그날 다른 종목과는 같은 동작 두 판이 되지 않게(noSwap) — 푸시업 자리에 인클라인 푸시업을 주지 않는다.
+       * 고립 자리는 그 자리 종목까지 넣어 본다. 보조 자리는 그 자리 종목을 빼고 본다 — 짝은 그 종목 대신 하는
+       * 것이라, 넣어 두면 루마니안 자리의 짝을 "오늘 이미 무거운 힌지가 있다"며 하나도 못 받는다. 그 자리 종목과 같은 동작은
+       * 아래에서 nearTwin으로 뒤로 민다.
+       */
+      const others = role === 'accessory' ? dayMains.filter((item) => item.id !== main.id) : dayMains;
+      const today = [...others, ...dayAlternates];
       const context: PickContext = {
-        level, sessionLoad, introduced: input.technicalIntroduced, today, weekBodyweight, beforeHeavyHinge: false,
+        level, sessionLoad, introduced: input.technicalIntroduced, today, weekBodyweight, beforeHeavyHinge,
         loadablePull, strengthOnly, noSwap: true, loadedPatterns,
       };
       // 작은 운동 자리에는 작은 운동만 — 레그컬 자리에 스티프 레그 데드리프트 10~15회가 들어오지 않게
       const small = (item: Exercise) => item.pattern === 'isolation' || item.pattern === 'core';
-      const candidates = pool.filter((item) => item.id !== main.id && !isTimed(item) &&
-        (!small(main) || small(item)) && !weakerSwap(item, main, spec, level));
-      const todayIds = today.map((item) => item.id);
-      const tiers = [
-        new Set([...weekIds, ...chosen, ...avoid, ...todayIds]),
-        new Set([...everyWeek, ...chosen, ...todayIds]),
-        new Set(todayIds),
-      ];
+      const candidates = pool.filter((item) => item.id !== main.id && !isTimed(item) && !offLimits(item) &&
+        (!small(main) || small(item)) && !weakerSwap(item, main, spec, level) &&
+        // 보조 자리 — 같은 동작 갈래, 무게를 싣던 자리는 무게 싣는 종목(레그프레스 ↔ 맨몸 스쿼트는 아니다)
+        (!family || (family.includes(item.pattern) && (isUnloaded(main) || !isUnloaded(item)) && !weakerOnMain(item, main))));
+      const todayIds = [main.id, ...today.map((item) => item.id)];
+      const fresh = new Set([...weekIds, ...chosen, ...avoid, ...todayIds]);
+      const notWeekly = new Set([...everyWeek, ...chosen, ...todayIds]);
+      const dayOnly = new Set(todayIds);
+      // 보조 자리는 기구만 바꾼 같은 동작을 뒤로 — 다른 종목이 있으면 그쪽(바벨 ↔ 덤벨 루마니안보다 루마니안 ↔ 스티프 레그)
+      const distinct = family ? candidates.filter((item) => !nearTwin(item, main)) : candidates;
+      const tries: [ReadonlySet<string>, readonly Exercise[]][] = family
+        ? [[fresh, distinct], [notWeekly, distinct], [fresh, candidates], [notWeekly, candidates], [dayOnly, distinct], [dayOnly, candidates]]
+        : [[fresh, candidates], [notWeekly, candidates], [dayOnly, candidates]];
       let pick: Exercise | undefined;
-      for (const used of tiers) {
-        pick = pickExercise(spec, candidates, used, context);
+      for (const [used, list] of tries) {
+        pick = pickExercise(spec, list, used, context);
         if (pick) break;
       }
       if (!pick) return slot;
       chosen.add(pick.id);
       dayAlternates.push(pick);
       touched = true;
-      return { ...slot, alternate: { exerciseId: pick.id, repRange: repRangeFor(pick, 'isolation', input.goals, level, false, style) } };
+      return { ...slot, alternate: { exerciseId: pick.id, repRange: repRangeFor(pick, role, input.goals, level, false, style) } };
     });
     return touched ? { ...template, slots } : template;
   });
+
+  return pass(pass(templates, 'accessory'), 'isolation');
 }
 
 /** 마무리 운동이 붙는 날, 근력 운동이 과정 안에서 늘 수 있는 세트 수. */

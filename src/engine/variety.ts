@@ -1,21 +1,20 @@
 import { addDays } from './volume.ts';
 import { blockStatus, type BlockStatus, type TrainingBlock } from './blocks.ts';
 import { exerciseById } from './exercises.ts';
-import { withParticle } from './korean.ts';
+import { dayShortName, withParticle } from './korean.ts';
 import type { SessionSlot, SessionTemplate } from './session.ts';
 
 /**
- * 운동이 지루하지 않게 — 무엇이 언제 바뀌는지 보이게, 작은 운동은 격주로 번갈아.
+ * 운동이 지루하지 않게 — 다음 주에는 같은 부위를 다른 종목으로.
  *
- * "다음 주에 또 하체 A면 또 똑같은 운동 아니야? 한두 달 하면 지루하지 않아?" 엔진은 이미 과정(블록)마다 보조 종목을 바꾸고
- * 메인은 둔다. 그런데 바뀌기 전에는 어디에도 안 보여서, 같은 운동을 끝없이 하는 줄 알았다. 그리고 한 과정 안에서는 A 날이
- * 4~6주 내내 똑같았다.
+ * "다음 주에 또 하체 A면 또 똑같은 운동 아니야?" → "그냥 다음 주에는 똑같은 부위 운동인데 다른 운동 하는 건 어때?"
  *
- *   · 메인 · 보조 — 과정 내내 그대로. 무게가 늘었는지 보는 기준이다.
- *   · 고립(레터럴 레이즈 · 푸시다운 · 카프레이즈 …) — 홀수 주는 그 자리 종목, 짝수 주는 번갈아 할 종목(slot.alternate,
- *     onboarding.ts가 고른다). 둘 다 2주에 한 번씩 돌아오니 종목마다 기록으로 무게를 올리는 셈은 그대로다.
+ *   · 메인(role 'primary') — 과정 내내 그대로. 근력은 그 종목에 붙고, 무게가 늘었는지 거기서 본다.
+ *   · 보조 · 고립 — 홀수 주는 그 자리 종목, 짝수 주는 번갈아 할 종목(slot.alternate, onboarding.ts가 고른다 — 보조 자리는
+ *     같은 동작 갈래 안에서). 둘 다 2주에 한 번씩 돌아오니 종목마다 기록으로 무게를 올리는 셈은 그대로다.
  *   · 가볍게 하는 주는 원래 종목 — 무게를 덜어 내는 주에 처음 보는 종목을 주지 않는다. 쌓는 주가 홀수(5주)든 짝수(4 · 6주)든
  *     같은 규칙이다.
+ *   · 과정(4~6주)이 바뀌면 두 종목을 다 새로 고른다(blocks.ts · onboarding.ts) — 두 달이면 보조 종목을 네 벌쯤 본다.
  */
 
 /** 과정의 이 주에 번갈아 할 종목을 하는가 — 쌓는 주 중 짝수 주만. */
@@ -29,8 +28,8 @@ function withoutAlternate(slot: SessionSlot): SessionSlot {
 }
 
 /**
- * 그 주에 할 템플릿 — 번갈아 할 주면 고립 자리를 번갈아 할 종목으로 바꿔 끼운다. 바꾼 자리의 alternate에는 원래 종목이 들어가
- * (서로 자리를 바꾼다) 화면이 어느 주든 "격주로 ○○와 번갈아 합니다"를 같은 식으로 읽는다.
+ * 그 주에 할 템플릿 — 번갈아 할 주면 보조 · 고립 자리를 번갈아 할 종목으로 바꿔 끼운다(메인은 그대로). 바꾼 자리의
+ * alternate에는 원래 종목이 들어가(서로 자리를 바꾼다) 화면이 어느 주든 "격주로 ○○와 번갈아 합니다"를 같은 식으로 읽는다.
  *
  * allow(원래 종목, 번갈아 할 종목)가 false면 그 자리는 이번 주에도 원래 종목이고 alternate를 지운다 — 뺀 종목 · 그 헬스장에 없는
  * 기구 · 오늘 아픈 관절 · 멈춘 종목 처방으로 바꾼 자리. 사람이 뺀 종목은 어느 주에도 나오지 않는다(원래 종목을 뺐으면 그 자리는
@@ -47,7 +46,7 @@ export function templatesForWeek(
     if (template.fixed || !template.slots.some((slot) => slot.alternate)) return template;
     const usable = (slot: SessionSlot): boolean => {
       const other = slot.alternate;
-      if (!other || slot.role !== 'isolation' || other.exerciseId === slot.exerciseId) return false;
+      if (!other || (slot.role !== 'isolation' && slot.role !== 'accessory') || other.exerciseId === slot.exerciseId) return false;
       if (!exerciseById(other.exerciseId) || !other.repRange || !(other.repRange.min > 0)) return false;
       return !allow || allow(slot.exerciseId, other.exerciseId);
     };
@@ -91,30 +90,80 @@ export function hasAlternates(templates: readonly SessionTemplate[]): boolean {
   return templates.some((template) => !template.fixed && template.slots.some((slot) => slot.alternate));
 }
 
-function monthDay(date: string): string {
-  return `${Number(date.slice(5, 7))}월 ${Number(date.slice(8, 10))}일`;
+/** 오늘 화면 한 줄에 필요한 그날 모습 — varietyDayOf가 그 주 템플릿(templatesForWeek를 거친 날)에서 만든다. */
+export interface VarietyDay {
+  /** 프로그램 안의 날 이름("상체 A") — 화면에는 짧은 이름("상체 ①")으로 */
+  name: string;
+  /** 그날 메인 종목 이름 — 주마다 · 과정마다 그대로 */
+  primaries: string[];
+  /** 메인이 아닌데 번갈아 하지 않는 종목 이름(짝이 없는 자리 · 플랭크) — 다음 주에도 그대로 */
+  steady: string[];
+  /** 그날 번갈아 하는 자리가 하나라도 있는가 */
+  alternates: boolean;
+}
+
+export function varietyDayOf(template: SessionTemplate | undefined): VarietyDay | null {
+  if (!template || template.fixed) return null;
+  const name = (slot: SessionSlot) => exerciseById(slot.exerciseId)?.name;
+  const primaries: string[] = [];
+  const steady: string[] = [];
+  let alternates = false;
+  for (const slot of template.slots) {
+    const label = name(slot);
+    if (!label) continue;
+    if (slot.role === 'primary' || !slot.role) primaries.push(label);
+    else if (slot.alternate && exerciseById(slot.alternate.exerciseId)) alternates = true;
+    else steady.push(label);
+  }
+  return { name: template.name, primaries, steady, alternates };
+}
+
+/** "바벨 벤치프레스 · 랫 풀다운은 그대로" — 넷 이상이면 셋까지와 "등". 없으면 빈 글. */
+function staysLine(names: readonly string[]): string {
+  if (names.length === 0) return '';
+  const shown = names.length > 3 ? [...names.slice(0, 3), '등'] : [...names];
+  const last = shown.pop()!;
+  return ` · ${[...shown, withParticle(last, '은/는')].join(' · ')} 그대로`;
 }
 
 /**
- * 오늘 화면 한 줄 — 지금 종목이 언제까지인지. 바뀌는 날은 다음 과정의 첫날(이번 과정의 가볍게 하는 주 다음 월요일).
- *   쌓는 주      "이번 과정 3주째 · 가볍게 하는 주를 지나 12월 29일부터 보조 종목이 바뀝니다"
- *   가볍게 하는 주 "다음 주 새 과정 — 보조 종목이 바뀝니다"
- * 과정이 끝난 뒤(다음 과정으로 넘어가기 전 하루)에는 말하지 않는다.
+ * 오늘 화면 한 줄 — 날짜 말고 사람이 궁금한 것(다음 주에도 똑같은 운동인가?). 시작 전에만 보인다.
+ *   홀수 주(다음 주가 번갈아 하는 주) "다음 주 상체 ①은 같은 부위를 다른 종목으로 합니다 · 바벨 벤치프레스 · 랫 풀다운은 그대로"
+ *   짝수 주                       "지난주와 다른 종목으로 합니다 · 바벨 벤치프레스 · 랫 풀다운은 그대로"
+ *   다음 주가 가볍게 하는 주         "가볍게 하는 주를 지나면 보조 종목을 새로 고릅니다 · 바벨 벤치프레스 · 랫 풀다운은 그대로"
+ *   가볍게 하는 주                  "다음 주부터 보조 종목을 새로 고릅니다 · 바벨 벤치프레스 · 랫 풀다운은 그대로"
+ * "그대로"는 메인과, 번갈아 하지 않는 자리(짝이 없는 자리 · 플랭크)까지 — 바꾸지 않는 것을 바꾼다고 하지 않는다. 새로 고르는
+ * 줄은 메인만(과정이 바뀌면 보조는 다 바뀐다).
+ * 그날 번갈아 하는 자리가 없으면(매트뿐인 집) 번갈아 하는 말은 하지 않는다. 새로 고르는 말은 다시 짜면 실제로 바뀌는 종목이
+ * 있을 때만(rotates) — 바꿀 게 없는 기구에서 "바뀝니다"라고 하면 거짓말이 된다. 과정이 끝난 뒤(다음 과정으로 넘어가기 전)에는
+ * 말하지 않는다.
  */
-export function varietyHint(block: TrainingBlock, today: string): string | null {
+export function varietyHint(
+  block: TrainingBlock,
+  today: string,
+  day: VarietyDay | null,
+  rotates: () => boolean = () => true,
+): string | null {
+  if (!day) return null;
   const status = blockStatus(block, today);
-  if (status.stage === 'deload') return '다음 주 새 과정 — 보조 종목이 바뀝니다';
+  const rotateLine = (lead: string) => (rotates() ? lead + staysLine(day.primaries) : null);
+  if (status.stage === 'deload') return rotateLine('다음 주부터 보조 종목을 새로 고릅니다');
   if (status.stage !== 'accumulation') return null;
-  const next = addDays(block.startedOn, 7 * (status.accumulationWeeks + 1));
-  return `이번 과정 ${status.weekInBlock}주째 · 가볍게 하는 주를 지나 ${monthDay(next)}부터 보조 종목이 바뀝니다`;
+  const stays = staysLine([...day.primaries, ...day.steady]);
+  if (alternateWeek(status)) return day.alternates ? `지난주와 다른 종목으로 합니다${stays}` : null;
+  const next = blockStatus(block, addDays(today, 7));
+  if (!alternateWeek(next)) return next.stage === 'deload' ? rotateLine('가볍게 하는 주를 지나면 보조 종목을 새로 고릅니다') : null;
+  if (!day.alternates) return null;
+  return `다음 주 ${withParticle(dayShortName(day.name), '은/는')} 같은 부위를 다른 종목으로 합니다${stays}`;
 }
 
 /**
- * 프로그램 칸의 규칙 한 줄 — 무엇이 언제 바뀌고 무엇이 그대로인지.
- * 번갈아 하는 자리가 있으면 그것도 같이 말한다.
+ * 프로그램 칸의 규칙 — 무엇이 언제 바뀌고 무엇이 그대로인지, 두 문장.
+ * 번갈아 하는 자리가 없으면(매트뿐인 집) 과정마다 새로 고르는 것만 말한다.
  */
-export function varietyRuleLine(accumulationWeeks: number, alternates: boolean): string {
-  return `과정마다(${accumulationWeeks}주) 보조 종목을 ` +
-    (alternates ? '바꾸고, 작은 운동 몇 개는 격주로 번갈아 합니다. ' : '바꿉니다. ') +
+export function varietyRuleLine(alternates: boolean): string {
+  return (alternates
+    ? '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. '
+    : '몇 주마다 보조 종목을 새로 고릅니다. ') +
     '메인 종목은 그대로 둬서 무게가 늘었는지 봅니다.';
 }

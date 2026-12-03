@@ -98,4 +98,12 @@ describe('숫자로 끝나는 말', () => {
     assert.equal(particle('3', '으로/로'), '으로');
     assert.equal(particle('9', '으로/로'), '로');
   });
+
+  it('동그라미 숫자도 읽는 소리로 — "상체 ①은" · "하체 ②는" · "상체 ①로"', () => {
+    assert.equal(withParticle('상체 ①', '은/는'), '상체 ①은');
+    assert.equal(withParticle('하체 ②', '은/는'), '하체 ②는');
+    assert.equal(withParticle('전신 ③', '이/가'), '전신 ③이');
+    assert.equal(withParticle('상체 ①', '으로/로'), '상체 ①로');
+    assert.equal(withParticle('전신 ③', '으로/로'), '전신 ③으로');
+  });
 });

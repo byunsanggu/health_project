@@ -127,6 +127,27 @@ export const ANCHOR_FACTORS: Record<string, AnchorFactor> = {
   'smith-hip-thrust': { anchor: 'deadlift', factor: 0.85 },
   'smith-split-squat': { anchor: 'squat', factor: 0.38 },
   'dumbbell-pullover': { anchor: 'bench', factor: 0.22 },
+  /*
+   * 격주로 번갈아 하는 짝으로 처음 하게 되는 종목 — 짝수 주 첫날에 "무게를 짐작할 수 없습니다"만 나오지 않게, 비슷한 종목보다
+   * 조금 낮게 잡는다(첫 세트를 보고 올리면 된다). 기계 스쿼트 셋은 핵 스쿼트(1.1)보다, 스미스판은 바벨판보다 낮게,
+   * 덤벨 하나를 드는 종목(덤벨 스모 스쿼트 · 덤벨 힙 쓰러스트)은 덤벨 하나 기준.
+   */
+  'v-squat': { anchor: 'squat', factor: 0.9 },
+  'pendulum-squat': { anchor: 'squat', factor: 0.9 },
+  'belt-squat': { anchor: 'squat', factor: 0.9 },
+  'dumbbell-sumo-squat': { anchor: 'squat', factor: 0.25 },
+  'dumbbell-reverse-lunge': { anchor: 'squat', factor: 0.2, perHand: true },
+  'dumbbell-hip-thrust': { anchor: 'deadlift', factor: 0.35 },
+  'machine-incline-chest-press': { anchor: 'bench', factor: 0.7 },
+  'smith-incline-press': { anchor: 'bench', factor: 0.75 },
+  'smith-shoulder-press': { anchor: 'overheadPress', factor: 0.9 },
+  'machine-high-row': { anchor: 'row', factor: 0.85 },
+  'dumbbell-fly': { anchor: 'bench', factor: 0.18, perHand: true },
+  'dumbbell-curl': { anchor: 'bench', factor: 0.14, perHand: true },
+  'machine-preacher-curl': { anchor: 'bench', factor: 0.28 },
+  'machine-triceps-extension': { anchor: 'bench', factor: 0.35 },
+  'machine-rear-delt-raise': { anchor: 'row', factor: 0.28 },
+  'machine-crunch': { anchor: 'bench', factor: 0.4 },
 };
 
 /**

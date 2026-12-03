@@ -369,6 +369,12 @@ export function programOptionsFor(
 export interface ProgramChange {
   from: string;
   to: string;
+  /**
+   * 격주로 번갈아 하던 짝 → 새 짝(보조 · 고립 자리, variety.ts). 그 자리 짝이 그대로면 둘 다 없다. 한쪽에만 짝이 있으면
+   * 그쪽만 — 새 짝이 생겼거나(toAlternate만) 짝이 빠졌다(fromAlternate만).
+   */
+  fromAlternate?: string;
+  toAlternate?: string;
 }
 
 /** 그 종목이 가장 많이 쓰는 부위 — 바뀐 종목을 짝지을 때. */
@@ -378,12 +384,23 @@ function mainMuscleOf(exerciseId: string): string | undefined {
   return Object.entries(exercise.contribution).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0]?.[0];
 }
 
+type ChangeSlot = TrainingProgram['templates'][number]['slots'][number];
+
+/** 자리 하나가 하는 종목 묶음 — 그 자리 종목과 격주 짝(순서 없이). 둘 다 같으면 그 자리는 그대로다. */
+function slotKey(slot: ChangeSlot): string {
+  return [slot.exerciseId, slot.alternate?.exerciseId ?? ''].sort().join('|');
+}
+
+const nameOf = (exerciseId: string): string => exerciseById(exerciseId)?.name ?? exerciseId;
+
 /**
- * 두 프로그램 사이에 바뀐 종목 — 같은 날 안에서, 빠진 종목과 새로 들어온 종목을 짝짓는다.
+ * 두 프로그램 사이에 바뀐 종목 — 같은 날 안에서, 빠진 자리와 새로 들어온 자리를 짝짓는다. 자리마다 한 줄이고, 격주로 번갈아
+ * 하는 짝이 바뀌었으면 그 줄에 같이 든다(fromAlternate · toAlternate) — 과정이 바뀌면 보조 자리 하나에서 두 종목이 바뀐다.
  *
  * 같은 순번끼리만 비교하면 다시 짤 때 자리가 밀린 날(작은 운동은 뒤로 · 자리 수가 다르다) "케이블 레터럴 레이즈 → 클로즈그립
- * 벤치프레스"처럼 엉뚱하게 짝지었고, 순서만 바뀐 종목도 바뀐 것으로 셌다. 그래서 그날 빠진 종목마다 새로 들어온 종목 중
- * 같은 순번 · 같은 부위 → 같은 역할 · 같은 부위 → 같은 부위 → 같은 순번 → 남은 것 순서로 하나씩 짝짓는다.
+ * 벤치프레스"처럼 엉뚱하게 짝지었고, 순서만 바뀐 종목도 바뀐 것으로 셌다. 그래서 그날 바뀐 자리마다 새로 들어온 자리 중
+ * 같은 종목(짝만 바뀌었다) → 같은 순번 · 같은 부위 → 같은 역할 · 같은 부위 → 같은 부위 → 같은 순번 → 남은 것 순서로 하나씩
+ * 짝짓는다.
  */
 export function programChanges(before: TrainingProgram, after: TrainingProgram): ProgramChange[] {
   const changes: ProgramChange[] = [];
@@ -391,28 +408,39 @@ export function programChanges(before: TrainingProgram, after: TrainingProgram):
   after.templates.forEach((template, dayIndex) => {
     const old = before.templates[dayIndex];
     if (!old) return;
-    const now = new Set(template.slots.map((slot) => slot.exerciseId));
-    const was = new Set(old.slots.map((slot) => slot.exerciseId));
-    const added = template.slots.filter((slot) => !was.has(slot.exerciseId));
+    const now = new Set(template.slots.map(slotKey));
+    const was = new Set(old.slots.map(slotKey));
+    const added = template.slots.filter((slot) => !was.has(slotKey(slot)));
     for (const [index, slot] of old.slots.entries()) {
-      if (now.has(slot.exerciseId) || added.length === 0) continue;
+      if (now.has(slotKey(slot)) || added.length === 0) continue;
       const muscle = mainMuscleOf(slot.exerciseId);
-      const at = (item: (typeof added)[number]) => template.slots.indexOf(item) === index;
-      const same = (item: (typeof added)[number]) => muscle !== undefined && mainMuscleOf(item.exerciseId) === muscle;
-      const pair = added.find((item) => at(item) && same(item)) ??
+      const at = (item: ChangeSlot) => template.slots.indexOf(item) === index;
+      const same = (item: ChangeSlot) => muscle !== undefined && mainMuscleOf(item.exerciseId) === muscle;
+      const pair = added.find((item) => item.exerciseId === slot.exerciseId) ??
+        added.find((item) => at(item) && same(item)) ??
         added.find((item) => item.role === slot.role && same(item)) ??
         added.find(same) ?? added.find(at) ?? added[0]!;
       added.splice(added.indexOf(pair), 1);
-      const key = `${slot.exerciseId}>${pair.exerciseId}`;
+      const key = `${slotKey(slot)}>${slotKey(pair)}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      changes.push({
-        from: exerciseById(slot.exerciseId)?.name ?? slot.exerciseId,
-        to: exerciseById(pair.exerciseId)?.name ?? pair.exerciseId,
-      });
+      const change: ProgramChange = { from: nameOf(slot.exerciseId), to: nameOf(pair.exerciseId) };
+      const fromAlternate = slot.alternate?.exerciseId;
+      const toAlternate = pair.alternate?.exerciseId;
+      if (fromAlternate !== toAlternate) {
+        if (fromAlternate) change.fromAlternate = nameOf(fromAlternate);
+        if (toAlternate) change.toAlternate = nameOf(toAlternate);
+      }
+      changes.push(change);
     }
   });
   return changes;
+}
+
+/** 바뀐 종목 수 — 자리마다 그 자리 종목과 격주 짝을 따로 센다("보조 종목 12개를 바꿨습니다"). */
+export function changedExerciseCount(changes: readonly ProgramChange[]): number {
+  return changes.reduce((sum, change) => sum + (change.from !== change.to ? 1 : 0) +
+    (change.fromAlternate !== change.toAlternate ? 1 : 0), 0);
 }
 
 /** 이번 블록에 새로 들어온 바벨 기본 종목. */
