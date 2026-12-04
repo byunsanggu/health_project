@@ -499,14 +499,14 @@ const HOLDS: ReadonlySet<string> = new Set(['plank', 'side-plank']);
  * 처음 온 사람은 한 번도 못 내려갔다 올라온다(레그컬 기계가 있으면 그쪽). 풀업 · 친업도 처음엔 0개가 흔하다.
  * 대안이 없는 곳(철봉뿐)이면 그래도 들어온다 — 빼지 않고 미루기만 한다.
  */
-const HARD_BODYWEIGHT: ReadonlySet<string> = new Set([
+export const HARD_BODYWEIGHT: ReadonlySet<string> = new Set([
   'chest-dip', 'triceps-dip', 'hanging-leg-raise', 'glute-ham-raise', 'pull-up', 'chin-up',
 ]);
 /**
  * 초보에게는 아예 주지 않는 종목. 파이크 푸시업은 몸을 거꾸로 세워 체중을 어깨로 받는다 — 푸시업 하나도
  * 버거운 첫 주에 줄 동작이 아니다. 자리가 비면 아래 쉬운 종목으로 채운다.
  */
-const BEGINNER_EXCLUDED: ReadonlySet<string> = new Set(['pike-push-up']);
+export const BEGINNER_EXCLUDED: ReadonlySet<string> = new Set(['pike-push-up']);
 /**
  * 초보에게는 쉬운 쪽이 있으면 그쪽만 준다. 바닥 푸시업 12~20회는 처음 온 여성 회원 대부분이 몇 개 못 한다 —
  * 손을 벤치에 짚는 인클라인 푸시업으로 시작하고, 위 끝을 채우면 바닥 푸시업으로 옮기라고 알려 준다(load.ts).
@@ -2394,7 +2394,7 @@ function repRangeFor(
  * 그 뒤로 할 게 없다 — 처음부터 넓게 잡아 두고 위 끝에 닿으면 자세 · 템포로 어렵게 한다.
  * 딥스 · 풀업처럼 체중이 곧 무거운 종목, 플랭크처럼 버티는 종목은 여기 넣지 않는다.
  */
-const BODYWEIGHT_REPS: Readonly<Record<string, { min: number; max: number }>> = {
+export const BODYWEIGHT_REPS: Readonly<Record<string, { min: number; max: number }>> = {
   'push-up': { min: 12, max: 20 },
   'reverse-crunch': { min: 12, max: 20 },
   'glute-bridge': { min: 12, max: 20 },
