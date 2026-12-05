@@ -3756,7 +3756,7 @@
     if (state.onboarding.active) return state.onboarding.step > 0 && !state.onboarding.redo ? 'wizard' : null;
     if (state.authOpen) return null;
     if (circuitShown()) return 'circuit';
-    if (state.started && ptOn() && state.focusHidden) return 'detail';
+    // PT도 혼자와 같다 — 운동 화면(PT는 집중 화면 하나)에서 뒤로가기는 오늘 화면으로(leaveToList)
     if (state.started) return 'workout';
     if (state.tab !== 'today') return 'tab';
     return null;
@@ -3790,7 +3790,6 @@
     var layer = backLayer();
     if (layer === 'modal') modal.close(); // 닫히면 그리기 → 남은 층이 있으면 가드를 다시 쌓는다
     else if (layer === 'wizard') { state.onboarding.step -= 1; render(); }
-    else if (layer === 'detail') { state.focusHidden = false; render(); }
     else if (layer === 'circuit') circuitBack();
     else if (layer === 'workout') leaveToList();
     else if (layer === 'tab') { state.tab = 'today'; render(); }
@@ -3820,7 +3819,6 @@
       state.sessionStartedAt = null;
       state.sessionEndedAt = null;
       if (mobilityActive()) state.mobility = null;
-      state.focusHidden = false;
       state.started = false;
       render();
       return;
@@ -3829,7 +3827,6 @@
       pausePt(null);
       ptToast('PT를 멈췄습니다', '이어서 하기', function () { beginToday(); });
     }
-    state.focusHidden = false;
     state.started = false;
     render();
   }
@@ -3984,6 +3981,7 @@
 
   function renderScreens() {
     if (wiping) return;
+    ptSettle();
     if (state.ptRun) prepareLockTrack();
     // 준비됐습니다 한 장도 처음 설정 화면이다(프로그램은 이미 저장됨)
     var onboarding = state.onboarding.active || Boolean(state.onboarding.ready);
@@ -4063,6 +4061,7 @@
 
     renderRest();
     renderFocus();
+    ptAutoStart();
     /*
      * 스크롤은 PT 집중 화면을 그린 뒤에 맞춘다. 집중 화면이 떠 있는 동안 #screen은 숨겨져 있어서
      * 그때 scrollTop을 0으로 해도 먹지 않는다 — PT에서 뒤로가기로 목록에 오면 숨기기 전 자리
@@ -13981,18 +13980,63 @@
     return '오늘 마지막 세트';
   }
 
+  /*
+   * PT로 운동하는 동안 운동 화면은 이 집중 화면 하나뿐이다. 마무리 스트레칭 · 마무리 운동만 그 화면이 따로 있다(renderToday).
+   *
+   * 예전에는 단계와 단계 사이(휴식이 막 끝남 · 아파서 멈춤 · 운동 중에 PT를 켬 · 다 끝냄)와 "‹ 목록"을 누른 동안
+   * 목록 화면(세트 줄 · PT 끄기 · 말풍선)이 떴다. PT 화면이 둘이라 헷갈렸다. 이제 그 사이도 이 화면이다 —
+   * 'ready'(지금 세트 준비 — 저절로 시작하거나, 아파서 멈췄으면 "시작"을 기다린다) · 'done'(오늘 세트를 다 함).
+   */
   function focusPhase() {
     if (!ptOn() || !state.started || state.tab !== 'today') return null;
-    if (state.onboarding.active || state.authOpen || state.focusHidden) return null;
+    if (state.onboarding.active || state.authOpen || state.sessionClosed) return null;
     var pt = state.ptRun;
-    if (!pt || pt.cool) return null;
-    // 멈춰도 멈춘 그 화면 — 그릴 자리가 남아 있으면 그 단계로, 없으면(멈춘 사이에 휴식이 끝남 등) 일시정지 화면
-    if (pt.paused) return pausedPhaseNow(pt) || 'paused';
-    if (pt.prep) return 'prep';
-    if (pt.warm) return 'warm';
+    if (pt && (pt.cool || (pt.finisher && finisherPending()))) return null;
+    if (pt) {
+      // 멈춰도 멈춘 그 화면 — 그릴 자리가 남아 있으면 그 단계로, 없으면(멈춘 사이에 휴식이 끝남 등) 일시정지 화면
+      if (pt.paused) return pausedPhaseNow(pt) || 'paused';
+      if (pt.prep) return 'prep';
+      if (pt.warm) return 'warm';
+    }
     if (state.counting) return 'count';
     if (state.rest) return 'rest';
+    return ptOpenRef() ? 'ready' : 'done';
+  }
+
+  /** 지금 할 세트 — 지금 종목부터 뒤로, 없으면 앞쪽(목록에서 건너뛰어 남겨 둔 운동). 오늘 세트를 다 했으면 null. */
+  function ptOpenRef() {
+    var ref = focusSetRef();
+    if (ref) return ref;
+    for (var i = 0; i < state.lifts.length; i += 1) {
+      var lift = state.lifts[i];
+      var at = lift.sets.findIndex(function (set) { return !set.done; });
+      if (at >= 0) return { liftIndex: i, setIndex: at, lift: lift, set: lift.sets[at] };
+    }
     return null;
+  }
+
+  /**
+   * PT가 켜져 있고 운동 중인데 이끌 준비(ptRun)가 없다 — 운동 중에 내 정보 · 오늘 조정에서 PT를 골랐다.
+   * 운동 중에 PT 켜기(togglePtNow)와 같이 그 자리부터 이끈다(몸은 이미 풀렸다 — 몸 풀기는 건너뛴다).
+   */
+  function ptSettle() {
+    if (!ptOn() || !state.started || state.sessionClosed || state.onboarding.active) return;
+    if (state.ptRun && state.ptRun.day === state.todayDate) return;
+    var run = ensurePtRun();
+    run.prepped = true;
+    state.autoCountedFor = null;
+    ptHoldScreen();
+  }
+
+  /**
+   * 지금 종목의 세트를 저절로 시작할 때인가(maybeAutoCount가 정한다). 전에는 목록 화면이 그리면서 했다 — 그 화면이 없어져서
+   * 그리기(render)가 끝난 뒤에 여기서 한다. 지금 종목(liftCursor)의 세트만 — 아파서 멈췄거나 지금 종목을 다 했으면 "시작"을 기다린다.
+   */
+  function ptAutoStart() {
+    if (focusPhase() !== 'ready') return;
+    var lift = state.lifts[state.liftCursor];
+    var at = lift ? lift.sets.findIndex(function (set) { return !set.done; }) : -1;
+    if (at >= 0) maybeAutoCount(state.liftCursor, at);
   }
 
   /** 멈춘 화면으로 다시 그릴 단계 — 그 자리가 아직 살아 있을 때만. */
@@ -14178,10 +14222,10 @@
     // 집중 화면이 없으면 도는 동작은 보통 화면(마무리 스트레칭) 몫 — render()가 정리한다
     if (!phase) return;
     state.motionWanted = null;
-    // 세트 고치기 칸은 쉬는 동안 · 워밍업 사이 · 준비 중에만 — 세기 시작하면 접는다
+    // 세트 고치기 칸은 쉬는 동안 · 워밍업 사이 · 준비 중(시작을 기다리는 중)에만 — 세기 시작하면 접는다
     var warmNow = warmRun();
     var countNow = countRun();
-    var editable = phase === 'rest' || (phase === 'count' && countNow && !(countNow.rep > 0)) ||
+    var editable = phase === 'rest' || phase === 'ready' || (phase === 'count' && countNow && !(countNow.rep > 0)) ||
       (phase === 'warm' && warmNow && (warmNow.phase === 'rest' || !(warmNow.rep > 0)));
     if (!editable) state.ptSets = null;
     /*
@@ -14193,7 +14237,7 @@
     focusHost.setAttribute('data-paused', paused ? '1' : '0');
     focusHost.setAttribute('data-phase', phase);
 
-    var ref = focusSetRef();
+    var ref = phase === 'ready' ? ptOpenRef() : focusSetRef();
     var lift = ref ? ref.lift : state.lifts[state.liftCursor];
     var liftPos = ref ? ref.liftIndex : state.liftCursor;
     var total = state.lifts.length;
@@ -14227,6 +14271,9 @@
           ? '자세가 무너지면 "세트 완료"를 누르세요 — 버틴 초까지 적습니다.'
           : '다 못 하면 "세트 완료"를 누르세요 — 센 개수까지 적습니다.';
       }
+      // 자세히 — 어디서 멈추는지 · (첫 세트 전) 자리 잡기 · 기계 세팅 · 다음 할 것 · 세트 칸
+      view.more.push(focusStopLine(ref.lift, ref.set));
+      view.more = view.more.concat(focusSetupBits(ref.lift));
       view.more.push(el('p', { class: 'focus-next', text: nextUpLine(ref.liftIndex, ref.setIndex) }));
       view.more.push(focusSetChips(ref.liftIndex, rep === 0));
       menu.hurt = function () { ptHurt(ref.liftIndex, ref.setIndex); };
@@ -14276,6 +14323,13 @@
           .map(function (muscle) { return E.MUSCLE_LABELS_KO[muscle] || muscle; });
         var note = saved ? '세팅 · ' + saved : (!triedBefore(nextLift.exercise) ? '처음 하는 종목입니다' : mainMuscles.join(' · '));
         if (note) view.more.push(el('p', { class: 'focus-setting', text: note }));
+      }
+      // 쉬고 나서 할 세트 — 어디서 멈추는지, 처음 하는 종목이면 자리 잡기 · 기계 세팅, 이 헬스장에 기계가 둘 이상이면 어느 기계
+      if (ref) {
+        view.more.push(focusStopLine(ref.lift, ref.set));
+        view.more = view.more.concat(focusSetupBits(ref.lift));
+        var restMachines = machineRow(ref.lift, ref.liftIndex);
+        if (restMachines) view.more.push(restMachines);
       }
       // 잡는 법 · 동작 · 흔한 실수 세 줄(말로도 한다)과 사용법 보기
       if (nextLift && state.restGuide !== false) view.more.push(focusGuide(nextLift.exercise));
@@ -14370,6 +14424,8 @@
       var openSets = warmEditable && first >= 0 ? function () { openPtSets(warm.liftIndex, first); } : null;
       view.line = nextWarm ? focusWarmLine(warm.liftIndex, warm.index + 1, warmTotal, true, true, openSets)
         : focusWarmLine(warm.liftIndex, warm.index, warmTotal, leading, false, openSets);
+      // 처음 하는 종목이면 자리 잡기 · 기계 세팅이 먼저 — 안전바 · 패드를 맞추고 워밍업을 한다
+      view.more = view.more.concat(focusSetupBits(lift));
       // 워밍업 체크 — 다 센 것은 ✓, 지금 하는 것은 굵게
       if (lift && warmSets.length > 1) {
         var ticks = warmupChecked(lift);
@@ -14384,7 +14440,7 @@
         })));
       }
       if (first >= 0) {
-        view.more.push(el('p', { class: 'focus-next', text: '다음 · ' + (first + 1) + '세트 ' + loadText(lift, lift.sets[first].weightKg) +
+        view.more.push(el('p', { class: 'focus-next', text: '다음 · ' + setNo(lift, first) + '세트 ' + loadText(lift, lift.sets[first].weightKg) +
           ' × ' + repsText(lift.sets[first].targetReps, lift.exercise) }));
         view.more.push(focusSetChips(warm.liftIndex, warmEditable));
       }
@@ -14404,6 +14460,54 @@
         : resting ? { text: '다음 워밍업', cls: 'warm-next', run: function () { ptWarmGo(warm.liftIndex, warm.index + 1, null); } }
         : leading ? { text: '바로 시작', cls: 'focus-go-now', run: function () { ptWarmGo(warm.liftIndex, warm.index, { quick: true }); } }
         : { text: '워밍업 완료', cls: 'warm-done', run: function () { ptWarmGo(warm.liftIndex, warm.index, { done: true }); } };
+    } else if (phase === 'ready' && ref) {
+      /*
+       * 지금 세트 준비 — 단계와 단계 사이(휴식이 막 끝남 · 멈춘 것을 이음 · 운동 중에 PT를 켬)에는 곧 저절로 센다(ptAutoStart).
+       * 아파서 멈췄으면(다음 종목은 "시작"을 누를 때까지 기다린다 — stopForPain) · 지금 종목을 다 하고 남겨 둔 운동이면
+       * 여기서 "시작"을 기다린다. 무게 · 개수 · 세트 수는 숫자와 "1세트 / 3세트"를 눌러 고친다(준비 중과 같다).
+       */
+      if (state.ptSets && !ptSetsOpenFor(ref.liftIndex)) state.ptSets = null;
+      view.sets = ptSetsOpenFor(ref.liftIndex) ? ref.liftIndex : -1;
+      view.pic = view.sets < 0 ? focusPic(ref.lift.exercise, state.setMotion !== false, 'set-motion') : null;
+      view.line = focusSetLine(ref.liftIndex, ref.setIndex, true);
+      view.more.push(focusStopLine(ref.lift, ref.set));
+      view.more = view.more.concat(focusSetupBits(ref.lift));
+      var readyMachines = machineRow(ref.lift, ref.liftIndex);
+      if (readyMachines) view.more.push(readyMachines);
+      view.more.push(el('p', { class: 'focus-next', text: nextUpLine(ref.liftIndex, ref.setIndex) }));
+      view.more.push(focusSetChips(ref.liftIndex, true));
+      menu.hurt = function () { ptHurt(ref.liftIndex, ref.setIndex); };
+      menu.swap = function () { openSwapSheet(ref.liftIndex); };
+      view.go = {
+        text: '시작', cls: 'focus-ready-go', aria: setNo(ref.lift, ref.setIndex) + '세트 시작 — 준비 시간 뒤에 세어 드립니다',
+        run: function () {
+          ptUnpauseQuiet();
+          ptJump();
+          state.ptSets = null;
+          state.liftCursor = ref.liftIndex;
+          // 첫 세트 앞이고 워밍업이 남았으면 워밍업부터(안 한 것부터)
+          ptStartSet(ref.liftIndex, ref.setIndex, null);
+          persist();
+          render();
+        },
+      };
+      view.skip = ptSkipSetTarget(ref.liftIndex, ref.setIndex);
+    } else if (phase === 'done') {
+      // 오늘 할 세트를 다 했다(마무리 스트레칭까지 끝냈거나 · 다 한 뒤에 PT를 켰다) — 요약을 보고 거기서 오늘을 닫는다
+      var working = state.todaySets.filter(function (one) { return !one.warmup; }).length;
+      view.name = '오늘 할 세트를 마쳤습니다';
+      view.zoom = null;
+      view.pic = lift ? focusPic(lift.exercise, false, '') : null;
+      view.badge = focusBadge(focusNumNode('focus-num', '', '✓', 'wide'), '끝', false);
+      view.line = el('div', { class: 'focus-what cue' }, [el('span', { text: (working ? working + '세트 · ' : '') + '운동 ' + elapsedText() })]);
+      // 더 하고 싶은 날 — 유산소 · 숨찬 운동은 "‹ 목록"(오늘 화면)에 있다
+      view.more.push(el('button', { type: 'button', class: 'focus-demo focus-add-lift', text: '다른 운동 더 하기', onclick: openAddLift }));
+      menu.title = '오늘 운동';
+      menu.cooled = Boolean(pt && pt.cooled);
+      view.go = {
+        text: '요약 보기', cls: 'focus-summary', aria: '오늘 운동 요약 보기 — 거기서 오늘을 마칩니다',
+        run: function () { if (state.todaySets.length > 0) openSummary(); else endWorkout(); },
+      };
     } else if (phase === 'paused') {
       view.pic = lift ? focusPic(lift.exercise, false, '') : null;
       view.badge = focusBadge(focusNumNode('focus-num', '', 'Ⅱ', 'wide'), '멈춤', true);
@@ -14419,10 +14523,11 @@
 
     // 1. 위 한 줄 — 목록 · 몇 번째 운동 · ⋯ (운동한 시간은 ⋯ 창 제목 아래에)
     focusHost.appendChild(el('div', { class: 'stage-top focus-top' }, [
+      // 혼자 운동 화면의 "‹ 목록"과 같다 — 오늘 화면으로 나간다(PT는 멈춰 두고, "이어서 하기"로 이 화면에 돌아온다)
       el('button', {
         type: 'button', class: 'demo-open stage-back focus-back', text: '‹ 목록',
-        title: '무게 · 횟수 칸과 오늘 목록 — 기록을 고칠 수 있습니다',
-        onclick: function () { state.focusHidden = true; render(); },
+        'aria-label': '오늘 할 것 목록으로', title: '오늘 화면으로 — PT는 멈춰 두고, 이어서 하기를 누르면 돌아옵니다',
+        onclick: leaveToList,
       }),
       // 몇 번째 운동 — 누르면 오늘 운동 목록(완료 · 지금 · 남음), 남은 운동을 골라 그리로 간다
       el('button', {
@@ -14493,6 +14598,17 @@
     // 5. 자세히 보기 ›
     if (view.more.length && view.sets < 0) {
       var detailOn = focusDetailOpen();
+      /*
+       * 처음 하는 종목의 첫 세트 전 — 간단히에 한 줄. 누르면 자세히(자리 잡기 순서 · 기계 세팅 칸)가 열린다.
+       * 예전에는 목록 화면에만 있어서 PT 화면만 보는 사람은 몰랐다. 세는 동안은 숫자 하나만 보이게 뺀다.
+       */
+      var setupFor = phase === 'count' || phase === 'ready' || phase === 'warm' || phase === 'rest' ? lift : null;
+      if (!detailOn && !repping && focusFirstSetup(setupFor).length) {
+        focusHost.appendChild(el('button', {
+          type: 'button', class: 'focus-first-hint', text: '처음 하시는 종목 — 자리 잡기 보기 ›',
+          onclick: function () { setFocusDetail(true); },
+        }));
+      }
       focusHost.appendChild(el('button', {
         type: 'button', class: 'detail-toggle focus-detail-toggle', 'aria-expanded': String(detailOn),
         text: detailOn ? '간단히 보기 ‹' : '자세히 보기 ›',
@@ -14509,7 +14625,8 @@
     var go = view.go;
     var skip = view.skip;
     focusHost.appendChild(el('div', { class: 'focus-dock' }, [
-      paused ? null : el('button', {
+      // 다 끝낸 화면에는 멈출 것이 없다
+      paused || phase === 'done' ? null : el('button', {
         type: 'button', class: 'focus-pause pt-pause', text: 'Ⅱ', 'aria-label': '일시정지', title: '일시정지',
         onclick: function () { pausePt(null); render(); },
       }),
@@ -14551,7 +14668,8 @@
     if (o.hurt) add('아픈 데가 있어요', '이 운동 남은 세트를 빼고 어디가 아픈지 묻습니다', function () { modal.close(); o.hurt(); });
     add('주머니 모드', '화면을 켜 둔 채 까맣게 — 음악과 코치 소리가 같이 나옵니다', function () { modal.close(); enterPocket(); });
     add('PT 설정', ptSettingsHint(o), function () { openPtSettings(o); }, 'pt-settings-open');
-    add('PT 끄기', '혼자 모드로 이어 갑니다 — 5초 안에 되돌릴 수 있습니다', function () { modal.close(); togglePtNow(); });
+    // 마무리 스트레칭까지 끝냈으면 PT가 할 일은 끝났다 — 끌 것이 없다
+    if (!o.cooled) add('PT 끄기', '혼자 모드로 이어 갑니다 — 5초 안에 되돌릴 수 있습니다', function () { modal.close(); togglePtNow(); });
     add('운동 끝내기', '바로 끝나지 않고 오늘 요약이 먼저 뜹니다', function () { modal.close(); endWorkout(); });
 
     openModal(o.title, '운동한 시간 ' + elapsedText(), [menuList(options, 'stage-menu focus-menu-list')]);
@@ -15122,7 +15240,9 @@
   /** PT 화면의 숫자 칸에 손이 있는가 — 그동안은 화면을 다시 그리지 않는다. */
   function ptNumEditing() {
     var active = document.activeElement;
-    return Boolean(active && focusHost && focusHost.contains(active) && active.classList && active.classList.contains('pt-num-input'));
+    // 자세히의 기계 세팅 칸도 — 치는 중에 다시 그리면 친 글자가 사라진다
+    return Boolean(active && focusHost && focusHost.contains(active) && active.classList &&
+      (active.classList.contains('pt-num-input') || active.classList.contains('focus-setting-input')));
   }
 
   /** 숫자 자판이 칸을 가리지 않게 — 자판이 올라온 뒤 칸을 가운데로. */
@@ -15694,6 +15814,62 @@
       ]),
       el('button', { type: 'button', class: 'focus-demo', text: '▶ 사용법 보기', onclick: function () { openDemo(exercise); } }),
     ]);
+  }
+
+  /** 이 종목을 처음 하고, 아직 첫 세트 전이고, 자리 잡는 순서가 있는가 — 간단히에 한 줄, 자세히에 그 순서. */
+  function focusFirstSetup(lift) {
+    if (!lift || lift.sets.some(function (one) { return one.done; }) || triedBefore(lift.exercise)) return [];
+    return E.setupFor(lift.exercise);
+  }
+
+  /**
+   * 자세히 — 이 종목 첫 세트 전에 볼 것(예전 목록 화면의 세트 칸 위에 있던 것): 처음 하는 종목이면 자리 잡기 순서,
+   * 기계 세팅 적는 칸(헬스장마다 기계가 달라 "지난번 시트 4번"이 사용법보다 쓸모 있다 — 다음에 이 종목을 하면
+   * 세트 전에 읽어 준다). 첫 세트를 했으면 없다.
+   */
+  function focusSetupBits(lift) {
+    if (!lift || lift.sets.some(function (one) { return one.done; })) return [];
+    var bits = [];
+    var steps = focusFirstSetup(lift);
+    if (steps.length) {
+      bits.push(el('div', { class: 'setup-box focus-setup' }, [
+        el('b', { text: '처음 하시는 종목 — 자리 잡기' }),
+        el('ol', {}, steps.map(function (step) { return el('li', { text: step }); })),
+      ]));
+    }
+    if (E.hasSetting(lift.exercise)) {
+      var key = settingKeyFor(lift);
+      bits.push(el('label', { class: 'setting-row focus-setting-row' }, [
+        el('span', { text: '기계 세팅' }),
+        el('input', {
+          type: 'text', class: 'text-input setting-input focus-setting-input', enterkeyhint: 'done',
+          maxlength: String(E.SETTING_MAX), placeholder: E.settingPlaceholder(lift.exercise),
+          value: state.machineSettings[key] || '', 'aria-label': lift.exercise.name + ' 기계 세팅',
+          onkeydown: function (event) { if (event.key === 'Enter') { event.preventDefault(); event.target.blur(); } },
+          onchange: function (event) {
+            var clean = E.cleanSetting(event.target.value);
+            if (clean) state.machineSettings[key] = clean;
+            else delete state.machineSettings[key];
+            event.target.value = clean;
+            persist();
+          },
+          // 치는 동안 미뤄 둔 다시 그리기 — 숫자 칸(numField)과 같다
+          onblur: function () {
+            if (!state.focusRenderPending) return;
+            state.focusRenderPending = false;
+            setTimeout(function () { if (!ptNumEditing()) renderFocus(); }, 200);
+          },
+        }),
+      ]));
+    }
+    return bits;
+  }
+
+  /** 자세히 — 이 세트를 어디서 멈추는지 한 줄("두 개쯤 더 할 수 있을 때 멈추세요 (8~12회)"). 누르면 뜻을 한 장으로. */
+  function focusStopLine(lift, set) {
+    if (!lift || !set) return null;
+    var text = stopLine(lift, set.targetReps || lift.repRange, set);
+    return el('button', { type: 'button', class: 'effort-hint focus-effort', text: text, 'aria-label': text + ' — 눌러서 뜻 보기', onclick: openEffortHelp });
   }
 
   function ptPanel(liftIndex, setIndex) {
