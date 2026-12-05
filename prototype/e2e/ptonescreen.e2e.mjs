@@ -125,7 +125,7 @@ export default async function ({ page, url, shot }) {
   // 6) "‹ 목록" — 오늘 화면(혼자 모드의 "‹ 목록"과 같다). PT는 멈추고, 이어서 하기로 이 화면에 돌아온다
   await page.locator('#focus .focus-back').click();
   check(await focusPhase(page) === null, '"‹ 목록"을 눌렀는데 PT 화면이 남았습니다');
-  check((await page.locator('.start-cta').textContent()) === '이어서 하기', '목록의 버튼이: ' + await page.locator('.start-cta').textContent());
+  check((await page.locator('.start-cta').textContent()).startsWith('이어서 하기'), '목록의 버튼이: ' + await page.locator('.start-cta').textContent());
   check(await page.locator('#pt-toast').count() === 1, '"PT를 멈췄습니다" 안내가 없습니다');
   await noClassic(page, '오늘 화면', { cool: true });
   await both(page, shot, '3-list');
@@ -136,7 +136,7 @@ export default async function ({ page, url, shot }) {
   // 휴대폰 뒤로가기도 같은 길
   await page.goBack({ waitUntil: 'commit' }).catch(() => null);
   await page.waitForTimeout(300);
-  check(await focusPhase(page) === null && (await page.locator('.start-cta').textContent()) === '이어서 하기', '뒤로가기가 오늘 화면으로 안 갑니다');
+  check(await focusPhase(page) === null && (await page.locator('.start-cta').textContent()).startsWith('이어서 하기'), '뒤로가기가 오늘 화면으로 안 갑니다');
   await page.locator('.start-cta').click();
   await page.clock.runFor(300);
   check(await focusPhase(page) === 'rest', '뒤로가기 뒤 이어서 하기: ' + await focusPhase(page));

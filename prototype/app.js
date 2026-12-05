@@ -15487,10 +15487,10 @@
     var count = lift.warmup.sets.length;
     return el('div', { class: 'pt-sets-foot pt-warm-foot' }, [
       el('span', { class: 'pt-sets-label', text: count ? '워밍업 ' + count + '세트' : '워밍업 없음' }),
-      el('button', { type: 'button', class: 'pt-sets-btn minus pt-warm-remove', text: '− 워밍업',
+      el('button', { type: 'button', class: 'pt-sets-btn pt-warm-btn pt-warm-remove', text: '− 워밍업',
         disabled: ptWarmRemovable(lift, liftIndex) ? null : '',
         'aria-label': lift.exercise.name + ' 마지막 워밍업 빼기', onclick: function () { ptRemoveWarmup(liftIndex); } }),
-      el('button', { type: 'button', class: 'pt-sets-btn plus pt-warm-add', text: '+ 워밍업',
+      el('button', { type: 'button', class: 'pt-sets-btn pt-warm-btn pt-warm-add', text: '+ 워밍업',
         'aria-label': lift.exercise.name + ' 워밍업 한 세트 더하기', onclick: function () { ptAddWarmup(liftIndex); } }),
     ]);
   }

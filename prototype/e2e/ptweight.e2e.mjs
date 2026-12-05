@@ -42,8 +42,9 @@ export default async function ({ page, url, shot }) {
   const warmFrom = await page.evaluate(() => window.__said.length);
   await page.clock.runFor(1500);
   check(/무게/.test(await page.evaluate((n) => window.__said.slice(n).join(' '), warmFrom)), '워밍업 무게를 바꿨는데 코치가 말하지 않았습니다');
-  check((await page.locator('#focus .focus-warm-row, .warmup-set').allTextContents()).some((text) => text.includes(String(warm1Up))) ||
-    (await page.locator('#focus .focus-what').textContent()).includes(String(warm1Up)), '바뀐 워밍업 무게가 안 보입니다');
+  // 화면의 워밍업 무게 칸(자세히를 펼쳤으면 워밍업 줄)에 바뀐 무게
+  check((await page.locator('#focus .focus-warm-row').allTextContents()).some((text) => text.includes(String(warm1Up))) ||
+    await warmKg() === warm1Up, '바뀐 워밍업 무게가 안 보입니다');
   // 워밍업 사이 — 다음 워밍업 무게를 내린다
   for (let i = 0; i < 240 && !(await page.locator('#focus .focus-warm-next').count()); i += 1) await page.clock.runFor(500);
   check(await page.locator('#focus .focus-warm-next').count() === 1, '워밍업 사이에 다음 워밍업 무게 칸이 없습니다');

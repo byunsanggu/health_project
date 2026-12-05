@@ -22512,8 +22512,10 @@ var RestSound = (function () {
   function ptSettle() {
     if (!ptOn() || !state.started || state.sessionClosed || state.onboarding.active) return;
     if (state.ptRun && state.ptRun.day === state.todayDate) return;
+    // 다시 열었는데 몸 풀기를 하다 멈춘 채였다(resumePtAfterLoad는 몸 풀기를 따로 둔다) — 그 동작부터 잇게 둔다(maybeAutoCount)
+    var prepLeft = ptPrepPending();
     var run = ensurePtRun();
-    run.prepped = true;
+    run.prepped = !prepLeft;
     state.autoCountedFor = null;
     ptHoldScreen();
   }
@@ -22989,7 +22991,11 @@ var RestSound = (function () {
       view.zoom = null;
       view.pic = lift ? focusPic(lift.exercise, false, '') : null;
       view.badge = focusBadge(focusNumNode('focus-num', '', '✓', 'wide'), '끝', false);
-      view.line = el('div', { class: 'focus-what cue' }, [el('span', { text: (working ? working + '세트 · ' : '') + '운동 ' + elapsedText() })]);
+      // 운동한 시간 — 스트레칭까지 끝냈으면 멈춘 시계(tickElapsed가 같은 칸을 맞춘다)
+      view.line = el('div', { class: 'focus-what cue' }, [
+        el('span', { text: (working ? working + '세트 · ' : '') + '운동 ' }),
+        el('span', { id: 'session-elapsed', text: elapsedText() }),
+      ]);
       // 더 하고 싶은 날 — 유산소 · 숨찬 운동은 "‹ 목록"(오늘 화면)에 있다
       view.more.push(el('button', { type: 'button', class: 'focus-demo focus-add-lift', text: '다른 운동 더 하기', onclick: openAddLift }));
       menu.title = '오늘 운동';
@@ -24166,10 +24172,10 @@ var RestSound = (function () {
     var count = lift.warmup.sets.length;
     return el('div', { class: 'pt-sets-foot pt-warm-foot' }, [
       el('span', { class: 'pt-sets-label', text: count ? '워밍업 ' + count + '세트' : '워밍업 없음' }),
-      el('button', { type: 'button', class: 'pt-sets-btn minus pt-warm-remove', text: '− 워밍업',
+      el('button', { type: 'button', class: 'pt-sets-btn pt-warm-btn pt-warm-remove', text: '− 워밍업',
         disabled: ptWarmRemovable(lift, liftIndex) ? null : '',
         'aria-label': lift.exercise.name + ' 마지막 워밍업 빼기', onclick: function () { ptRemoveWarmup(liftIndex); } }),
-      el('button', { type: 'button', class: 'pt-sets-btn plus pt-warm-add', text: '+ 워밍업',
+      el('button', { type: 'button', class: 'pt-sets-btn pt-warm-btn pt-warm-add', text: '+ 워밍업',
         'aria-label': lift.exercise.name + ' 워밍업 한 세트 더하기', onclick: function () { ptAddWarmup(liftIndex); } }),
     ]);
   }

@@ -72,7 +72,10 @@ export default async function ({ page, url, shot }) {
 
   // 몇 분 뒤에 "오늘 마치기"를 눌러도 끝 시각이 밀리지 않는다
   if (!(await page.locator('dialog[open]').count())) {
-    await page.getByRole('button', { name: /요약 보기|운동 끝내기/ }).first().click();
+    // PT는 다 끝낸 뒤에도 집중 화면 하나 — 아래 채운 버튼 "요약 보기"(⋯의 이름에도 "운동 끝내기"가 들어 있어 그것부터 찾는다)
+    const summary = page.locator('#focus .focus-summary');
+    if (await summary.count()) await summary.click();
+    else await page.getByRole('button', { name: /요약 보기|운동 끝내기/ }).first().click();
   }
   await page.locator('dialog').getByRole('button', { name: '오늘 마치기' }).click();
   await page.clock.runFor(1000);
