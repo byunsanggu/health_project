@@ -1290,7 +1290,6 @@
     sessionEndedAt: null,
     // 처음 설정을 마친 날 — 시작한 주는 남은 날만큼만 약속을 센다
     startedOn: null,
-    busyEquipment: [],
     occupied: {},
     homeGymId: null,
     equipmentQuery: '',
@@ -1748,7 +1747,6 @@
     state.coachLine = null;
     state.summary = null;
     state.sessionStartedAt = null;
-    state.busyEquipment = [];
     state.occupied = {};
     refreshLandmarks();
     if (!silent) state.log = [];
@@ -1820,7 +1818,6 @@
       state.summary = null;
       state.sessionStartedAt = null;
     }
-    state.busyEquipment = [];
     state.occupied = {};
 
     if (!state.block) {
@@ -2584,6 +2581,8 @@
         }),
       };
     });
+    // 운동 중에 바꾼 운동(다른 운동으로 바꾸기) — 끝낸 세트는 원래 운동에, 남은 세트는 바꾼 운동에. 더한 세트 · 고친 무게보다 먼저
+    applySwaps(previous);
     applyTodayExtras(previous);
   }
 
@@ -3521,7 +3520,7 @@
   }
 
   /**
-   * ⋯ › 단위 바꾸기 — 바뀐 것을 한 줄로 알리고 5초 동안 되돌릴 수 있다.
+   * ⋯ › 이 운동 설정 › 단위 — 바뀐 것을 한 줄로 알리고 5초 동안 되돌릴 수 있다.
    * 전에는 세트 줄 숫자 사이의 작은 "kg ×"를 스치면 종목 전체가 소리 없이 바뀌었다.
    */
   function switchUnit(lift) {
@@ -4723,189 +4722,576 @@
     return host;
   }
 
-  /* ── 기구 점유 ─────────────────────────────────── */
+  /* ── 다른 운동으로 바꾸기 ─────────────────────────── */
 
-  /**
-   * "스쿼트랙에 사람 있어요."
+  /*
+   * "운동 중에 운동 대체할 수 있는 게 없는데? 누가 풀업 사용하고 있거나 하기 싫으면 다른 운동으로 대체가 필요할 듯."
    *
-   * 앱이 이걸 모르면 사용자는 앱을 끄고 아무거나 한다. 엔진은 세 가지 중
-   * 하나를 고른다 — 순서를 바꾸거나, 대체하거나, 기다리거나. 순서를 바꾸는
-   * 쪽이 항상 먼저다. 대체하면 자극이 달라지지만 미루면 잃는 게 없다.
+   * 기구에 사람이 있을 때 · 기구가 없을 때 · 하기 싫을 때 — 한 창(openSwapSheet)에서 비슷한 운동 셋 중 하나를 고른다
+   * (엔진 swapChoices — 첫 줄이 추천). 고르면 오늘만 바뀐다. 남은 세트만 새 운동으로 가고(같은 세트 수 · 그 운동에 맞춘
+   * 반복), 끝낸 세트는 원래 운동 기록에 남는다 — 원래 운동은 끝낸 세트만 든 채 목록에 남고 바로 뒤에 새 운동이 선다.
+   * 바꾼 것은 오늘 것(todayExtras.swaps)에 적어 두어 세션을 다시 짜도 · 앱을 다시 열어도 그대로다(applySwaps).
+   * "앞으로도 이걸로"를 켜고 고르면 프로그램의 그 자리도 바꾼다(엔진 swapProgramSlot).
+   * 예전 "기구에 사람이 있어요"(순서 바꾸기 · 대체 · 기다리기 판정 창) · "맨 뒤로 미루기" · "이 기구가 없어요"는 이 창 하나로
+   * 모였다 — 고를 것이 너무 많았다. 미루기는 창 아래 "나중에 하기", 기구 없음은 "이 기구가 없어요" 글자다.
    */
-  function openOccupancy(exercise) {
-    var planned = state.lifts.map(function (lift) {
-      return { exercise: lift.exercise, sets: lift.sets, painRuling: lift.ruling, note: lift.note };
-    });
 
-    var plan = E.planAroundOccupied({
-      exercises: planned,
-      exerciseId: exercise.id,
-      completed: state.lifts
-        .filter(function (lift) { return lift.sets.every(function (set) { return set.done; }); })
-        .map(function (lift) { return lift.exercise.id; }),
-      gym: state.gym,
-      pain: activePain(),
-      busyEquipment: state.busyEquipment,
-      // 초보 블록에서 아직 안 배운 바벨 기술 종목은 대체 후보 뒤로
-      learning: state.block && state.block.technicalIntroduced !== undefined ? state.block.technicalIntroduced : null,
-    });
-
-    var ACTION = { reorder: '순서 바꾸기', substitute: '대체하기', wait: '기다리기' };
-    var body = [];
-
-    body.push(el('div', { class: 'verdict-head ' + plan.action }, [
-      el('span', { class: 'verdict-tag', text: ACTION[plan.action] }),
-      plan.now ? el('span', { class: 'verdict-now', text: '→ ' + plan.now.name }) : null,
-    ]));
-    body.push(el('p', { class: 'asset-note', text: plan.reason }));
-
-    if (plan.action === 'reorder' && plan.now) {
-      body.push(el('button', {
-        type: 'button',
-        class: 'finish',
-        text: plan.now.name + ' 먼저 하기',
-        onclick: function () { applyOccupancy(exercise, plan.now, 'reorder'); },
-      }));
-    } else if (plan.action === 'substitute' && plan.now) {
-      body.push(el('button', {
-        type: 'button',
-        class: 'finish',
-        text: withParticleJs(plan.now.name, '으로/로') + ' 바꾸기',
-        onclick: function () { applyOccupancy(exercise, plan.now, 'substitute'); },
-      }));
-    }
-
-    if (plan.options.length > 0) {
-      body.push(el('div', { class: 'list-label', text: '직접 고르기' }));
-      body.push(el('div', { class: 'summary-list' }, plan.options.map(function (option) {
-        return el('button', {
-          type: 'button',
-          class: 'option-row with-thumb',
-          onclick: function () { applyOccupancy(exercise, option.exercise, 'substitute'); },
-        }, [
-          liftThumb(option.exercise, true),
-          el('span', { class: 'name', text: option.exercise.name }),
-          el('span', { class: 'detail', text: option.note }),
-        ]);
-      })));
-    }
-
-    // 한 대가 아니라 구역 전체가 붐빌 때가 있다.
-    body.push(el('div', { class: 'list-label', text: '지금 붐비는 기구' }));
-    var EQUIPMENT = [
-      { id: 'barbell', label: '바벨 · 랙' },
-      { id: 'smith', label: '스미스' },
-      { id: 'machine', label: '머신' },
-      { id: 'cable', label: '케이블' },
-      { id: 'dumbbell', label: '덤벨' },
-    ];
-    body.push(el('div', { class: 'chip-row' }, EQUIPMENT.map(function (item) {
-      var on = state.busyEquipment.indexOf(item.id) >= 0;
-      return el('button', {
-        type: 'button',
-        class: 'pick',
-        'aria-pressed': String(on),
-        text: item.label,
-        onclick: function () {
-          state.busyEquipment = on
-            ? state.busyEquipment.filter(function (id) { return id !== item.id; })
-            : state.busyEquipment.concat([item.id]);
-          openOccupancy(exercise);
-        },
-      });
-    })));
-
-    openModal(exercise.name, '기구 사용 중', body);
+  function todaySwaps() {
+    var extras = todayExtras();
+    if (!extras.swaps) extras.swaps = [];
+    return extras.swaps;
   }
 
-  /** 고른 대안을 오늘 세션에 반영한다. */
-  function applyOccupancy(blocked, replacement, action) {
-    modal.close();
-    var from = state.lifts.findIndex(function (lift) { return lift.exercise.id === blocked.id; });
-    if (from < 0) return;
-
-    if (action === 'reorder') {
-      var to = state.lifts.findIndex(function (lift) { return lift.exercise.id === replacement.id; });
-      if (to < 0) return;
-      // 막힌 종목을 당겨온 종목 자리로 민다. 세트 기록은 그대로 따라간다.
-      var moved = state.lifts.splice(from, 1)[0];
-      state.lifts.splice(to, 0, moved);
-      state.occupied[blocked.id] = 'deferred';
-      pushLog('기구 점유', '<b>' + replacement.name + '</b>' + particleOf(replacement.name, '을/를') +
-        ' 먼저 합니다. ' + withParticleJs(blocked.name, '은/는') + ' 비는 대로 돌아와서 합니다.');
-    } else {
-      var swapped = buildReplacementLift(state.lifts[from], replacement);
-      if (!swapped) return;
-      state.lifts[from] = swapped;
-      state.occupied[blocked.id] = 'substituted';
-      pushLog('기구 점유', '<b>' + blocked.name + '</b> 기구가 사용 중 → <b>' +
-        replacement.name + '</b>' + particleOf(replacement.name, '으로/로') + ' 대체했습니다.');
+  /** 그 종목이 오늘 목록 몇 번째인가 — 없으면 -1 */
+  function liftAt(exerciseId) {
+    for (var i = 0; i < state.lifts.length; i += 1) {
+      if (state.lifts[i].exercise.id === exerciseId) return i;
     }
-    render();
+    return -1;
+  }
+
+  /** 해 본 적 있는 종목 id — 바꿀 운동 순서에서 조금 앞으로(무게를 기록으로 정한다) */
+  function knownExerciseIds() {
+    var seen = {};
+    state.history.forEach(function (session) {
+      (session.sets || []).forEach(function (set) {
+        if (set && set.reps > 0 && !set.warmup) seen[set.exerciseId] = true;
+      });
+    });
+    return Object.keys(seen);
+  }
+
+  /** 이 운동 대신 할 만한 운동 — 셋까지, 먼저 고를 것부터(엔진 swapChoices). 이 헬스장 · 오늘 아픈 곳 · 뺀 종목 · 초보 규칙으로 거른다 */
+  function swapCandidates(lift) {
+    try {
+      return E.swapChoices({
+        exercise: lift.exercise,
+        today: state.lifts.map(function (one) { return one.exercise.id; }),
+        available: E.availableExercises(circuitEquipmentIds()),
+        gym: state.gym,
+        pain: activePain(),
+        excluded: excludedSet(),
+        level: state.lifter && state.lifter.level,
+        // 초보 블록에서 아직 안 배운 바벨 기술 종목은 주지 않는다(없으면 엔진이 단계로 정한다)
+        learning: state.block && state.block.technicalIntroduced !== undefined ? state.block.technicalIntroduced : undefined,
+        known: knownExerciseIds(),
+      });
+    } catch (err) {
+      return [];
+    }
   }
 
   /**
-   * 대체 종목의 세트를 다시 만든다.
-   * 세트 수와 반복 범위는 그대로 두고, 중량만 그 종목 기준으로 다시 잡는다.
+   * 바꾼 운동 한 줄 — 원래 운동의 반복 범위를 그 운동에 맞추고(엔진 swapRepRange) 여유(RIR)는 그대로, 무게는 그 운동 기록에서
+   * (없으면 비슷한 운동 기록 · 처음 무게 짐작). count = 세트 수, kept = 이미 한 세트(다시 짤 때), at = 들어갈 자리(그 앞 운동이
+   * 데운 부위만큼 워밍업을 줄인다 — 같은 부위를 하던 중에 바꿨으면 워밍업은 거의 없다).
    */
-  function buildReplacementLift(original, exercise) {
+  function swapLiftFor(original, exercise, count, kept, at) {
+    var range = E.swapRepRange(original.exercise, exercise, original.repRange, state.repOverrides[exercise.id]);
+    var targetRir = original.targetRir;
     var loading = E.loadingFor(exercise, state.gym);
     var startingLoad = E.suggestStartingLoad({
-      exercise: exercise,
-      history: state.history,
-      index: index,
-      repRange: original.repRange,
-      targetRir: original.targetRir,
-      loading: loading,
-      profile: state.lifter,
+      exercise: exercise, history: state.history, index: index, repRange: range, targetRir: targetRir,
+      loading: loading, profile: state.lifter,
     });
-
     var prescription = E.prescribeLoad(exercise, lastSetsFor(exercise.id), {
-      repRange: original.repRange,
-      targetRir: original.targetRir,
-      rirOffset: rirOptions().rirOffset,
+      repRange: range, targetRir: targetRir, rirOffset: rirOptions().rirOffset,
     });
-
-    var weight = prescription.weightKg !== null
-      ? prescription.weightKg
-      : (startingLoad.weightKg !== null ? startingLoad.weightKg : 20);
-    if (loading) weight = E.nearestLoadable(weight, loading, 'down');
-
+    var guessed = prescription.weightKg === null;
+    var weight = !guessed ? prescription.weightKg
+      : startingLoad.weightKg !== null ? startingLoad.weightKg : fallbackWeight(exercise);
+    // 오늘 아픈 곳에 조금 부담이 가는 운동이면 세션을 짤 때처럼 무게를 덜어 낸다
+    var ruling = E.screenExercise(exercise, activePain());
+    if (ruling.action === 'reduceLoad' && ruling.loadMultiplier < 1 && weight > 0 && !E.isAssisted(exercise)) weight *= ruling.loadMultiplier;
+    if (loading && weight > 0) weight = E.nearestLoadable(weight, loading, 'down');
+    else if (weight > 0 && exercise.increment > 0) weight = E.floorToIncrement(weight, exercise.increment);
+    var warmed = [];
+    var patterns = [];
+    state.lifts.slice(0, Math.max(0, at)).forEach(function (one) {
+      E.warmedMusclesOf(one.exercise).forEach(function (muscle) { if (warmed.indexOf(muscle) < 0) warmed.push(muscle); });
+      patterns.push(one.exercise.pattern);
+    });
+    var sets = [];
+    for (var i = 0; i < count; i += 1) {
+      var old = kept && kept[i];
+      if (old && old.done) { sets.push(old); continue; }
+      sets.push({
+        weightKg: weight, plannedKg: weight, estimated: guessed,
+        targetReps: range, targetRir: targetRir,
+        reps: defaultReps(exercise, i, weight, range),
+        rir: null, done: false, adjustment: null, top: false,
+      });
+    }
     return {
       exercise: exercise,
       substitutedFrom: original.exercise,
-      swapReason: 'occupied',
-      startingLoad: startingLoad.weightKg !== null && prescription.weightKg === null ? startingLoad : undefined,
+      swapReason: 'swap',
+      startingLoad: guessed && startingLoad.weightKg !== null ? startingLoad : undefined,
       loading: loading,
       warmup: E.planWarmup({
         exercise: exercise,
         workingWeightKg: weight,
-        workingReps: original.repRange.max,
+        estimatedWeight: guessed,
+        workingReps: range.max,
         level: state.lifter.level,
-        alreadyWarmedMuscles: [],
+        alreadyWarmedMuscles: warmed,
+        alreadyDonePatterns: patterns,
         loading: loading,
         barKg: loading && loading.kind === 'barbell' ? loading.barKg : undefined,
         generalWarmupDone: true,
       }),
       decision: null,
       note: prescription.reason,
-      ruling: original.ruling,
-      repRange: original.repRange,
-      targetRir: original.targetRir,
-      sets: original.sets.map(function (set, order) {
-        return {
-          weightKg: weight,
-          plannedKg: weight,
-          estimated: prescription.weightKg === null,
-          targetReps: original.repRange,
-          targetRir: original.targetRir,
-          reps: original.repRange.max,
-          rir: null,
-          done: false,
-          adjustment: null,
-        };
-      }),
+      ruling: ruling,
+      repRange: range,
+      targetRir: targetRir,
+      sets: sets,
     };
+  }
+
+  /**
+   * 적어 둔 바꾸기 하나를 오늘 목록에 — 원래 운동은 끝낸 세트(swap.done)만 남기고 바로 뒤에 새 운동(swap.sets세트).
+   * 끝낸 세트가 없었으면 그 자리를 바꾼다. "앞으로도 이걸로"로 프로그램이 벌써 새 운동을 짰으면(원래 운동이 목록에 없다)
+   * 끝낸 원래 세트를 그 앞에 되돌려 놓고 새 운동은 남은 세트만. 새 운동이 이미 목록에 있으면 두 번 넣지 않는다.
+   * previous — 다시 짜기 전의 세트(종목 id마다), 끝낸 세트를 그대로 잇는다. 새 운동 줄을 돌려준다(못 하면 null).
+   */
+  function applySwapRecord(swap, previous) {
+    var exercise = index.get(swap.to);
+    var from = index.get(swap.from);
+    if (!exercise || !from) return null;
+    var before = previous || {};
+    var at = liftAt(swap.from);
+    var toAt = liftAt(swap.to);
+    var done = Math.max(0, swap.done | 0);
+    var count = Math.max(1, swap.sets | 0);
+    if (at >= 0 && toAt < 0) {
+      var original = state.lifts[at];
+      var fresh = swapLiftFor(original, exercise, count, before[swap.to], done > 0 ? at + 1 : at);
+      if (done > 0) {
+        var kept = original.sets.slice(0, done);
+        while (kept.length < done) kept.push(extraSet(original));
+        original.sets = kept;
+        original.decision = null;
+        state.lifts.splice(at + 1, 0, fresh);
+      } else {
+        state.lifts.splice(at, 1, fresh);
+      }
+      return fresh;
+    }
+    if (at < 0 && toAt >= 0 && done > 0) {
+      var target = state.lifts[toAt];
+      var back = swapLiftFor(target, from, done, before[swap.from], toAt);
+      delete back.substitutedFrom;
+      delete back.swapReason;
+      if (target.sets.length > count) target.sets = target.sets.slice(0, count);
+      target.substitutedFrom = from;
+      target.swapReason = 'swap';
+      state.lifts.splice(toAt, 0, back);
+      return target;
+    }
+    return null;
+  }
+
+  /** 세션을 다시 짤 때 — 오늘 바꾼 것을 차례대로 다시 건다. 직접 바꾼 순서가 있으면 그 순서로 다시 놓는다. */
+  function applySwaps(previous) {
+    var extras = state.todayExtras;
+    if (!extras || extras.date !== state.todayDate || !extras.swaps || !extras.swaps.length) return;
+    var changed = false;
+    extras.swaps.forEach(function (swap) {
+      if (swap && applySwapRecord(swap, previous)) changed = true;
+    });
+    if (changed && state.liftOrder && state.liftOrder.length) {
+      state.lifts = E.applyOrder(state.lifts, state.liftOrder, function (lift) { return lift.exercise.id; });
+    }
+  }
+
+  /**
+   * "앞으로도 이걸로" — 프로그램에서 오늘 날의 그 자리를 바꾼다(이번 주와 같은 쪽 주 · 과정이 바뀔 때까지, 엔진 swapProgramSlot).
+   * 바꾼 운동이 오늘 바꿔 넣은 운동이면(원래 자리는 그 앞 운동) 원래 자리를 찾아 바꾼다. 내 루틴 · 따로 끼운 운동은 아니다.
+   * 바꿀 수 있으면 새 프로그램, 아니면 null(아무것도 안 바꾼다).
+   */
+  function foreverProgram(lift, exercise) {
+    if (!state.program || !state.program.templates || state.customRoutine || state.program.custom) return null;
+    if (isExtraLift(lift.exercise.id, lift)) return null;
+    var override = state.repOverrides[exercise.id];
+    var day = currentTemplateIndex();
+    var alternate = alternatesOn(state.todayDate);
+    try {
+      return E.swapProgramSlot(state.program, day, lift.exercise, exercise, alternate, override) ||
+        (lift.substitutedFrom ? E.swapProgramSlot(state.program, day, lift.substitutedFrom, exercise, alternate, override) : null);
+    } catch (err) {
+      return null;
+    }
+  }
+
+  /** "앞으로도 이걸로"로 바꿀 프로그램 자리(이번 주 모습) — 없으면 null(내 루틴 · 따로 끼운 운동) */
+  function foreverSlot(lift) {
+    if (!state.program || state.customRoutine || state.program.custom || isExtraLift(lift.exercise.id, lift)) return null;
+    var template = (weekTemplatesFor(state.todayDate) || [])[currentTemplateIndex()];
+    if (!template || template.fixed) return null;
+    return template.slots.filter(function (slot) {
+      return slot.exerciseId === lift.exercise.id || Boolean(lift.substitutedFrom && slot.exerciseId === lift.substitutedFrom.id);
+    })[0] || null;
+  }
+
+  /**
+   * 목록이 바뀌었다(바꾸기 · 나중에 하기) — 자리 번호로 적어 둔 "말했음"(coachSaid: "2:0:before" · "2:guide" …)이 같은 운동을
+   * 따라가게 옮긴다. 새로 선 운동 자리에는 아무것도 없다 — 그 운동의 세트 전 말 · 하는 법을 처음부터 한다.
+   */
+  function followCoachSaid(oldIds) {
+    var said = {};
+    Object.keys(state.coachSaid || {}).forEach(function (key) {
+      var parts = key.split(':');
+      if (!/^\d+$/.test(parts[0])) { said[key] = state.coachSaid[key]; return; }
+      var id = oldIds[Number(parts[0])];
+      var now = id ? liftAt(id) : -1;
+      if (now < 0) return;
+      parts[0] = String(now);
+      said[parts.join(':')] = state.coachSaid[key];
+    });
+    state.coachSaid = said;
+  }
+
+  /** 지금은 바꿀 수 없다 — PT가 세는 중 · 워밍업 중(세트 준비 · 쉬는 중 · 몸 풀기에만). 알리고 참 */
+  function swapBlocked() {
+    var stage = ptStage();
+    if (!stage || stage === 'paused' || ptSwapPhase()) return false;
+    ptToast('세는 동안에는 바꾸지 않습니다 — 쉬는 동안 ⋯에서 바꾸세요');
+    return true;
+  }
+
+  /**
+   * PT가 지금 어느 단계인가 — 집중 화면을 접고 목록(자세히)을 보는 중이어도(focusPhase는 그때 없다). 멈췄으면 멈춘 그 단계.
+   * 마무리 스트레칭 · PT가 아니면 null.
+   */
+  function ptStage() {
+    if (!ptOn() || !state.started) return null;
+    var pt = state.ptRun;
+    if (!pt || pt.cool) return null;
+    if (pt.paused) return pausedPhaseNow(pt) || 'paused';
+    if (pt.prep) return 'prep';
+    if (pt.warm) return 'warm';
+    if (state.counting) return 'count';
+    if (state.rest) return 'rest';
+    return null;
+  }
+
+  /** PT가 지금 바꾸기를 받을 수 있는 단계 — 쉬는 중 · 몸 풀기 · 세트 준비(세기 전). 세는 중 · 워밍업 중에는 아니다 */
+  function ptSwapPhase() {
+    var phase = ptStage();
+    if (phase === 'rest' || phase === 'prep') return phase;
+    var run = countRun();
+    if (phase === 'count' && run && !(run.rep > 0)) return 'count';
+    return null;
+  }
+
+  /**
+   * PT 쉬는 중에 다음 운동이 바뀌었다(다음 운동 › · 바꾸기 · 나중에 하기) — 남은 휴식을 옮겨 가는 시간으로 쓰고(모자라면 이동
+   * 시간만큼 늘린다), 다음 운동 이동 안내를 한다(있는 말 조각 — 운동 이름은 이미 소리가 있다). lead는 그 앞에 붙일 말.
+   */
+  function ptRestTowards(next, lead) {
+    var nextLift = state.lifts[next];
+    if (!state.rest || !nextLift) { if (lead && lead.length) coachSay(lead); return; }
+    var style = state.coach.style;
+    if (restRemaining() < E.TRANSITION_REST_SECONDS) extendRest(E.TRANSITION_REST_SECONDS - restRemaining());
+    var rest = state.rest;
+    if (!rest) return;
+    rest.next = nextLift.exercise.name;
+    rest.pre = null;
+    rest.preSaid = false;
+    rest.readySaid = false;
+    if (state.restGuide !== false && !state.coachSaid[next + ':guide']) rest.guide = { liftIndex: next, done: false };
+    if (state.restAlerts !== false) notifyWorker({ type: 'rest:start', endsAt: rest.endsAt, body: nextLift.exercise.name + particleOf(nextLift.exercise.name, '으로/로') + ' 넘어가세요.' });
+    var lines = (lead || []).concat(E.transitionLines(style, {
+      nextName: nextLift.exercise.name,
+      machineSetting: state.machineSettings[settingKeyFor(nextLift)] || null,
+      firstTime: !triedBefore(nextLift.exercise) && E.hasSetting(nextLift.exercise),
+      seconds: Math.round(restRemaining() / 15) * 15,
+    }));
+    var said = coachSay(lines);
+    rest.talkEnds = Date.now() + spokenSeconds(said) * 1000;
+  }
+
+  /** 지금 하거나 바로 다음에 할 운동인가 — 지금 차례이거나, 쉬고 나서 · 준비 중인 세트의 운동(PT가 이끄는 자리) */
+  function upcomingLift(liftIndex) {
+    if (!state.started) return false;
+    if (liftIndex === state.liftCursor) return true;
+    var ref = focusSetRef();
+    return Boolean(ref && ref.liftIndex === liftIndex);
+  }
+
+  /** PT가 세트 준비 중인 운동(세기 전) — 목록이 바뀌어 자리 번호가 밀리면 그 운동 준비를 다시 건다 */
+  function ptPreparing(pt) {
+    var ref = pt === 'count' ? focusSetRef() : null;
+    return ref ? state.lifts[ref.liftIndex] : null;
+  }
+
+  /**
+   * 고른 운동으로 바꾼다 — 오늘만(forever면 프로그램 자리도). 남은 세트 수 그대로 새 운동으로, 끝낸 세트는 원래 운동에.
+   * 혼자 할 때는 그 운동 화면이 새 운동으로, PT는 그 단계 그대로 잇는다 — 쉬는 중이면 남은 휴식을 옮겨 가는 시간으로 쓰고
+   * 다음 운동 안내를, 세트 준비 중이면 새 운동의 준비(워밍업이 필요하면 워밍업)부터. 새 운동에 아무것도 안 했으면 되돌릴 수 있다.
+   */
+  function swapLift(liftIndex, exercise, forever) {
+    var lift = state.lifts[liftIndex];
+    modal.close();
+    if (!lift || !exercise || !liftOpen(lift) || liftAt(exercise.id) >= 0 || swapBlocked()) return;
+    var pt = ptSwapPhase();
+    var upcoming = upcomingLift(liftIndex);
+    var preparing = ptPreparing(pt);
+    var oldIds = state.lifts.map(function (one) { return one.exercise.id; });
+    var snap = {
+      lifts: state.lifts.slice(), lift: lift, sets: lift.sets.slice(), extras: JSON.parse(JSON.stringify(todayExtras())),
+      cursor: state.liftCursor, order: state.liftOrder ? state.liftOrder.slice() : null, program: state.program, upcoming: upcoming,
+      said: Object.assign({}, state.coachSaid),
+      rest: state.rest ? { next: state.rest.next, pre: state.rest.pre, preSaid: state.rest.preSaid, readySaid: state.rest.readySaid, guide: state.rest.guide } : null,
+    };
+    // 몸 풀기는 그대로 둔다(첫 운동만 바뀐다). 다음에 할 운동을 바꾸면 쉬는 중의 말을 끊고, 세트 준비는 접는다(자리가 밀려도 다시 건다)
+    if (pt === 'count' || (pt === 'rest' && upcoming)) {
+      ptUnpauseQuiet();
+      ptJump();
+      if (pt === 'count') ptHalt(true);
+    }
+    // 혼자 하던 버티기 — 적지 않고 멈춘다
+    if (!ptOn() && state.counting && state.counting.liftIndex === liftIndex) stopCounting(false, true);
+    var fromId = lift.exercise.id;
+    var doneSets = lift.sets.filter(function (one) { return one.done; });
+    var record = { from: fromId, to: exercise.id, done: doneSets.length, sets: lift.sets.length - doneSets.length };
+    // 끝낸 세트를 앞으로 모은다(목록에서 뒤 세트부터 적었어도) — 원래 운동에는 끝낸 세트만 남는다
+    lift.sets = doneSets.concat(lift.sets.filter(function (one) { return !one.done; }));
+    // 원래 운동에 미리 더하거나 뺀 세트 · 미리 고친 무게는 이제 원래 운동 몫이 아니다 — 끝낸 세트 수가 정한다
+    var extras = todayExtras();
+    delete extras.sets[fromId];
+    extras.edits = extras.edits.filter(function (edit) { return edit.id !== fromId || edit.order < record.done; });
+    todaySwaps().push(record);
+    if (state.liftOrder && state.liftOrder.length) {
+      var order = state.liftOrder.filter(function (id) { return id !== exercise.id; });
+      var place = order.indexOf(fromId);
+      if (place < 0) order.push(exercise.id);
+      else if (record.done > 0) order.splice(place + 1, 0, exercise.id);
+      else order.splice(place, 1, exercise.id);
+      state.liftOrder = order;
+    }
+    var fresh = applySwapRecord(record, null);
+    if (!fresh) {
+      state.lifts = snap.lifts;
+      lift.sets = snap.sets;
+      state.todayExtras = snap.extras;
+      state.liftOrder = snap.order;
+      render();
+      return;
+    }
+    var at = state.lifts.indexOf(fresh);
+    followCoachSaid(oldIds);
+    var program = forever ? foreverProgram(lift, exercise) : null;
+    if (program) {
+      state.program = program;
+      state.nextMainCache = null;
+      record.forever = true;
+    }
+    if (state.started) {
+      if (upcoming) state.liftCursor = at;
+      else if (record.done > 0 && liftIndex < snap.cursor) state.liftCursor = snap.cursor + 1;
+    }
+    var name = exercise.name;
+    if (upcoming && pt === 'rest') ptRestTowards(at, null);
+    else if (pt === 'count') ptStartSet(upcoming || !preparing ? at : Math.max(0, state.lifts.indexOf(preparing)), -1, []);
+    else if (upcoming && state.rest) state.rest.next = name;
+    pushLog('운동 바꿈', '<b>' + lift.exercise.name + '</b> 대신 <b>' + name + '</b>' + particleOf(name, '을/를') + ' 합니다' +
+      (record.done > 0 ? ' — 한 ' + record.done + '세트는 ' + withParticleJs(lift.exercise.name, '으로/로') + ' 적어 둡니다.' : '.') +
+      (program ? ' 앞으로도 이 자리는 ' + withParticleJs(name, '으로/로') + ' 합니다.' : ''));
+    persist();
+    render();
+    ptToast(withParticleJs(name, '으로/로') + ' 바꿨습니다' + (program ? ' · 앞으로도' : ''), '되돌리기', function () {
+      undoSwap(snap, fresh);
+    }, 8000);
+  }
+
+  /** 바꾸기 되돌리기 — 새 운동에 아직 아무것도 안 했을 때만(세는 중이어도 아니다). 바꾸기 전 그대로(프로그램 자리까지) */
+  function undoSwap(snap, fresh) {
+    var started = fresh.sets.some(function (one) { return one.done; }) ||
+      Boolean(state.counting && state.lifts[state.counting.liftIndex] === fresh && state.counting.rep > 0);
+    if (started || liftAt(fresh.exercise.id) < 0 || swapBlocked()) return;
+    var pt = ptSwapPhase();
+    var preparing = ptPreparing(pt);
+    if (pt === 'count' || (pt === 'rest' && snap.upcoming)) {
+      ptUnpauseQuiet();
+      ptJump();
+      if (pt === 'count') ptHalt(true);
+    }
+    var intact = state.lifts.indexOf(fresh) >= 0 && snap.lifts.every(function (one) {
+      return one === snap.lift || state.lifts.indexOf(one) >= 0;
+    });
+    state.todayExtras = snap.extras;
+    state.liftOrder = snap.order;
+    state.program = snap.program;
+    state.nextMainCache = null;
+    if (intact) {
+      state.lifts = snap.lifts;
+      snap.lift.sets = snap.sets;
+      state.liftCursor = snap.cursor;
+      state.coachSaid = snap.said;
+    } else {
+      // 그사이 세션을 다시 짰다 — 바꾸기 전 오늘 것으로 다시 짠다
+      rebuildSession();
+      state.liftCursor = Math.max(0, Math.min(state.lifts.length - 1, liftAt(snap.lift.exercise.id) >= 0 ? liftAt(snap.lift.exercise.id) : snap.cursor));
+    }
+    var back = liftAt(snap.lift.exercise.id);
+    var other = preparing && preparing !== fresh ? state.lifts.indexOf(preparing) : -1;
+    if (pt === 'count' && other >= 0) {
+      ptStartSet(other, -1, []);
+    } else if (pt === 'count' && back >= 0) {
+      delete state.coachSaid[back + ':' + Math.max(0, state.lifts[back].sets.findIndex(function (one) { return !one.done; })) + ':before'];
+      ptStartSet(back, -1, []);
+    } else if (pt === 'rest' && snap.upcoming && back >= 0 && liftOpen(state.lifts[back])) {
+      if (state.rest && snap.rest) Object.assign(state.rest, snap.rest);
+      ptRestTowards(back, null);
+    } else if (snap.upcoming && state.rest && snap.rest) {
+      Object.assign(state.rest, snap.rest);
+    }
+    pushLog('되돌리기', '<b>' + snap.lift.exercise.name + '</b>' + particleOf(snap.lift.exercise.name, '으로/로') + ' 되돌렸습니다.');
+    persist();
+    render();
+  }
+
+  /**
+   * 나중에 하기 — 이 운동을 오늘 맨 뒤로(예전 "맨 뒤로 미루기"). 지금 하던 운동이면 다음 운동으로 넘어간다. PT는 그 단계
+   * 그대로 — 쉬는 중이면 다음 운동 안내, 세트 준비 중이면 다음 운동 준비부터.
+   */
+  function swapLater(liftIndex) {
+    var lift = state.lifts[liftIndex];
+    modal.close();
+    if (!lift || liftIndex >= state.lifts.length - 1 || swapBlocked()) return;
+    var pt = ptSwapPhase();
+    var current = upcomingLift(liftIndex);
+    var preparing = ptPreparing(pt);
+    var preparingId = preparing ? preparing.exercise.id : null;
+    var cursorId = state.lifts[state.liftCursor] ? state.lifts[state.liftCursor].exercise.id : null;
+    if (pt === 'count' || (pt === 'rest' && current)) {
+      ptUnpauseQuiet();
+      ptJump();
+      if (pt === 'count') ptHalt(true);
+    }
+    var name = lift.exercise.name;
+    var oldIds = state.lifts.map(function (one) { return one.exercise.id; });
+    moveLift(liftIndex, state.lifts.length - 1);
+    followCoachSaid(oldIds);
+    // 다른 운동을 미뤘으면 지금 운동에 그대로 있는다(moveLift는 옮긴 운동을 따라간다)
+    if (state.started && !current && cursorId && liftAt(cursorId) >= 0) state.liftCursor = liftAt(cursorId);
+    if (!current && pt === 'count' && preparingId && liftAt(preparingId) >= 0) ptStartSet(liftAt(preparingId), -1, []);
+    // 목록에 "뒤로 미룸" 꼬리표 — 오늘만
+    state.occupied[lift.exercise.id] = 'deferred';
+    if (current) {
+      var next = -1;
+      for (var i = liftIndex; i < state.lifts.length - 1; i += 1) if (liftOpen(state.lifts[i])) { next = i; break; }
+      if (next < 0) next = liftIndex;
+      state.liftCursor = next;
+      if (pt === 'rest') ptRestTowards(next, null);
+      else if (pt === 'count') ptStartSet(next, -1, []);
+      else if (state.rest) state.rest.next = state.lifts[next].exercise.name;
+    }
+    pushLog('나중에 하기', '<b>' + name + '</b>' + particleOf(name, '은/는') + ' 맨 뒤로 옮겼습니다. 기구가 비면 마지막에 합니다.');
+    persist();
+    render();
+    ptToast(withParticleJs(name, '은/는') + ' 맨 뒤로 옮겼습니다');
+  }
+
+  /** 바꿀 운동 한 줄의 오늘 처방 — "3세트 × 8~12회 · 40kg". 처음 하는 운동(무게를 짐작했다)이면 guessed */
+  function swapPreview(lift, exercise) {
+    var count = Math.max(1, lift.sets.filter(function (one) { return !one.done; }).length);
+    var at = state.lifts.indexOf(lift);
+    var row = swapLiftFor(lift, exercise, count, null, lift.sets.some(function (one) { return one.done; }) ? at + 1 : at);
+    var first = row.sets[0];
+    return {
+      text: count + '세트 × ' + repsText(row.repRange, exercise) + ' · ' + loadText(row, first.weightKg),
+      guessed: Boolean(first.estimated) && !E.isUnloaded(exercise),
+    };
+  }
+
+  /**
+   * ⋯ › 다른 운동으로 바꾸기 — 작은 창. 비슷한 운동 셋까지(첫 줄이 추천) → "앞으로도 이걸로" 한 줄 → 조용한 글자 둘
+   * ("나중에 하기" · "이 기구가 없어요"). 줄을 누르면 바로 바뀐다.
+   */
+  function openSwapSheet(liftIndex) {
+    var lift = state.lifts[liftIndex];
+    if (!lift) return;
+    if (swapBlocked()) { modal.close(); return; }
+    // PT 세트 준비 중이면 멈춰 둔다 — 고르는 동안 준비 초가 다 가서 세기 시작하면 안 된다(닫으면 "▶ 계속")
+    if (ptSwapPhase() === 'count' && state.counting) { pausePt(null); render(); }
+    var choices = swapCandidates(lift);
+    var forever = false;
+    var body = [];
+    if (choices.length === 0) {
+      body.push(el('p', { class: 'asset-note swap-none', text: '이 헬스장에서 ' + withParticleJs(lift.exercise.name, '을/를') +
+        ' 대신할 만한 비슷한 운동을 못 찾았습니다.' }));
+    } else {
+      body.push(el('div', { class: 'summary-list swap-list' }, choices.map(function (choice, i) {
+        var preview = swapPreview(lift, choice.exercise);
+        return el('button', {
+          type: 'button', class: 'menu-row swap-row with-thumb' + (i === 0 ? ' recommended' : ''),
+          'data-exercise': choice.exercise.id,
+          'aria-label': choice.exercise.name + (i === 0 ? ' (추천)' : '') + ' — ' + preview.text + (preview.guessed ? ' · 처음 — 가볍게 시작' : '') +
+            ' · 누르면 바꿉니다',
+          onclick: function () { swapLift(liftIndex, choice.exercise, forever); },
+        }, [
+          liftThumb(choice.exercise, true),
+          el('span', { class: 'plan-main' }, [
+            el('span', { class: 'name' }, [
+              el('span', { text: choice.exercise.name }),
+              i === 0 ? el('span', { class: 'swap-pick', text: '추천' }) : null,
+            ]),
+            el('span', { class: 'plan-sets', text: preview.text }),
+            preview.guessed ? el('span', { class: 'swap-guess', text: '처음 — 가볍게 시작' }) : null,
+          ]),
+          el('span', { class: 'detail', text: '›' }),
+        ]);
+      })));
+      var slot = foreverSlot(lift);
+      if (slot) {
+        var toggle = el('button', {
+          type: 'button', class: 'menu-row swap-forever', 'aria-pressed': 'false',
+          onclick: function () {
+            forever = !forever;
+            toggle.setAttribute('aria-pressed', String(forever));
+            knob.className = 'menu-switch' + (forever ? ' on' : '');
+          },
+        }, [
+          el('span', { class: 'plan-main' }, [
+            el('span', { class: 'name', text: '앞으로도 이걸로' }),
+            // 메인 자리는 과정이 바뀌어도 그 운동으로 이어 간다(기록도 그 운동 것으로) — 보조 · 작은 운동은 과정이 바뀔 때 새로 고른다
+            el('span', { class: 'plan-sets', text: slot.role === 'primary'
+              ? '켜고 고르면 메인을 그 운동으로 바꿉니다 — 다음 과정에도 이어 갑니다'
+              : '켜고 고르면 이 자리를 그 운동으로 바꿉니다 — 이번 과정이 끝날 때까지' }),
+          ]),
+        ]);
+        var knob = el('span', { class: 'menu-switch', 'aria-hidden': 'true' }, [el('i')]);
+        toggle.appendChild(knob);
+        body.push(toggle);
+      }
+    }
+    var links = [];
+    if (liftIndex < state.lifts.length - 1) {
+      links.push(el('button', { type: 'button', class: 'link-btn swap-later', text: '나중에 하기', onclick: function () { swapLater(liftIndex); } }));
+    }
+    var entry = currentGymEntry();
+    if (entry && E.equipmentBehind(lift.exercise, entry).length > 0) {
+      links.push(el('button', {
+        type: 'button', class: 'link-btn swap-nogear', text: '이 기구가 없어요',
+        onclick: function () {
+          // PT는 멈춰 두고 간다 — 기구를 끄면 오늘 목록을 다시 짜서, 세던 자리가 바뀐다
+          if (ptOn() && state.started && state.ptRun && !state.ptRun.paused) pausePt(null);
+          openMissingEquipment(lift.exercise);
+        },
+      }));
+    }
+    if (links.length) {
+      var line = [];
+      links.forEach(function (link, i) {
+        if (i > 0) line.push(el('span', { class: 'swap-dot', 'aria-hidden': 'true', text: '·' }));
+        line.push(link);
+      });
+      body.push(el('div', { class: 'swap-more' }, line));
+    }
+    openModal(lift.exercise.name, '다른 운동으로 바꾸기', body);
   }
 
   function activeGymId() {
@@ -6126,7 +6512,6 @@
     state.undo = null;
     state.autoCountedFor = null;
     state.occupied = {};
-    state.busyEquipment = [];
     state.focusHidden = false;
     state.reorderMode = false;
     state.listToolsOpen = false;
@@ -9156,49 +9541,32 @@
   }
 
   function openLiftMenu(lift) {
-    var entry = currentGymEntry() || { equipmentIds: [] };
     var options = [
       // 앱 어디서나 "동작 보기" 한 이름 — 목록에서 이름 · 그림을 눌러도, 운동 카드의 칩도 같은 창
       { label: '동작 보기', hint: '자세 요령 · 흔한 실수 · 쓰는 근육', run: function () { openDemo(lift.exercise); } },
-      // 이름은 운동 화면 ⋯(openStageMenu)과 같게 — 같은 일을 두 이름으로 부르지 않는다
-      { label: '기구에 사람이 있어요', hint: '순서 바꾸기 · 다른 운동 · 기다리기 중에서 고릅니다', run: function () { openOccupancy(lift.exercise); } },
-      // 세트 줄의 "+ 세트" · 판정 칸의 "한 세트 추가"와 같은 이름
-      { label: '+ 세트', hint: '마지막 세트와 같은 무게 · 횟수로 — 오늘만', run: function () { addSet(lift); } },
     ];
     // 운동 화면의 지금 종목은 카드에 "▶ 동작 보기"가 이미 있다 — 한 화면에 같은 문이 둘이면 뭐가 다른지 찾게 된다
     if (state.started && state.lifts[state.liftCursor] === lift) options.shift();
-    // 집(홈짐)에는 기다릴 사람도, 비기를 기다릴 기구도 없다
-    var atHome = isHomeGym(currentGymEntry());
-    if (atHome) options = options.filter(function (option) { return option.label !== '기구에 사람이 있어요'; });
+    var at = state.lifts.indexOf(lift);
+    // 이름은 운동 화면 ⋯(openStageMenu)과 같게 — 같은 일을 두 이름으로 부르지 않는다. 미루기 · 기구 없음도 이 창 안에
+    if (liftOpen(lift) && at >= 0) {
+      options.push({ label: '다른 운동으로 바꾸기', hint: swapMenuHint(), cls: 'swap-open', run: function () { openSwapSheet(at); } });
+    }
+    // 세트 줄의 "+ 세트" · 판정 칸의 "한 세트 추가"와 같은 이름
+    options.push({ label: '+ 세트', hint: '마지막 세트와 같은 무게 · 횟수로 — 오늘만', run: function () { addSet(lift); } });
     if (!lift.sets.some(function (set) { return set.done; }) && !isHold(lift.exercise)) {
       options.push({ label: '+ 워밍업', hint: '첫 세트 전에 가볍게 한 번 더 — 오늘만', run: function () { addWarmup(lift); } });
     }
-    // 무게를 싣는 종목만 — 파운드 표기 기계 앞에서. 세트 줄에 있던 작은 "kg ×" 버튼이 여기로 왔다
-    if (!E.isUnloaded(lift.exercise) || lift.sets.some(function (set) { return set.weightKg > 0; })) {
-      options.push({
-        label: '단위 바꾸기 (kg / lb)',
-        hint: inPounds(lift.exercise.id) ? '지금 lb(파운드)로 보는 중 — kg으로 바꿉니다' : '지금 kg으로 보는 중 — 파운드 표기 기계면 lb로 바꿉니다',
-        run: function () { modal.close(); switchUnit(lift); },
-      });
-    }
     /*
-     * 순서를 바꾸고 싶은 이유는 대개 둘이다 — "이거 먼저 하고 싶다", "이건
-     * 나중에". ↑↓를 다섯 번 누르게 하지 않고 한 번에 보낸다.
+     * 시작하기 전에 순서를 정하는 것은 다른 일이다 — "이거 먼저 하고 싶다"는 여기서 한 번에. 나중에 하고 싶으면
+     * "다른 운동으로 바꾸기" 창 아래 "나중에 하기".
      */
-    var at = state.lifts.indexOf(lift);
     var front = state.started ? Math.min(state.liftCursor, state.lifts.length - 1) : 0;
     if (at > front) {
       options.push({
         label: state.started ? '이것부터 하기' : '맨 앞으로',
         hint: state.started ? '지금 하던 운동 앞에 끼웁니다' : '오늘 첫 운동으로 옮깁니다',
         run: function () { modal.close(); moveLift(at, front); render(); },
-      });
-    }
-    if (!atHome && at >= 0 && at < state.lifts.length - 1) {
-      options.push({
-        label: '맨 뒤로 미루기',
-        hint: '기구가 비면 마지막에 합니다',
-        run: function () { modal.close(); moveLift(at, state.lifts.length - 1); render(); },
       });
     }
     if (isExtraLift(lift.exercise.id, lift)) {
@@ -9208,24 +9576,9 @@
         run: function () { modal.close(); removeExtraLift(extraIdFor(lift)); },
       });
     }
-    // 버티는 종목(플랭크)은 초 — 반복 수 칸을 열지 않는다
-    if (!isHold(lift.exercise)) options.push({
-      label: '횟수 범위 바꾸기',
-      hint: (state.repOverrides[lift.exercise.id] ? '직접 정함 · ' : '') + E.repLabel(lift.repRange) +
-        ' — 평소 하시는 횟수로',
-      run: function () { openRepOverride(lift.exercise); },
-    });
-    options.push({
-      label: '쉬는 시간 바꾸기',
-      hint: restOverrideHint(lift),
-      run: function () { openRestSettings(lift.exercise.id); },
-    });
-    if (E.equipmentBehind(lift.exercise, entry).length > 0) {
-      options.push({
-        label: '이 기구가 없어요',
-        hint: '그 기구를 쓰는 운동이 한 번에 정리됩니다',
-        run: function () { openMissingEquipment(lift.exercise); },
-      });
+    var settings = liftSettingRows(lift);
+    if (settings.length) {
+      options.push({ label: '이 운동 설정', hint: liftSettingsHint(lift, settings), cls: 'lift-settings-open', run: function () { openLiftSettings(lift); } });
     }
     options.push({
       label: '이 운동 빼기',
@@ -9233,20 +9586,7 @@
       run: function () { openExclude(lift.exercise); },
     });
 
-    openModal(lift.exercise.name, liftSummaryLine(lift), [
-      el('div', { class: 'summary-list' }, options.map(function (option) {
-        return el('button', {
-          type: 'button', class: 'menu-row',
-          onclick: option.run,
-        }, [
-          el('span', { class: 'plan-main' }, [
-            el('span', { class: 'name', text: option.label }),
-            el('span', { class: 'plan-sets', text: option.hint }),
-          ]),
-          el('span', { class: 'detail', text: '›' }),
-        ]);
-      })),
-    ]);
+    openModal(lift.exercise.name, liftSummaryLine(lift), [menuList(options)]);
   }
 
   /* ── 종목 빼기 ─────────────────────────────────── */
@@ -10610,7 +10950,7 @@
     box.appendChild(el('div', { class: 'list-label setting-name', text: '음악과 같이 듣기' }));
     box.appendChild(el('p', { class: 'hint-line music-note', text: typeof RestSound !== 'undefined' && RestSound.backgroundMixes && RestSound.backgroundMixes()
       ? '듣던 음악과 코치 목소리가 같이 나옵니다 — 화면을 꺼도 그렇습니다.'
-      : '아이폰은 옆 버튼으로 화면을 잠그면 음악이 멈춥니다 — 웹 앱이 바꿀 수 없는 아이폰의 규칙입니다. 그래서 PT 동안은 화면을 켜 둡니다(PT 화면 ⋯ › 화면 켜 두기). 화면이 켜져 있으면 음악과 코치 목소리가 같이 나옵니다(코치가 말할 때 음악이 잠깐 작아질 수 있습니다). 주머니에 넣을 때는 ⋯ › 주머니 모드(까만 화면)를 쓰세요.' }));
+      : '아이폰은 옆 버튼으로 화면을 잠그면 음악이 멈춥니다 — 웹 앱이 바꿀 수 없는 아이폰의 규칙입니다. 그래서 PT 동안은 화면을 켜 둡니다(PT 화면 ⋯ › PT 설정 › 화면 켜 두기). 화면이 켜져 있으면 음악과 코치 목소리가 같이 나옵니다(코치가 말할 때 음악이 잠깐 작아질 수 있습니다). 주머니에 넣을 때는 ⋯ › 주머니 모드(까만 화면)를 쓰세요.' }));
     return box;
   }
 
@@ -11798,7 +12138,7 @@
       ]),
       el('button', {
         type: 'button', class: 'demo-open lift-more stage-more', text: '⋯',
-        'aria-label': '더 보기 — 기구 · 빼기 · 쉬는 시간 · 운동 끝내기',
+        'aria-label': '더 보기 — 다른 운동으로 바꾸기 · 아픈 데 · 빼기 · 이 운동 설정 · 운동 끝내기',
         onclick: function () { openStageMenu(lift, liftIndex, cursor); },
       }),
     ]));
@@ -12043,30 +12383,11 @@
 
   /** 운동 화면의 ⋯ — 세트 하는 동안 늘 보일 필요는 없는 것 전부. 운동 끝내기 · PT 코치 켜기도 여기에. */
   function openStageMenu(lift, liftIndex, cursor) {
-    var entry = currentGymEntry() || { equipmentIds: [] };
-    var atHome = isHomeGym(currentGymEntry());
     var options = [];
-    var add = function (label, hint, run) { options.push({ label: label, hint: hint, run: run }); };
-    if (!atHome) add('기구에 사람이 있어요', '순서 바꾸기 · 다른 운동 · 기다리기 중에서 고릅니다', function () { openOccupancy(lift.exercise); });
-    if (E.equipmentBehind(lift.exercise, entry).length > 0) {
-      add('이 기구가 없어요', '그 기구를 쓰는 운동이 한 번에 정리됩니다', function () { openMissingEquipment(lift.exercise); });
-    }
-    add('이 운동 빼기', '오늘만 빼거나, 이유에 맞게 앞으로도 뺍니다', function () { openExclude(lift.exercise); });
-    if (isExtraLift(lift.exercise.id, lift)) {
-      add('오늘 목록에서 빼기', '따로 끼워 넣은 운동입니다', function () { modal.close(); removeExtraLift(extraIdFor(lift)); });
-    }
-    if (!atHome && liftIndex < state.lifts.length - 1) {
-      add('맨 뒤로 미루기', '기구가 비면 마지막에 합니다', function () { modal.close(); moveLift(liftIndex, state.lifts.length - 1); render(); });
-    }
-    if (!isHold(lift.exercise)) {
-      add('횟수 범위 바꾸기', (state.repOverrides[lift.exercise.id] ? '직접 정함 · ' : '') + E.repLabel(lift.repRange) + ' — 평소 하시는 횟수로',
-        function () { openRepOverride(lift.exercise); });
-    }
-    add('쉬는 시간 바꾸기', restOverrideHint(lift), function () { openRestSettings(lift.exercise.id); });
-    if (!E.isUnloaded(lift.exercise) || lift.sets.some(function (one) { return one.weightKg > 0; })) {
-      add('단위 바꾸기 (kg / lb)', inPounds(lift.exercise.id) ? '지금 lb(파운드)로 봅니다 — kg으로 바꿉니다' : '지금 kg으로 봅니다 — 파운드 표기 기계면 lb로',
-        function () { modal.close(); switchUnit(lift); });
-    }
+    var add = function (label, hint, run, cls) { options.push({ label: label, hint: hint, run: run, cls: cls }); };
+    // 고를 것은 여섯 줄까지 — "선택할 게 너무 많아. 축소해." 기구에 사람이 있어요 · 이 기구가 없어요 · 맨 뒤로 미루기는
+    // "다른 운동으로 바꾸기" 창 하나에, 횟수 범위 · 쉬는 시간 · kg/lb는 "이 운동 설정" 창 하나에 모였다.
+    if (liftOpen(lift)) add('다른 운동으로 바꾸기', swapMenuHint(), function () { openSwapSheet(liftIndex); }, 'swap-open');
     if (cursor >= 0) {
       add('아픈 데가 있어요', '이 운동 남은 세트를 빼고 어디가 아픈지 묻습니다', function () {
         modal.close();
@@ -12074,22 +12395,85 @@
         else finishByFeel(liftIndex, cursor, 'hurt');
       });
     }
+    // 따로 끼운 운동은 "오늘 목록에서 빼기"가 곧 빼기다
+    if (isExtraLift(lift.exercise.id, lift)) {
+      add('오늘 목록에서 빼기', '따로 끼워 넣은 운동입니다', function () { modal.close(); removeExtraLift(extraIdFor(lift)); });
+    } else {
+      add('이 운동 빼기', '오늘만 빼거나, 이유에 맞게 앞으로도 뺍니다', function () { openExclude(lift.exercise); });
+    }
+    var settings = liftSettingRows(lift);
+    if (settings.length) add('이 운동 설정', liftSettingsHint(lift, settings), function () { openLiftSettings(lift); }, 'lift-settings-open');
     if (!(state.ptRun && state.ptRun.cooled && state.ptRun.day === state.todayDate)) {
       add('PT 코치 켜기', '남은 운동을 코치가 세어 주고 이끕니다', function () { modal.close(); togglePtNow(); });
     }
     add('운동 끝내기', '바로 끝나지 않고 오늘 요약이 먼저 뜹니다', function () { modal.close(); endWorkout(); });
 
-    openModal(lift.exercise.name, '운동한 시간 ' + elapsedText(), [
-      el('div', { class: 'summary-list stage-menu' }, options.map(function (option) {
-        return el('button', { type: 'button', class: 'menu-row', onclick: option.run }, [
-          el('span', { class: 'plan-main' }, [
-            el('span', { class: 'name', text: option.label }),
-            el('span', { class: 'plan-sets', text: option.hint }),
-          ]),
-          el('span', { class: 'detail', text: '›' }),
-        ]);
-      })),
-    ]);
+    openModal(lift.exercise.name, '운동한 시간 ' + elapsedText(), [menuList(options, 'stage-menu')]);
+  }
+
+  /** ⋯의 "다른 운동으로 바꾸기" 둘째 줄 — 집에는 기다릴 사람이 없다 */
+  function swapMenuHint() {
+    return isHomeGym(currentGymEntry()) ? '기구가 없거나 하기 싫을 때' : '기구에 사람이 있거나 없을 때, 하기 싫을 때';
+  }
+
+  /** 메뉴 줄 목록 — 이름 · 둘째 줄 · ›(켜고 끄는 줄은 스위치). option.cls는 줄에 붙는 이름표 */
+  function menuList(options, cls) {
+    return el('div', { class: 'summary-list' + (cls ? ' ' + cls : '') }, options.map(function (option) {
+      var toggle = typeof option.toggle === 'boolean';
+      return el('button', {
+        type: 'button', class: 'menu-row' + (option.cls ? ' ' + option.cls : ''), disabled: option.run ? null : '', onclick: option.run,
+        'aria-pressed': toggle ? String(option.toggle) : null,
+      }, [
+        el('span', { class: 'plan-main' }, [
+          el('span', { class: 'name', text: option.label }),
+          option.hint ? el('span', { class: 'plan-sets', text: option.hint }) : null,
+        ]),
+        toggle ? el('span', { class: 'menu-switch' + (option.toggle ? ' on' : ''), 'aria-hidden': 'true' }, [el('i')])
+          : el('span', { class: 'detail', text: option.run ? '›' : '' }),
+      ]);
+    }));
+  }
+
+  /**
+   * "이 운동 설정" 창의 줄 — 해당하는 것만: 횟수 범위(버티는 종목은 초라 아니다) · 쉬는 시간 · kg / lb(무게를 싣는 종목만).
+   * 하나도 없으면 ⋯에 "이 운동 설정"을 두지 않는다.
+   */
+  function liftSettingRows(lift) {
+    var rows = [];
+    var id = lift.exercise.id;
+    if (!isHold(lift.exercise)) {
+      rows.push({
+        label: '횟수 범위', cls: 'ls-reps',
+        hint: (state.repOverrides[id] ? '직접 정함 · ' : '') + E.repLabel(lift.repRange) + ' — 평소 하시는 횟수로',
+        run: function () { openRepOverride(lift.exercise); },
+      });
+    }
+    rows.push({ label: '쉬는 시간', cls: 'ls-rest', hint: restOverrideHint(lift), run: function () { openRestSettings(id); } });
+    // 무게를 싣는 종목만 — 파운드 표기 기계 앞에서. 바꾸면 알리고 5초 동안 되돌릴 수 있다
+    if (!E.isUnloaded(lift.exercise) || lift.sets.some(function (one) { return one.weightKg > 0; })) {
+      rows.push({
+        label: '단위 (kg / lb)', cls: 'ls-unit',
+        hint: inPounds(id) ? '지금 lb(파운드)로 봅니다 — kg으로 바꿉니다' : '지금 kg으로 봅니다 — 파운드 표기 기계면 lb로',
+        run: function () { modal.close(); switchUnit(lift); },
+      });
+    }
+    return rows;
+  }
+
+  /** ⋯ 줄의 한 줄 요약 — "8~12회 · 쉬는 시간 2분 · kg" */
+  function liftSettingsHint(lift, rows) {
+    return rows.map(function (row) {
+      if (row.cls === 'ls-reps') return E.repLabel(lift.repRange);
+      if (row.cls === 'ls-rest') {
+        return '쉬는 시간 ' + E.formatDurationKo(E.restFor(restInput(lift, lift.sets[0] ? lift.sets[0].reps : 10, false)).seconds);
+      }
+      return inPounds(lift.exercise.id) ? 'lb' : 'kg';
+    }).join(' · ');
+  }
+
+  /** ⋯ › 이 운동 설정 — 횟수 범위 · 쉬는 시간 · kg / lb를 한 창에 */
+  function openLiftSettings(lift) {
+    openModal(lift.exercise.name, '이 운동 설정', [menuList(liftSettingRows(lift), 'lift-settings')]);
   }
 
   function renderActiveLift() {
@@ -12350,7 +12734,7 @@
           'aria-label': (order + 1) + '세트 무게 (' + unit + ')',
           onfocus: function (event) { event.target.select(); },
           onchange: function (event) { editSetInline(liftIndex, order, 'weight', event.target.value); },
-        // 단위(kg · lb)는 여기서 바꾸지 않는다 — 숫자 칸 사이의 작은 글자를 스치면 종목 전체가 소리 없이 바뀌었다. ⋯ › 단위 바꾸기
+        // 단위(kg · lb)는 여기서 바꾸지 않는다 — 숫자 칸 사이의 작은 글자를 스치면 종목 전체가 소리 없이 바뀌었다. ⋯ › 이 운동 설정 › 단위
         }), el('span', { class: 'set-unit', text: unit + ' ×' }));
       } else {
         fields.push(el('span', { class: 'set-unit', text: unloadedWord(lift.exercise) + ' ×' }));
@@ -13846,6 +14230,8 @@
       view.more.push(el('p', { class: 'focus-next', text: nextUpLine(ref.liftIndex, ref.setIndex) }));
       view.more.push(focusSetChips(ref.liftIndex, rep === 0));
       menu.hurt = function () { ptHurt(ref.liftIndex, ref.setIndex); };
+      // 다른 운동으로 바꾸기 — 세기 전(준비)에만. 세는 중에는 없다
+      if (!(rep > 0)) menu.swap = function () { openSwapSheet(ref.liftIndex); };
       if (paused && rep > 0) {
         // 멈춘 채로 끝낸다 — 멈춘 개수까지 적는다(세던 중에 "세트 완료"를 누른 것과 같다)
         menu.finish = {
@@ -13900,7 +14286,8 @@
       if (restLift >= 0) view.more.push(focusSetChips(restLift, true));
       menu.title = nextLift ? nextLift.exercise.name : menu.title;
       menu.hurt = ref ? function () { hurtWhileResting(ref.liftIndex, ref.setIndex); } : null;
-      menu.shorter = true;
+      // 쉬는 동안 — 쉬고 나서 할 운동을 바꾼다(남은 휴식은 옮겨 가는 시간으로)
+      menu.swap = ref ? function () { openSwapSheet(ref.liftIndex); } : null;
       view.go = paused ? resume : {
         text: !ref ? '휴식 끝내기' : switching ? '다음 운동 시작' : '다음 세트 시작', cls: 'rest-now',
         // 하던 말(방금 운동 이야기 · 이동 안내 · 쉬는 동안 한마디)을 끊고 넘어간다 — 새 세트 말이 그 뒤로 밀리지 않게
@@ -13940,6 +14327,8 @@
       view.more.push(el('p', { class: 'focus-next', text: nextMove ? '다음 · ' + nextMove.name : '다음 · ' + (lift ? lift.exercise.name : '운동 시작') }));
       menu.title = '몸 풀기';
       menu.skipPrep = function () { ptUnpauseQuiet(); endPrep(false); };
+      // 몸 풀기 중 — 첫 운동을 바꾼다
+      if (ref) menu.swap = function () { openSwapSheet(ref.liftIndex); };
       view.go = paused ? resume : {
         text: waitingPrep ? '지금 시작' : lastMove ? '운동 시작' : '다음 동작', cls: 'prep-next',
         run: function () { ptUnpauseQuiet(); ptJump(); prepStep(prep, prep.index + 1); },
@@ -14052,7 +14441,7 @@
       ]),
       el('button', {
         type: 'button', class: 'demo-open lift-more stage-more focus-menu', text: '⋯',
-        'aria-label': '더 보기 — PT 끄기 · 빠르기 · 주머니 모드 · 운동 끝내기',
+        'aria-label': '더 보기 — 다른 운동으로 바꾸기 · 주머니 모드 · PT 설정 · PT 끄기 · 운동 끝내기',
         onclick: function () { openFocusMenu(menu); },
       }),
     ]));
@@ -14145,59 +14534,50 @@
 
   /**
    * PT 화면의 ⋯ — 세트 하는 동안 늘 보일 필요는 없는 것 전부. 창 제목 아래에 운동한 시간.
-   * o.dropWarm · o.skipWarm · o.skipPrep · o.shorter · o.hurt · o.finish는 그 단계에서만.
+   * o.swap(쉬는 중 · 몸 풀기 · 세트 준비) · o.dropWarm · o.skipWarm · o.skipPrep · o.hurt · o.finish는 그 단계에서만.
+   * 휴식 줄이기는 없다 — 화면의 채운 버튼(다음 세트 시작)이 휴식을 바로 끝낸다. 늘리기는 휴식 숫자 옆 +30초.
    * 세트 고치기는 여기 없다 — 화면의 "1세트 / 3세트"(워밍업 중에는 "워밍업 1/2")를 누르면 열린다(focusSetsHead).
    * 메인 화면에서 고치면 다 고쳐지는데 같은 것을 ⋯에 또 둘 까닭이 없다.
    */
   function openFocusMenu(o) {
     var options = [];
-    var add = function (label, hint, run) { options.push({ label: label, hint: hint, run: run }); };
-    var lift = o.lift;
-    add('PT 끄기', '혼자 모드로 이어 갑니다 — 5초 안에 되돌릴 수 있습니다', function () { modal.close(); togglePtNow(); });
-    // 버티는 종목(플랭크)은 개수를 세지 않는다 — 빠르기를 바꿔도 아무 일이 없다
-    if (lift && o.phase !== 'prep' && !(typeof E.isTimed === 'function' && E.isTimed(lift.exercise))) {
-      add('빠르기 · ' + rateLabel(rateFor(lift.exercise)), '코치가 말하고 세는 빠르기 — 이 운동에만 저장합니다', function () { openPtRate(lift.exercise); });
-    }
-    add('주머니 모드', '화면을 켜 둔 채 까맣게 — 음악과 코치 소리가 같이 나옵니다', function () { modal.close(); enterPocket(); });
-    // 화면 켜 두기 — 이 폰에만 저장. 아이폰은 기본 켜짐(옆 버튼으로 잠그면 음악이 멈춘다)
-    var awake = keepAwakeOn();
-    options.push({
-      label: '화면 켜 두기 (음악 안 끊김)', toggle: awake, cls: 'keep-awake-row',
-      hint: awake ? '켜짐 — PT 동안 화면이 저절로 꺼지지 않습니다' : '꺼짐 — 쉬는 시간에만 화면을 켜 둡니다',
-      run: function () { setKeepAwake(!awake); openFocusMenu(o); },
-    });
+    var add = function (label, hint, run, cls) { options.push({ label: label, hint: hint, run: run, cls: cls }); };
+    // 혼자 운동 ⋯과 같은 생각 — 여섯 줄 안팎. 빠르기 · 화면 켜 두기는 "PT 설정" 한 창에, 그 단계에만 있는 것은 그 단계에만
+    if (o.swap) add('다른 운동으로 바꾸기', swapMenuHint(), function () { o.swap(); }, 'swap-open');
     if (o.finish) add('세트 완료', o.finish.hint, function () { modal.close(); o.finish.run(); });
     if (o.dropWarm) add('워밍업 빼기', '남은 워밍업을 오늘 목록에서 빼고 바로 본세트로 갑니다', function () { modal.close(); o.dropWarm(); });
     if (o.skipWarm) add('워밍업 건너뛰기', '워밍업은 목록에 두고 바로 본세트로 갑니다', function () { modal.close(); o.skipWarm(); });
     if (o.skipPrep) add('몸 풀기 건너뛰기', '바로 첫 운동으로 갑니다', function () { modal.close(); o.skipPrep(); });
-    if (o.shorter) add('휴식 30초 줄이기', '남은 쉬는 시간에서 30초를 뺍니다', function () { modal.close(); extendRest(-30); });
     if (o.hurt) add('아픈 데가 있어요', '이 운동 남은 세트를 빼고 어디가 아픈지 묻습니다', function () { modal.close(); o.hurt(); });
+    add('주머니 모드', '화면을 켜 둔 채 까맣게 — 음악과 코치 소리가 같이 나옵니다', function () { modal.close(); enterPocket(); });
+    add('PT 설정', ptSettingsHint(o), function () { openPtSettings(o); }, 'pt-settings-open');
+    add('PT 끄기', '혼자 모드로 이어 갑니다 — 5초 안에 되돌릴 수 있습니다', function () { modal.close(); togglePtNow(); });
     add('운동 끝내기', '바로 끝나지 않고 오늘 요약이 먼저 뜹니다', function () { modal.close(); endWorkout(); });
 
-    openModal(o.title, '운동한 시간 ' + elapsedText(), [
-      el('div', { class: 'summary-list stage-menu focus-menu-list' }, options.map(function (option) {
-        var toggle = typeof option.toggle === 'boolean';
-        return el('button', {
-          type: 'button', class: 'menu-row' + (option.cls ? ' ' + option.cls : ''), disabled: option.run ? null : '', onclick: option.run,
-          'aria-pressed': toggle ? String(option.toggle) : null,
-        }, [
-          el('span', { class: 'plan-main' }, [
-            el('span', { class: 'name', text: option.label }),
-            el('span', { class: 'plan-sets', text: option.hint }),
-          ]),
-          toggle ? el('span', { class: 'menu-switch' + (option.toggle ? ' on' : ''), 'aria-hidden': 'true' }, [el('i')])
-            : el('span', { class: 'detail', text: option.run ? '›' : '' }),
-        ]);
-      })),
-    ]);
+    openModal(o.title, '운동한 시간 ' + elapsedText(), [menuList(options, 'stage-menu focus-menu-list')]);
   }
 
-  /** ⋯ › 빠르기 — 다섯 칸. 고르면 닫히고, 세는 중이면 그 자리에서 새 박자로 센다. */
-  function openPtRate(exercise) {
-    var now = rateFor(exercise);
-    openModal('PT 빠르기', exercise.name, [
-      el('div', { class: 'pt-rate' }, [
-        el('span', { class: 'pt-rate-label', text: '말과 세는 박자가 같이 바뀝니다 · 이 운동에만 저장' }),
+  /** PT 설정에 빠르기가 있는가 — 운동이 정해졌고(몸 풀기 전이 아니고) 개수를 세는 운동(버티는 종목은 아니다)일 때 */
+  function ptRated(o) {
+    return Boolean(o.lift && o.phase !== 'prep' && !isHold(o.lift.exercise));
+  }
+
+  /** ⋯의 "PT 설정" 둘째 줄 — "빠르기 보통 · 화면 켜 두기 켜짐" */
+  function ptSettingsHint(o) {
+    return (ptRated(o) ? '빠르기 ' + rateLabel(rateFor(o.lift.exercise)) + ' · ' : '') + '화면 켜 두기 ' + (keepAwakeOn() ? '켜짐' : '꺼짐');
+  }
+
+  /**
+   * ⋯ › PT 설정 — 빠르기(다섯 칸 · 이 운동에만 저장, 고르면 닫히고 세는 중이면 그 자리에서 새 박자로) ·
+   * 화면 켜 두기(이 폰에만 저장, 아이폰은 기본 켜짐 — 옆 버튼으로 잠그면 음악이 멈춘다).
+   */
+  function openPtSettings(o) {
+    var body = [];
+    if (ptRated(o)) {
+      var exercise = o.lift.exercise;
+      var now = rateFor(exercise);
+      body.push(el('div', { class: 'pt-rate' }, [
+        el('span', { class: 'pt-rate-label', text: '빠르기 — 말과 세는 박자가 같이 바뀝니다 · 이 운동에만 저장' }),
         segmented(VOICE_RATES.map(function (value) {
           return {
             label: rateLabel(value),
@@ -14205,9 +14585,17 @@
             onSelect: function () { modal.close(); setPtRate(exercise, value); },
           };
         })),
-      ]),
-    ]);
+      ]));
+    }
+    var awake = keepAwakeOn();
+    body.push(menuList([{
+      label: '화면 켜 두기 (음악 안 끊김)', toggle: awake, cls: 'keep-awake-row',
+      hint: awake ? '켜짐 — PT 동안 화면이 저절로 꺼지지 않습니다' : '꺼짐 — 쉬는 시간에만 화면을 켜 둡니다',
+      run: function () { setKeepAwake(!awake); openPtSettings(o); },
+    }], 'pt-settings'));
+    openModal('PT 설정', o.lift ? o.lift.exercise.name : null, body);
   }
+
 
   /** 자세히 안의 세트 칸 — "1세트 ✓ 60kg × 8회". 고칠 수 있는 때 누르면 그 세트가 골라진 채로 세트 고치기. */
   function focusSetChips(liftIndex, canEdit) {
@@ -15809,12 +16197,12 @@
     }));
 
     /*
-     * 사람 있어요 · 기구 없어요 · 휴식 · 반복 수는 "⋯" 하나에 — 세트 하는 동안 늘 보일 필요는 없다.
+     * 다른 운동으로 바꾸기 · 이 운동 설정(반복 · 휴식 · 단위) · 빼기는 "⋯" 하나에 — 세트 하는 동안 늘 보일 필요는 없다.
      * 오늘 목록의 ⋯와 같은 메뉴다.
      */
     nameRow.appendChild(el('button', {
       type: 'button', class: 'demo-open lift-more', text: '⋯',
-      'aria-label': lift.exercise.name + ' — 기구에 사람이 있어요 · 기구가 없어요 · 쉬는 시간 · 빼기',
+      'aria-label': lift.exercise.name + ' — 다른 운동으로 바꾸기 · 이 운동 설정 · 빼기',
       onclick: function () { openLiftMenu(lift); },
     }));
 

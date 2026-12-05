@@ -3,7 +3,7 @@
 //     'auto'로 남아 있으면 그 상태로 나는 코치 목소리가 아이폰의 음악을 멈출 수 있다.
 //   · <audio>(음악을 멈추는 길)는 화면이 꺼진 동안에만 튼다.
 //   · 아이폰은 PT 내내 화면을 켜 둔다(wake lock) — 저절로 잠기지 않으니 음악과 코치가 같이 나온다.
-//     ⋯ › "화면 켜 두기 (음악 안 끊김)"로 끄고 켤 수 있고(이 폰에 저장), 10분 넘게 멈춰 두면 놓는다.
+//     ⋯ › PT 설정 › "화면 켜 두기 (음악 안 끊김)"로 끄고 켤 수 있고(이 폰에 저장), 10분 넘게 멈춰 두면 놓는다.
 import { begin, check, choosePt, onboard, ptGo, ptPause, restGuideOff, runUntil, setVisible, skipPrep, skipWarm } from './lib.mjs';
 
 const IPHONE = () => {
@@ -110,9 +110,11 @@ export default async function ({ page, url, shot }) {
   await page.evaluate(() => window.RestSound.start(30, '시험'));
   check(await loudVisible(page) === 0, '화면이 켜진 채 소리 나는 <audio>를 틀었습니다 — 아이폰이 음악을 멈춥니다');
 
-  // ⋯ › 화면 켜 두기 — 아이폰은 기본 켜짐. 끄면 (쉬는 중이 아니면) 놓고, 켜면 다시 잡는다
+  // ⋯ › PT 설정 › 화면 켜 두기 — 아이폰은 기본 켜짐. 끄면 (쉬는 중이 아니면) 놓고, 켜면 다시 잡는다
   await toCount(page);
   await page.locator('#focus .focus-menu').click();
+  check((await page.locator('dialog .menu-row', { hasText: 'PT 설정' }).textContent()).includes('화면 켜 두기 켜짐'), 'PT 설정 줄에 화면 켜 두기 켜짐이 없습니다');
+  await page.locator('dialog .menu-row', { hasText: 'PT 설정' }).click();
   const row = page.locator('dialog .keep-awake-row');
   check(await row.getAttribute('aria-pressed') === 'true', '아이폰인데 화면 켜 두기가 꺼져 있습니다');
   check((await row.textContent()).includes('화면 켜 두기 (음악 안 끊김)'), '메뉴 글자: ' + await row.textContent());

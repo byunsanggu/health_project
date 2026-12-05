@@ -1,6 +1,6 @@
 // 처음 온 초보의 첫날(360×740 폰) — 맨 위 주차 칩 · "처음이세요?" · 헬스장 등록 안내 없이 첫 종목이 첫 화면에 보인다.
 //   운동 시작은 "오늘 몸 어때요?" 하나(누르면 바로 시작). 운동 화면은 지금 세트 줄이 가려지지 않고, 안내는 한 줄("두 개쯤 더 할 수 있을 때 멈추세요 (6~10회)"),
-//   숫자 칸은 48px 이상, kg/lb는 ⋯ › 단위 바꾸기(알림 + 되돌리기).
+//   숫자 칸은 48px 이상, kg/lb는 ⋯ › 이 운동 설정 › 단위(알림 + 되돌리기).
 //   기록이 없으면 횟수 칸은 범위 가운데로 채운다. 좁은 폰에서도 ✕가 "회"와 겹치지 않는다.
 //   끝내기 창은 늘 왼쪽 "계속 운동" · 오른쪽 "오늘 마치기". 첫날 요약에는
 //   PR · 1회 최대 · 부족이 없다. 혼자 한 날은 마무리 스트레칭을 고를 수 있고, 그림과 초를 센다.
@@ -52,10 +52,11 @@ export default async function ({ page, url, shot }) {
   check(tiles.length === 2 && tiles.every((h) => h >= 64), '큰 숫자 칸이 작습니다: ' + JSON.stringify(tiles));
   const steps = await page.evaluate(() => [...document.querySelectorAll('.stage-tile .pt-num-step')].map((n) => Math.min(n.getBoundingClientRect().width, n.getBoundingClientRect().height)));
   check(steps.length === 4 && steps.every((s) => s >= 48), '− / +가 작습니다: ' + JSON.stringify(steps));
-  // kg / lb는 ⋯ 메뉴에 — 바꾸면 알리고 되돌릴 수 있다
+  // kg / lb는 ⋯ › 이 운동 설정에 — 바꾸면 알리고 되돌릴 수 있다
   await page.locator('.lift-more').click();
   check(await page.locator('dialog .menu-row', { hasText: '동작 보기' }).count() === 0, '운동 화면 ⋯에 동작 보기가 또 있습니다');
-  await page.locator('dialog .menu-row', { hasText: '단위 바꾸기 (kg / lb)' }).click();
+  await page.locator('dialog .menu-row', { hasText: '이 운동 설정' }).click();
+  await page.locator('dialog .menu-row', { hasText: '단위 (kg / lb)' }).click();
   check((await page.locator('#pt-toast').textContent()).includes('lb'), '단위를 바꿔도 알리지 않습니다');
   check((await page.locator('.stage-in-weight').getAttribute('aria-label')).includes('lb'), '단위가 lb로 안 바뀌었습니다');
   await page.locator('#pt-toast .undo-btn').click();

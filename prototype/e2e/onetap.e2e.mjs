@@ -57,8 +57,9 @@ export default async function ({ page, url, shot }) {
   check(Boolean(phase), 'PT가 시작하지 않았습니다');
   check(await page.evaluate(() => window.__said.length) > 0, '코치가 말을 꺼내지 않았습니다');
   await shot('2-started');
-  // 안드로이드(화면을 꺼도 음악과 같이 나오는 폰)는 화면 켜 두기가 기본 꺼짐
+  // 안드로이드(화면을 꺼도 음악과 같이 나오는 폰)는 화면 켜 두기가 기본 꺼짐 — ⋯ › PT 설정
   await page.locator('#focus .focus-menu').click();
+  await page.locator('dialog .menu-row', { hasText: 'PT 설정' }).click();
   check(await page.locator('dialog .keep-awake-row').getAttribute('aria-pressed') === 'false', '아이폰이 아닌데 화면 켜 두기가 켜져 있습니다');
   await page.locator('dialog .modal-close').click();
 

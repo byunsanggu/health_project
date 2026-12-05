@@ -70,9 +70,10 @@ export default async function ({ page, url, shot }) {
   await page.locator('.order-done .finish', { hasText: '이 순서로 하기' }).click();
   check(await page.locator('.plan-row.reordering').count() === 0, '순서 바꾸기가 안 닫힙니다');
 
-  // ⋯ 메뉴 — 맨 뒤로 미루기
+  // ⋯ › 다른 운동으로 바꾸기 › 나중에 하기(예전 맨 뒤로 미루기)
   await page.locator('.plan-row .row-menu').first().click();
-  await page.locator('dialog .menu-row', { hasText: '맨 뒤로 미루기' }).click();
+  await page.locator('dialog .menu-row', { hasText: '다른 운동으로 바꾸기' }).click();
+  await page.locator('dialog .swap-later').click();
   const pushed = await names();
   check(pushed[pushed.length - 1] === moved[0], '맨 뒤로가 안 됩니다: ' + pushed.join(', '));
 

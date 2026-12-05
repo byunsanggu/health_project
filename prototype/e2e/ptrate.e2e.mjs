@@ -5,16 +5,16 @@ import { begin, check, choosePt, onboard, runUntil, skipPrep, skipWarm, focusPha
 const savedRates = (page) => page.evaluate(() =>
   (JSON.parse(localStorage.getItem('volume-coach.proto.state') || '{}').settings || {}).ptRateByExercise || {});
 const pressed = (page) => page.locator('dialog .pt-rate button[aria-pressed="true"]').first().textContent();
-// ⋯의 빠르기 줄 — "빠르기 · 보통"
+// ⋯의 PT 설정 줄 — "빠르기 보통 · 화면 켜 두기 꺼짐"
 const rateRow = async (page) => {
   await page.locator('#focus .focus-menu').click();
-  const text = await page.locator('dialog .menu-row', { hasText: '빠르기' }).textContent();
+  const text = await page.locator('dialog .menu-row', { hasText: 'PT 설정' }).textContent();
   return text;
 };
-/** ⋯ › 빠르기에서 고른다 — 고르면 창이 닫힌다 */
+/** ⋯ › PT 설정 › 빠르기에서 고른다 — 고르면 창이 닫힌다 */
 async function pickRate(page, label) {
   await page.locator('#focus .focus-menu').click();
-  await page.locator('dialog .menu-row', { hasText: '빠르기' }).click();
+  await page.locator('dialog .menu-row', { hasText: 'PT 설정' }).click();
   await page.locator('dialog .pt-rate button', { hasText: label }).click();
 }
 
@@ -32,8 +32,8 @@ export default async function ({ page, url, shot }) {
   check(await page.locator('#focus .pt-rate, #focus .pt-rate-chip').count() === 0, '빠르기가 PT 화면에 늘 떠 있습니다');
   const first = await rateRow(page);
   check(first.includes('보통'), '처음 빠르기: ' + first);
-  await page.locator('dialog .menu-row', { hasText: '빠르기' }).click();
-  check(await page.locator('dialog .pt-rate').count() === 1, '빠르기를 눌렀는데 칸이 안 열립니다');
+  await page.locator('dialog .menu-row', { hasText: 'PT 설정' }).click();
+  check(await page.locator('dialog .pt-rate').count() === 1, 'PT 설정을 눌렀는데 빠르기 칸이 안 열립니다');
   check((await pressed(page)).trim() === '보통', '처음 빠르기: ' + await pressed(page));
   await page.locator('dialog .pt-rate button', { hasText: '1.25배' }).click();
   check(await page.locator('dialog[open]').count() === 0, '고른 뒤에도 창이 열려 있습니다');

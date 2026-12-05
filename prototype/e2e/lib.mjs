@@ -409,7 +409,7 @@ export async function openDetail(page) {
   if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
 }
 
-/** 혼자 운동 화면의 ⋯에서 하나 고른다(기구에 사람이 있어요 · 아픈 데가 있어요 · 운동 끝내기 …). */
+/** 혼자 운동 화면의 ⋯에서 하나 고른다(다른 운동으로 바꾸기 · 아픈 데가 있어요 · 이 운동 설정 · 운동 끝내기 …). */
 export async function stageMenu(page, label) {
   await page.locator('#solo-stage .stage-more').click();
   await page.locator('dialog .menu-row', { hasText: label }).click();
@@ -417,7 +417,7 @@ export async function stageMenu(page, label) {
 
 /*
  * PT 집중 화면 — 혼자 운동 화면과 같은 틀: 아래에 채운 버튼 하나(.focus-go)와 일시정지 Ⅱ,
- * 나머지(PT 끄기 · 빠르기 · 주머니 모드 · 워밍업 빼기 · 건너뛰기 · 아픈 데 · 운동 끝내기)는 ⋯에.
+ * 나머지(다른 운동으로 바꾸기 · PT 설정(빠르기 · 화면 켜 두기) · 주머니 모드 · PT 끄기 · 워밍업 빼기 · 건너뛰기 · 아픈 데 · 운동 끝내기)는 ⋯에.
  * 세트 고치기는 화면의 "1세트 / 3세트"(워밍업 중에는 "워밍업 1/2")를 누른다 — 준비 중 · 쉬는 동안 · 워밍업 사이에만.
  */
 
