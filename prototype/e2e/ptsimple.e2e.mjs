@@ -5,7 +5,7 @@
 //   세트 고치기는 ⋯에 없다 — 화면의 "워밍업 1/2"(워밍업 중) · "1세트 / 3세트"를 누르면 열린다.
 //   "자세히 보기"를 펼친 쪽은 다시 켜도 기억한다.
 //   아래 줄은 [Ⅱ] [채운 버튼] [다음 ›] — 다음 ›의 둘째 줄이 어디로 가는지 말한다(첫 운동 · 워밍업 2 · 본 운동 · 2세트 · 다음 운동).
-import { begin, check, choosePt, focusPhase, focusText, onboard, ptDetail, ptGo, ptMenu, ptPause, runUntil, skipPrep, skipWarm } from './lib.mjs';
+import { begin, check, choosePt, focusPhase, focusText, onboard, ptDetail, ptGo, ptMenu, ptPause, runUntil, skipPrep, skipWarm, warmChecks } from './lib.mjs';
 
 const goText = (page) => focusText(page, '.focus-go');
 const reps = async (page) => {
@@ -62,7 +62,7 @@ export default async function ({ page, url, shot }) {
   check(await focusText(page, '#focus-cap') === '휴식', '워밍업 완료 뒤 쉬지 않습니다: ' + await focusText(page, '#focus-cap'));
   check(await goText(page) === '다음 워밍업', '워밍업 사이 버튼: ' + await goText(page));
   check(await skipSub(page) === '다음 › | 본 운동', '워밍업 사이 다음 ›: ' + await skipSub(page));
-  check(await page.locator('.warmup-set.done').count() === 1, '워밍업 완료가 목록에 ✓로 안 남았습니다');
+  check(await warmChecks(page) === 1, '워밍업 완료가 목록에 ✓로 안 남았습니다');
   // 워밍업 사이 — 화면의 "다음 · 워밍업 2/2"를 누르면 본세트 고치기(1세트가 골라진 채로)
   const warmHead = page.locator('#focus .focus-what .focus-sets-open');
   check(await warmHead.count() === 1 && /워밍업 2\//.test(await warmHead.textContent()), '워밍업 사이에 세트 고치기를 열 자리가 없습니다');

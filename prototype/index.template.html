@@ -3148,6 +3148,16 @@ button.focus-progress:active { background: var(--surface-2); }
 .pt-sets-foot { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
 .pt-sets-btn { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 14px; font-weight: 700; color: var(--ink); }
 .pt-sets-btn:disabled { opacity: .45; }
+/* 세트 고치기 칸 아래 — 이 종목 첫 세트 전의 워밍업 더하기 · 빼기 */
+.pt-warm-foot { grid-template-columns: auto 1fr 1fr; align-items: center; }
+.pt-warm-foot .pt-sets-label { min-width: 0; padding-right: 4px; }
+/* PT 화면 간단히 — 처음 하는 종목의 첫 세트 전 한 줄(누르면 자세히의 자리 잡기) */
+.focus-first-hint { align-self: flex-start; min-height: 36px; margin: -4px 0; padding: 0; border: 0; background: none; font-size: 14px; font-weight: 600; line-height: 1.3; color: var(--accent); text-align: left; text-decoration: underline dotted; text-underline-offset: 4px; cursor: pointer; }
+/* PT 화면 자세히 — 어디서 멈추는지 한 줄(누르면 뜻) · 자리 잡기 순서 · 기계 세팅 칸 */
+.focus-effort { align-self: flex-start; min-height: 40px; padding: 0; border: 0; background: none; font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--ink); text-align: left; text-decoration: underline dotted; text-underline-offset: 4px; cursor: pointer; }
+.focus-detail .setup-box { font-size: 13.5px; }
+.focus-setting-row { font-size: 13.5px; }
+.focus-setting-row .setting-input { min-height: 44px; }
 /* 주머니 모드 — 화면을 켜 둔 채 까맣게. 시계 · 상태는 흐리게, 길게 눌러야 풀린다 */
 .pocket { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; background: #000; color: #555; touch-action: none; user-select: none; -webkit-user-select: none; }
 .pocket-clock { font-family: var(--mono); font-size: 28px; font-weight: 600; color: #444; font-variant-numeric: tabular-nums; }

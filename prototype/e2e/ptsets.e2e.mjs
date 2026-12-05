@@ -3,7 +3,7 @@
 //   · + 세트 / − 세트 (세는 세트는 안 빠지고, 쉬는 중에는 다음 세트도 뺄 수 있다 → "이번 종목은 여기까지")
 //   · 앞에 적은 세트를 골라 무게 · 개수 고치기
 //   · 남은 세트의 목표 개수 − / +
-//   목록(혼자 화면)과 같은 함수를 쓰므로 목록에도 그대로 보이고, 다시 켜도 남는다. 작은 폰에도 들어간다.
+//   목록(혼자 화면)과 같은 함수를 쓰므로 자세히의 세트 칸에도 그대로 보이고, 다시 켜도 남는다. 작은 폰에도 들어간다.
 import { begin, check, choosePt, focusPhase, onboard, runUntil, skipPrep, skipWarm, ptGo, ptPause, ptDetail, focusText } from './lib.mjs';
 
 const reps = async (page) => {
@@ -181,13 +181,12 @@ export default async function ({ page, url, shot }) {
   await page.locator('#focus .focus-fix', { hasText: '확인' }).click();
   check(await page.locator('#focus .pt-sets').count() === 0, '확인을 눌렀는데 고치는 칸이 안 닫힙니다');
 
-  // 목록에도 그대로 — 2세트, 1세트 기록, 2세트 개수
-  await page.locator('#focus .focus-back').click();
-  const list = async () => page.evaluate(() => [...document.querySelectorAll('#screen .set-strip .set-box')].map((box) => box.textContent));
+  // 자세히의 세트 칸에도 그대로 — 2세트, 1세트 기록, 2세트 무게 · 개수(PT에는 목록 화면이 따로 없다 — 집중 화면 하나)
+  await ptDetail(page);
+  const list = async () => page.evaluate(() => [...document.querySelectorAll('#focus .focus-detail .focus-set-chip')].map((box) => box.textContent));
   const rows = await list();
-  check(rows.length === 2, '목록의 세트가 2개가 아닙니다: ' + JSON.stringify(rows));
-  check(await page.evaluate(() => [...document.querySelectorAll('#screen .set-strip input')].some((input) => Number(input.value) === 62.5) ||
-    document.querySelector('#screen .set-strip').textContent.includes('62.5')), '목록에 친 무게 62.5kg이 안 보입니다');
+  check(rows.length === 2, '세트 칸이 2개가 아닙니다: ' + JSON.stringify(rows));
+  check(rows[1].includes('62.5kg × 12회'), '세트 칸에 친 무게 · 개수(62.5kg × 12회)가 안 보입니다: ' + rows[1]);
   await shot('2-list');
 
   // 다시 켜도 남는다
@@ -203,8 +202,8 @@ export default async function ({ page, url, shot }) {
   check(what.startsWith('2세트 / 2세트'), '다시 켠 뒤 2세트 계획이 달라졌습니다: ' + what);
   check(Number(await page.locator('#focus .focus-in-reps').inputValue()) === 12, '다시 켠 뒤 2세트 목표 개수가 달라졌습니다');
   check(Number(await page.locator('#focus .pt-weight-input').inputValue()) === nextKg, '다시 켠 뒤 2세트 무게가 달라졌습니다');
-  await page.locator('#focus .focus-back').click();
-  check((await list()).length === 2, '다시 켠 뒤 목록의 세트가 2개가 아닙니다: ' + JSON.stringify(await list()));
+  await ptDetail(page);
+  check((await list()).length === 2, '다시 켠 뒤 세트 칸이 2개가 아닙니다: ' + JSON.stringify(await list()));
 }
 
 /** 쉬는 화면의 "세트 고치기"를 열고 세트 번호 개수를 센다. */

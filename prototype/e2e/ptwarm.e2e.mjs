@@ -1,5 +1,5 @@
-// PT 워밍업 — 코치가 세어 준 워밍업은 1세트 위 워밍업 줄에 저절로 ✓가 붙는다.
-import { check, choosePt, focusPhase, onboard, begin, runUntil, skipPrep, ptPause, ptDetail } from './lib.mjs';
+// PT 워밍업 — 코치가 세어 준 워밍업은 저절로 ✓가 붙는다(오늘 것에 적히고, 자세히의 워밍업 줄에 ✓).
+import { check, choosePt, focusPhase, onboard, begin, runUntil, skipPrep, ptPause, ptDetail, warmChecks } from './lib.mjs';
 
 export default async function ({ page, url, shot }) {
   await page.clock.install({ time: new Date('2026-10-22T18:00:00+09:00') });
@@ -10,7 +10,7 @@ export default async function ({ page, url, shot }) {
   await runUntil(page, 'prep');
   await skipPrep(page);
   check(await runUntil(page, ['warm', 'count']) === 'warm', '첫 종목에 워밍업이 없습니다');
-  check(await page.locator('.warmup-set.done').count() === 0, '워밍업을 하기도 전에 ✓가 있습니다');
+  check(await warmChecks(page) === 0, '워밍업을 하기도 전에 ✓가 있습니다');
 
   // 워밍업 준비 중에 일시정지 — 같은 화면 그대로(종목 · 워밍업 줄 · 무게 칸), 준비 초가 멈추고 "▶ 계속"
   await page.clock.runFor(1500);
@@ -30,14 +30,14 @@ export default async function ({ page, url, shot }) {
   await page.clock.runFor(30000);
   check(await focusPhase(page) === 'paused', '멈춘 채로 무게를 바꿨더니 다시 시작했습니다');
   check(await page.locator('#focus #focus-num').textContent() === leadFrozen, '멈춘 준비 초가 흘렀습니다');
-  check(await page.locator('.warmup-set.done').count() === 0, '멈춰 뒀는데 워밍업을 셌습니다');
+  check(await warmChecks(page) === 0, '멈춰 뒀는데 워밍업을 셌습니다');
   await shot('0-warm-paused');
   await page.locator('#focus .pt-resume').click();
   check(await focusPhase(page) === 'warm', '계속 뒤에 워밍업으로 안 돌아갔습니다: ' + await focusPhase(page));
 
   // 첫 워밍업을 다 세면 ✓
-  for (let i = 0; i < 120 && await page.locator('.warmup-set.done').count() === 0; i += 1) await page.clock.runFor(1000);
-  check(await page.locator('.warmup-set.done').count() === 1, '세어 준 워밍업에 ✓가 안 붙었습니다');
+  for (let i = 0; i < 120 && await warmChecks(page) === 0; i += 1) await page.clock.runFor(1000);
+  check(await warmChecks(page) === 1, '세어 준 워밍업에 ✓가 안 붙었습니다');
   await ptDetail(page); // 워밍업 목록은 자세히 안에
   check(await page.locator('#focus .focus-warm-row.done').count() === 1, 'PT 화면의 워밍업 줄에 ✓가 없습니다');
   check(await focusPhase(page) !== 'paused', 'PT가 멈췄습니다');

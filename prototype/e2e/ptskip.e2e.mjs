@@ -5,7 +5,7 @@
 //   · 멈춘 채 다음 › → 멈춤이 풀리고 새 자리에서 잇는다
 //   · 위 "1 / 7"을 누르면 오늘 운동 목록(완료 · 지금 · 남음) — 남은 운동을 누르면 그 운동으로
 //   · 앞질러 가면(다음 세트 시작 · 다음 운동 시작) 하던 말과 예약된 말을 끊는다 — 지난 운동 이야기가 이어서 나오지 않는다
-import { begin, check, choosePt, focusPhase, focusText, onboard, ptGo, ptPause, runUntil } from './lib.mjs';
+import { begin, check, choosePt, focusPhase, focusText, onboard, ptGo, ptPause, runUntil, warmChecks } from './lib.mjs';
 
 const saved = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem('volume-coach.proto.state') || '{}').settings || {}));
 const reps = async (page) => {
@@ -99,7 +99,7 @@ export default async function ({ page, url, shot }) {
   await skip(page);
   await page.clock.runFor(300);
   check(/워밍업 2\//.test(await what(page)), '다음 워밍업으로 안 넘어갔습니다: ' + await what(page));
-  check(await page.locator('.warmup-set.done').count() === 0, '건너뛴 워밍업에 ✓가 남았습니다');
+  check(await warmChecks(page) === 0, '건너뛴 워밍업에 ✓가 남았습니다');
   check(await page.locator('#pt-toast .undo-btn').count() === 0, '워밍업을 건너뛰었는데 되돌리기가 뜹니다');
   // 마지막 워밍업 — 다음 ›는 "본 운동"
   const lastWarm = await skipInfo(page);

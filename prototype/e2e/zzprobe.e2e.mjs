@@ -1,5 +1,5 @@
 // 임시 확인용 — 지울 것
-import { begin, check, choosePt, onboard, runUntil, skipPrep, skipWarm } from './lib.mjs';
+import { begin, check, choosePt, onboard, runUntil, skipPrep, skipWarm, focusPhase, ptDetail } from './lib.mjs';
 
 export default async function ({ page, url, shot }) {
   await page.clock.install({ time: new Date('2026-10-22T18:00:00+09:00') });
@@ -9,24 +9,26 @@ export default async function ({ page, url, shot }) {
   await begin(page);
   await runUntil(page, 'prep');
   await skipPrep(page);
-  if (await runUntil(page, ['warm', 'count']) === 'warm') { await skipWarm(page); await runUntil(page, 'count'); }
+  const ph = await runUntil(page, ['warm', 'count']);
+  console.log('first phase', ph, await page.evaluate(() => document.querySelector('#focus .focus-first-hint')?.textContent || 'no hint'));
+  await shot('first');
+  await ptDetail(page);
+  await shot('first-detail');
+  console.log('detail', await page.evaluate(() => [...document.querySelectorAll('#focus .focus-detail > *')].map((n) => n.className + ':' + n.textContent.slice(0, 40))));
+  if (ph === 'warm') { await skipWarm(page); await runUntil(page, 'count'); }
   const say = () => page.evaluate(() => document.getElementById('focus-say')?.textContent || '');
   const what = () => page.evaluate(() => document.querySelector('#focus .focus-what')?.textContent || '');
-  console.log('A', await what());
   await page.locator('#focus .focus-skip').click();
   await page.clock.runFor(800);
-  console.log('B', await what(), '|', await say());
   await page.locator('#focus .focus-skip').click();
   await page.clock.runFor(800);
-  console.log('C', await what(), '|', await say());
-  await shot('focus');
-  if (await page.locator('#focus .focus-back').count()) {
-    await page.locator('#focus .focus-back').click();
-    await page.clock.runFor(300);
-    const rows = await page.evaluate(() => [...document.querySelectorAll('#screen .set-box .set-no')].map((n) => n.textContent));
-    const bubble = await page.evaluate(() => document.getElementById('coach-say')?.textContent || '');
-    console.log('D rows', JSON.stringify(rows), '| bubble', bubble);
-    await shot('classic');
-  }
+  console.log('C', await what(), '|', (await say()).slice(0, 40));
+  await page.locator('#focus .focus-sets-open').click();
+  console.log('chips', await page.evaluate(() => [...document.querySelectorAll('#focus .pt-sets .pt-set-chip b')].map((n) => n.textContent)));
+  await shot('sets');
+  await page.locator('#focus .focus-back').click();
+  await page.clock.runFor(300);
+  console.log('after back', await focusPhase(page), await page.locator('.start-cta').textContent().catch(() => 'no cta'), await page.locator('#screen .set-box').count());
+  await shot('list');
   check(true, '');
 }

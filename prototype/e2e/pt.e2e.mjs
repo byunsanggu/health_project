@@ -19,8 +19,7 @@ export default async function ({ page, url, shot }) {
   await runUntil(page, 'prep');
   await shot('1-prep');
 
-  // 몸 풀기 중에 목록에 다녀오면 멈춘 자리에서 잇는다 (전에는 그대로 멈춰 섰다)
-  await page.click('#focus .focus-back');
+  // 몸 풀기 중에 목록에 다녀오면 멈춘 자리에서 잇는다 (전에는 그대로 멈춰 섰다). "‹ 목록"은 혼자 모드와 같이 바로 오늘 화면
   await page.getByRole('button', { name: '오늘 할 것 목록으로' }).click();
   check(await focusPhase(page) === null, '목록인데 집중 화면이 떠 있습니다');
   await begin(page);

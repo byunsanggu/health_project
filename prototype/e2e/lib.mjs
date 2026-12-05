@@ -348,13 +348,25 @@ export async function focusPhase(page) {
     if (host.querySelector('.focus-feels')) return 'ask';
     // 멈춰도 같은 화면이다 — 멈췄는지는 data-paused로 읽는다
     if (host.dataset.paused === '1') return 'paused';
-    // 앱이 지금 단계를 data-phase로 적는다(prep · warm · count · rest). 없으면(예전 빌드) 화면에 뜬 것으로
+    // 앱이 지금 단계를 data-phase로 적는다(prep · warm · count · rest · ready(세트 준비 — 곧 저절로 세거나 "시작"을 기다림) · done(다 함)).
+    // 없으면(예전 빌드) 화면에 뜬 것으로
     if (host.dataset.phase) return host.dataset.phase;
     if (host.querySelector('#focus-prep-left')) return 'prep';
     if (host.querySelector('#focus-rest-time')) return 'rest';
     if (/워밍업 \d/.test(host.querySelector('.focus-what')?.textContent || '')) return 'warm';
     if (host.querySelector('#focus-num')) return 'count';
     return 'other';
+  });
+}
+
+/**
+ * 오늘 ✓한 워밍업 수 — 저장된 오늘 것(todayExtras.warmDone)에서. PT는 집중 화면 하나뿐이라(예전 목록 화면의 워밍업 줄이 없다)
+ * 화면 대신 기록을 본다. 자세히를 펼치면 #focus .focus-warm-row.done으로도 보인다.
+ */
+export async function warmChecks(page) {
+  return page.evaluate(() => {
+    const extras = (JSON.parse(localStorage.getItem('volume-coach.proto.state') || '{}').settings || {}).todayExtras || {};
+    return Object.values(extras.warmDone || {}).reduce((sum, list) => sum + (list || []).filter(Boolean).length, 0);
   });
 }
 
