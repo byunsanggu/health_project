@@ -177,13 +177,14 @@ export type CircuitSlot = 'squat' | 'lunge' | 'hinge' | 'push' | 'press' | 'pull
 const SLOT_MOVES: Readonly<Record<CircuitSlot, readonly string[]>> = {
   squat: ['goblet-squat', 'dumbbell-sumo-squat', 'bodyweight-squat', 'leg-press'],
   lunge: ['dumbbell-reverse-lunge', 'step-up', 'bodyweight-reverse-lunge', 'walking-lunge', 'bulgarian-split-squat'],
-  hinge: ['kettlebell-swing', 'dumbbell-hip-thrust', 'glute-bridge', 'cable-pull-through', 'back-extension', 'machine-hip-thrust'],
+  hinge: ['kettlebell-swing', 'kettlebell-deadlift', 'dumbbell-hip-thrust', 'glute-bridge', 'cable-pull-through', 'back-extension', 'machine-hip-thrust'],
   push: ['push-up', 'knee-push-up', 'dumbbell-floor-press', 'incline-push-up', 'trx-chest-press', 'machine-chest-press'],
-  press: ['seated-dumbbell-press', 'standing-dumbbell-press', 'machine-shoulder-press'],
+  // 덤벨 푸시프레스 — 다리로 튕겨 미는 프레스라 숨도 찬다(중급부터, HARD_FOR_BEGINNER)
+  press: ['seated-dumbbell-press', 'standing-dumbbell-press', 'dumbbell-push-press', 'machine-shoulder-press'],
   // 풀업은 맨 뒤 — 풀업 바가 있고 할 수 있다고 보인 사람만 후보에 든다(pullUpReady · poolFor). 그 밖에는 목록이 예전과 같다
   pull: ['one-arm-dumbbell-row', 'trx-row', 'band-row', 'inverted-row', 'seated-cable-row', 'lat-pulldown', 'machine-high-row', 'pull-up'],
   core: ['dead-bug', 'plank', 'mountain-climber', 'bird-dog', 'reverse-crunch', 'side-plank', 'crunch', 'hanging-leg-raise', 'ab-wheel-rollout'],
-  // 숨차기 — 한자리에서 하는 동작만(케틀벨이 있으면 스윙). 덤벨 스러스터 · 덤벨 스윙 · 푸시 프레스는 종목 목록 · 시연이 없어 넣지 않는다
+  // 숨차기 — 한자리에서 하는 동작만(케틀벨이 있으면 스윙). 덤벨 스러스터 · 덤벨 스윙은 종목 목록 · 시연이 없어 넣지 않는다(푸시프레스는 위로 밀기 자리에)
   engine: ['step-back-burpee', 'mountain-climber', 'bear-crawl', 'jumping-jack', 'squat-jump', 'kettlebell-swing'],
 };
 
@@ -209,6 +210,8 @@ const EASIER: Readonly<Record<string, readonly string[]>> = {
   'pull-up': ['inverted-row', 'band-row', 'trx-row', 'one-arm-dumbbell-row', 'seated-cable-row', 'lat-pulldown'],
   'seated-dumbbell-press': ['band-lateral-raise'],
   'standing-dumbbell-press': ['seated-dumbbell-press'],
+  'dumbbell-push-press': ['standing-dumbbell-press', 'seated-dumbbell-press'],
+  'kettlebell-deadlift': ['dumbbell-hip-thrust', 'glute-bridge'],
   'step-back-burpee': ['bodyweight-squat'],
   'mountain-climber': ['plank'],
   'bear-crawl': ['plank'],
@@ -231,6 +234,7 @@ const HARDER: Readonly<Record<string, readonly string[]>> = {
   'dumbbell-reverse-lunge': ['walking-lunge', 'bulgarian-split-squat'],
   'glute-bridge': ['dumbbell-hip-thrust'],
   'dumbbell-hip-thrust': ['kettlebell-swing'],
+  'standing-dumbbell-press': ['dumbbell-push-press'],
   'band-row': ['trx-row', 'one-arm-dumbbell-row'],
   'trx-row': ['inverted-row'],
   'bird-dog': ['dead-bug'],
@@ -245,7 +249,7 @@ const HARDER: Readonly<Record<string, readonly string[]>> = {
 const TIMED = new Set(['plank', 'side-plank', 'bear-crawl']);
 
 /** 초보에게 숨찬 채로는 어려운 몸통 동작 — 허리가 꺾이거나 매달려 흔들린다 */
-const HARD_FOR_BEGINNER = new Set(['hanging-leg-raise', 'ab-wheel-rollout', 'walking-lunge', 'bulgarian-split-squat']);
+const HARD_FOR_BEGINNER = new Set(['hanging-leg-raise', 'ab-wheel-rollout', 'walking-lunge', 'bulgarian-split-squat', 'dumbbell-push-press']);
 
 /** 기본 횟수(중급 기준) — 자리 기본값, 동작마다 다르면 여기서 */
 const SLOT_REPS: Readonly<Record<CircuitSlot, number>> = {
@@ -271,7 +275,7 @@ const SECONDS_PER_REP: Readonly<Record<string, number>> = {
   'bodyweight-squat': 2, 'goblet-squat': 2.5, 'dumbbell-sumo-squat': 2.5, 'squat-jump': 2.2, 'leg-press': 2.5,
   'dumbbell-reverse-lunge': 2.5, 'bodyweight-reverse-lunge': 2.2, 'step-up': 2.2, 'walking-lunge': 2.2, 'bulgarian-split-squat': 2.8,
   'kettlebell-swing': 1.6, 'dumbbell-hip-thrust': 2.2, 'glute-bridge': 1.8, 'back-extension': 2.2, 'cable-pull-through': 2.2,
-  'seated-dumbbell-press': 2.5, 'standing-dumbbell-press': 2.5, 'band-lateral-raise': 2,
+  'seated-dumbbell-press': 2.5, 'standing-dumbbell-press': 2.5, 'dumbbell-push-press': 2.2, 'kettlebell-deadlift': 2.5, 'band-lateral-raise': 2,
   'one-arm-dumbbell-row': 2.2, 'trx-row': 2.2, 'band-row': 2, 'inverted-row': 2.5, 'pull-up': 3,
   'dead-bug': 2, 'bird-dog': 2.5, 'reverse-crunch': 2, 'crunch': 1.8, 'hanging-leg-raise': 3, 'ab-wheel-rollout': 3.5,
   'captains-chair-knee-raise': 2.5, 'mountain-climber': 1, 'step-back-burpee': 4, 'jumping-jack': 1,
@@ -1688,8 +1692,9 @@ const STRENGTH_MOVES: Readonly<Record<StrengthPattern, { all: readonly string[];
     beginner: ['goblet-squat', 'leg-press', 'dumbbell-sumo-squat', 'bodyweight-squat'],
   },
   hinge: {
-    all: ['dumbbell-romanian-deadlift', 'dumbbell-hip-thrust', 'machine-hip-thrust', 'cable-pull-through', 'back-extension', 'glute-bridge'],
-    beginner: ['dumbbell-hip-thrust', 'machine-hip-thrust', 'glute-bridge', 'cable-pull-through'],
+    // 케틀벨 데드리프트 — 케틀벨이 있는 곳의 쉬운 힌지(천천히 든다, 초보도)
+    all: ['dumbbell-romanian-deadlift', 'kettlebell-deadlift', 'dumbbell-hip-thrust', 'machine-hip-thrust', 'cable-pull-through', 'back-extension', 'glute-bridge'],
+    beginner: ['dumbbell-hip-thrust', 'kettlebell-deadlift', 'machine-hip-thrust', 'glute-bridge', 'cable-pull-through'],
   },
   lunge: {
     all: ['dumbbell-reverse-lunge', 'step-up', 'bulgarian-split-squat', 'bodyweight-reverse-lunge'],
@@ -1700,7 +1705,7 @@ const STRENGTH_MOVES: Readonly<Record<StrengthPattern, { all: readonly string[];
     beginner: ['incline-push-up', 'knee-push-up', 'machine-chest-press', 'dumbbell-floor-press'],
   },
   press: {
-    all: ['standing-dumbbell-press', 'seated-dumbbell-press', 'machine-shoulder-press'],
+    all: ['standing-dumbbell-press', 'seated-dumbbell-press', 'machine-shoulder-press', 'dumbbell-push-press'],
     beginner: ['seated-dumbbell-press', 'machine-shoulder-press'],
   },
   pull: {
@@ -1874,8 +1879,8 @@ const AREA_STRENGTH: Readonly<Record<CircuitArea, { patterns: readonly [Strength
   hinge: {
     patterns: ['hinge', 'hinge'],
     first: {
-      all: ['dumbbell-romanian-deadlift', 'cable-pull-through', 'back-extension', 'dumbbell-hip-thrust', 'machine-hip-thrust', 'glute-bridge'],
-      beginner: ['cable-pull-through', 'dumbbell-hip-thrust', 'machine-hip-thrust', 'glute-bridge'],
+      all: ['dumbbell-romanian-deadlift', 'kettlebell-deadlift', 'cable-pull-through', 'back-extension', 'dumbbell-hip-thrust', 'machine-hip-thrust', 'glute-bridge'],
+      beginner: ['cable-pull-through', 'kettlebell-deadlift', 'dumbbell-hip-thrust', 'machine-hip-thrust', 'glute-bridge'],
     },
     second: {
       all: ['dumbbell-hip-thrust', 'machine-hip-thrust', 'glute-bridge', 'cable-pull-through', 'back-extension'],
@@ -1895,8 +1900,8 @@ const STRENGTH_FAMILY: Readonly<Record<string, string>> = {
   'one-arm-dumbbell-row': 'row', 'seated-cable-row': 'row', 'chest-supported-row': 'row', 'machine-high-row': 'row',
   'dumbbell-bent-over-row': 'row', 'inverted-row': 'row', 'trx-row': 'row', 'band-row': 'row',
   'lat-pulldown': 'vertical', 'neutral-grip-pulldown': 'vertical', 'assisted-pull-up': 'vertical', 'pull-up': 'vertical',
-  'seated-dumbbell-press': 'dbpress', 'standing-dumbbell-press': 'dbpress',
-  'dumbbell-romanian-deadlift': 'hipHinge', 'cable-pull-through': 'hipHinge', 'back-extension': 'hipHinge',
+  'seated-dumbbell-press': 'dbpress', 'standing-dumbbell-press': 'dbpress', 'dumbbell-push-press': 'dbpress',
+  'dumbbell-romanian-deadlift': 'hipHinge', 'kettlebell-deadlift': 'hipHinge', 'cable-pull-through': 'hipHinge', 'back-extension': 'hipHinge',
   'dumbbell-hip-thrust': 'bridge', 'machine-hip-thrust': 'bridge', 'glute-bridge': 'bridge',
 };
 

@@ -6,6 +6,7 @@
  *   view  [수평 각, 내려다보는 각]. 없으면 동작이 정해 둔 각도(Clip.view).
  *   zoom  1보다 크면 몸 쪽으로 더 당긴다(기구 가장자리가 잘려도 된다). 1보다 작으면 기구가 다 들어오게 물러난다.
  *   focus 'hands' — 손에 든 기구를 가운데 두고 당겨 찍는다.
+ * CARDIO[썸네일 id] = 서킷 맨몸 유산소(줄넘기 · 제자리 뛰기 …)의 그림 — 그 동작 시연(cardioMotionFor)으로 thumbs/eq/<id>에 굽는다.
  * EQ 에는 더해서
  *   ex    이 기구를 대표할 운동 id (없으면 E.exercisesUsing(id)의 첫 종목)
  *   st    스트레칭 · 몸풀기 · 유산소 동작 id (운동이 없는 기구)
@@ -34,6 +35,8 @@ export const EX = {
   'smith-split-squat': { view: [128, 14] },
   // 머리 뒤로 넘어가는 반원의 가운데 — 끝까지 내리면 팔과 덤벨이 머리 뒤로 숨는다
   'dumbbell-pullover': { t: 0.27, view: [64, 24] },
+  // 7차 — 다 선 끝 자세보다 바닥의 케틀벨을 막 들어 올리는 순간이 케틀벨 데드리프트답다
+  'kettlebell-deadlift': { t: 0.08 },
 };
 
 export const EQ = {
@@ -56,7 +59,19 @@ export const EQ = {
   'rowing-machine': { st: 'row-easy', zoom: 0.8 },
   'stair-climber': { st: 'stairs-easy' },
   'elliptical-machine': { cardio: 'elliptical', t: 0.5, view: [42, 14] },
+  // 손잡이를 당기고 페달을 미는 순간 — 앞의 바람개비 바퀴가 보이게 옆앞에서
+  'air-bike-machine': { cardio: 'air-bike', t: 0.25, view: [62, 12] },
   'medicine-ball': { ex: 'goblet-squat', t: 0, extra: 'ball', focus: 'hands', zoom: 1.3 },
   'battle-rope': { ex: 'kettlebell-swing', extra: 'rope' },
   'suspension-trainer': { ex: 'trx-row', t: 0.1 },
+};
+
+export const CARDIO = {
+  // 발이 가장 높고 줄이 발밑을 지나는 순간 — 줄넘기인 게 보이게
+  'jump-rope': { t: 0.25, view: [40, 10] },
+  'rope-step': { t: 0.25, view: [40, 10] },
+  // 한 발을 뒤로 차올린 순간 · 무릎을 엉덩이 높이로 든 순간
+  'run-in-place': { t: 0.25, view: [62, 10] },
+  'high-knees': { t: 0.25, view: [52, 10] },
+  march: { t: 0.25, view: [52, 10] },
 };

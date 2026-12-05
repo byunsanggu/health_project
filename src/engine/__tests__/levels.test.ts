@@ -116,3 +116,10 @@ describe('assessLevel', () => {
     assert.equal(result.source, 'self');
   });
 });
+
+describe('levelFromStrength — 도와주는 기계의 숫자는 힘이 아니다', () => {
+  it('보조 딥스 도움 60kg × 10회를 벤치 힘으로 세지 않는다 (계수 1.1로 나누면 벤치 76kg처럼 보인다)', () => {
+    const history = [session('2026-11-20', sets('assisted-dip', 3, { weightKg: 60, reps: 10, rir: 2 }))];
+    assert.equal(levelFromStrength(history, 70), null);
+  });
+});

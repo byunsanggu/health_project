@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { EXERCISES } from '../exercises.ts';
 import { EQUIPMENT_CATALOG } from '../equipment.ts';
 import { cardioMotionIds, stretchMotionIds } from '../motionsStretch.ts';
+import { CIRCUIT_CARDIO } from '../circuit.ts';
 
 /*
  * 3D 썸네일(prototype/thumbs — tools/thumbs/render.mjs가 굽는다)이 카탈로그와 짝이 맞는지.
@@ -16,8 +17,11 @@ const isWebp = (file: URL): boolean => {
   return head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP';
 };
 
+/** 서킷 맨몸 유산소(줄넘기 · 제자리 뛰기 …)의 동작 그림 — 기구가 없어 thumbs/eq에 그 동작 시연으로 굽는다 */
+const CARDIO_THUMBS = CIRCUIT_CARDIO.map((item) => item.thumb).filter((id): id is string => Boolean(id) && !EQUIPMENT_CATALOG.some((one) => one.id === id));
+
 describe('3D 썸네일', () => {
-  for (const [kind, ids] of [['ex', EXERCISES.map((e) => e.id)], ['eq', EQUIPMENT_CATALOG.map((i) => i.id)]] as const) {
+  for (const [kind, ids] of [['ex', EXERCISES.map((e) => e.id)], ['eq', [...EQUIPMENT_CATALOG.map((i) => i.id), ...CARDIO_THUMBS]]] as const) {
     test(`${kind}: 모든 id에 작은 그림과 큰 그림이 있다`, () => {
       const missing: string[] = [];
       for (const id of ids) {
@@ -43,8 +47,9 @@ describe('3D 썸네일', () => {
 
   test('손질 표(overrides.mjs)가 있는 id만 가리킨다', async () => {
     const mod = await import(new URL('../../../tools/thumbs/overrides.mjs', import.meta.url).href) as {
-      EX: Record<string, unknown>; EQ: Record<string, { ex?: string; st?: string; cardio?: string }>;
+      EX: Record<string, unknown>; EQ: Record<string, { ex?: string; st?: string; cardio?: string }>; CARDIO: Record<string, unknown>;
     };
+    assert.deepEqual(Object.keys(mod.CARDIO).filter((id) => !CARDIO_THUMBS.includes(id)), []);
     const ex = new Set(EXERCISES.map((e) => e.id));
     const eq = new Set(EQUIPMENT_CATALOG.map((i) => i.id));
     const st = new Set(stretchMotionIds());

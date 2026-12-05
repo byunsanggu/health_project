@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from '../../prototype/e2e/lib.mjs';
-import { EX, EQ } from './overrides.mjs';
+import { EX, EQ, CARDIO } from './overrides.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = path.join(ROOT, 'prototype/thumbs');
@@ -60,6 +60,10 @@ await page.evaluate(() => {
 const ids = await page.evaluate(() => ({
   ex: FitEngine.EXERCISES.map((e) => e.id),
   eq: FitEngine.EQUIPMENT_CATALOG.map((i) => ({ id: i.id, uses: FitEngine.exercisesUsing(i.id) })),
+  // 서킷 맨몸 유산소(줄넘기 · 제자리 뛰기 …) — 기구가 없어 그 동작 시연으로 굽는다(thumbs/eq/<thumb>)
+  cardio: FitEngine.CIRCUIT_CARDIO
+    .filter((c) => c.thumb && c.motion && !FitEngine.EQUIPMENT_CATALOG.some((i) => i.id === c.thumb))
+    .map((c) => ({ thumb: c.thumb, motion: c.motion })),
 }));
 
 const jobs = [];
@@ -70,6 +74,11 @@ for (const item of ids.eq) {
   if (!src.id) throw new Error(`기구 ${item.id}: 대표 동작이 없습니다 — overrides.mjs 의 EQ 에 ex/st 를 적어 주세요`);
   // 같은 운동의 손질(각도 등)은 기구 그림에도 이어받는다. 기구 그림은 근육 색을 빼 기구가 먼저 보이게 한다
   jobs.push({ key: 'eq:' + item.id, dir: 'eq', out: item.id, plain: true, ...(src.kind === 'ex' ? EX[src.id] || {} : {}), ...o, ...src });
+}
+
+for (const item of ids.cardio) {
+  // 움직이는 동작은 근육 색을 뺀다(기구 그림처럼) — 무엇을 하는 동작인지가 먼저 보이게
+  jobs.push({ key: 'eq:' + item.thumb, dir: 'eq', out: item.thumb, plain: true, kind: 'cardio', id: item.motion, ...(CARDIO[item.thumb] || {}) });
 }
 
 async function renderJob(job) {

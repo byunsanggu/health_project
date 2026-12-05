@@ -60,7 +60,8 @@ describe('과정 방식의 세트 배수가 실제로 걸린다', () => {
       const raw = dayMinutes(result, 'strength', false);
       const scaled = dayMinutes(result, 'strength', true);
       scaled.forEach((day, d) => {
-        assert.ok(day.minutes <= 62, `주 ${days}회 ${d + 1}일째 ${day.minutes}분`);
+        // 63분까지 — 원암 덤벨 로우 첫 무게가 실제에 가깝게 18 → 20kg이 되며(strength.ts 계수 0.4 → 0.45) 그 종목에 워밍업 두 세트(2분 반)가 붙었다
+        assert.ok(day.minutes <= 63, `주 ${days}회 ${d + 1}일째 ${day.minutes}분`);
         assert.ok(day.sets <= raw[d]!.sets);
       });
       assert.ok(scaled.reduce((a, b) => a + b.sets, 0) < raw.reduce((a, b) => a + b.sets, 0), '한 주 세트가 실제로 준다');

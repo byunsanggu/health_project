@@ -1,5 +1,6 @@
 import { estimate1RM } from './load.ts';
 import { ANCHOR_FACTORS, SEX_SCALE, type Anchor } from './strength.ts';
+import { isAssisted } from './exercises.ts';
 import type { SessionLog, TrainingLevel } from './types.ts';
 
 export const TRAINING_LEVELS: readonly TrainingLevel[] = [
@@ -151,7 +152,8 @@ function bestAnchor1RM(history: readonly SessionLog[], anchor: Anchor): number |
   let best: number | null = null;
   for (const session of history) {
     for (const set of session.sets) {
-      if (set.warmup || set.reps <= 0) continue;
+      // 도와주는 기계(어시스트 풀업 · 보조 딥스)의 숫자는 든 무게가 아니라 도움이다 — 힘을 재는 데 쓰지 않는다
+      if (set.warmup || set.reps <= 0 || isAssisted(set.exerciseId)) continue;
       const mapping = ANCHOR_FACTORS[set.exerciseId];
       if (!mapping || mapping.anchor !== anchor) continue;
       const value = estimate1RM(set) / mapping.factor;

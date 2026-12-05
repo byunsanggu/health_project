@@ -506,13 +506,22 @@ export const HARD_BODYWEIGHT: ReadonlySet<string> = new Set([
  * 초보에게는 아예 주지 않는 종목. 파이크 푸시업은 몸을 거꾸로 세워 체중을 어깨로 받는다 — 푸시업 하나도
  * 버거운 첫 주에 줄 동작이 아니다. 자리가 비면 아래 쉬운 종목으로 채운다.
  */
-export const BEGINNER_EXCLUDED: ReadonlySet<string> = new Set(['pike-push-up']);
+export const BEGINNER_EXCLUDED: ReadonlySet<string> = new Set([
+  'pike-push-up',
+  // 덤벨 푸시프레스는 무릎 반동과 미는 때를 맞춰야 한다 — 서서 미는 덤벨 프레스를 먼저 익힌 중급부터
+  'dumbbell-push-press',
+]);
 /**
  * 초보에게는 쉬운 쪽이 있으면 그쪽만 준다. 바닥 푸시업 12~20회는 처음 온 여성 회원 대부분이 몇 개 못 한다 —
  * 손을 벤치에 짚는 인클라인 푸시업으로 시작하고, 위 끝을 채우면 바닥 푸시업으로 옮기라고 알려 준다(load.ts).
  * 점수로 뒤로 미는 것만으로는 같은 날 둘째 가슴 자리에 다시 들어왔다.
  */
-const BEGINNER_EASIER: Readonly<Record<string, string>> = { 'push-up': 'incline-push-up' };
+const BEGINNER_EASIER: Readonly<Record<string, string>> = {
+  'push-up': 'incline-push-up',
+  // 맨몸 딥스는 처음 온 사람이 한 개도 못 한다 — 어시스트 머신이 있으면 무릎 패드가 받쳐 주는 보조 딥스로
+  'chest-dip': 'assisted-dip',
+  'triceps-dip': 'assisted-dip',
+};
 /**
  * 같은 동작의 맨몸 · 덤벨 판. 하루에 둘 다 넣으면 같은 런지를 두 번 하는 셈이다(덤벨 리버스 런지 뒤 맨몸 리버스 런지,
  * 워킹 런지 뒤 덤벨 리버스 런지). 푸시업 뒤의 인클라인 푸시업도 같은 동작을 쉽게 한 번 더 하는 것이다.
@@ -526,6 +535,8 @@ const SAME_MOVEMENT: readonly (readonly string[])[] = [
   ['hip-thrust', 'dumbbell-hip-thrust', 'machine-hip-thrust', 'smith-hip-thrust'],
   // TRX 로우와 인버티드 로우는 같은 몸 기울여 당기기다
   ['inverted-row', 'trx-row'],
+  // 덤벨 · 케틀벨로 엉덩이를 접는 힌지 — 하루에 하나(케틀벨 데드리프트 뒤에 덤벨 루마니안 · 스윙이 또 들어갔다)
+  ['kettlebell-deadlift', 'dumbbell-romanian-deadlift', 'kettlebell-swing'],
 ];
 /**
  * 기구가 거의 없어 자리가 비는 날을 채우는 쉬운 맨몸 종목 — 누구나 첫날부터 할 수 있는 것.

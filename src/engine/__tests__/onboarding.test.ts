@@ -1025,11 +1025,13 @@ describe('buildProgram — 초보 제외 · 무릎 갈래 · 덤벨 스쿼트 �
     }
   });
 
-  it('덤벨이 있으면 초보 하체 B 힌지는 케틀벨 스윙이 아니라 덤벨 루마니안 — 케틀벨뿐이면 스윙도 된다', () => {
+  // 케틀벨 데드리프트(7차)가 생겨 초보의 무게 실은 힌지가 둘이 됐다 — 덤벨 루마니안 또는 케틀벨 데드리프트, 하루에 하나
+  it('덤벨이 있으면 초보 하체 B 힌지는 케틀벨 스윙이 아니라 덤벨 루마니안 · 케틀벨 데드리프트 — 케틀벨뿐이면 케틀벨 데드리프트', () => {
     for (const goal of ['hypertrophy', 'strength', 'fatLoss'] as const) {
       const lowerB = dayOf(build(DB_KB, 'beginner', 4, ['glutes'], goal), '하체 B');
       const tag = `${goal}: ${lowerB.join(', ')}`;
-      assert.ok(lowerB.includes('dumbbell-romanian-deadlift'), tag);
+      const hinges = lowerB.filter((id) => id === 'dumbbell-romanian-deadlift' || id === 'kettlebell-deadlift');
+      assert.equal(hinges.length, 1, tag);
       assert.ok(!lowerB.includes('kettlebell-swing'), tag);
       // 워킹 런지 옆에 맨몸 스쿼트를 두지 않는다 — 같은 무릎 갈래
       assert.ok(!lowerB.includes('bodyweight-squat'), tag);
@@ -1043,9 +1045,9 @@ describe('buildProgram — 초보 제외 · 무릎 갈래 · 덤벨 스쿼트 �
         }
       }
     }
-    // 케틀벨뿐인 집은 스윙 말고 무게 실은 힌지가 없다 — 초보라도 하체 날에 들어온다
+    // 케틀벨뿐인 집 — 예전엔 스윙 말고 무게 실은 힌지가 없어 초보에게도 스윙이 들어왔다. 이제는 천천히 드는 케틀벨 데드리프트
     const kb = exercisesOf(build(HOMES.kb!, 'beginner', 4)).map((exercise) => exercise.id);
-    assert.ok(kb.includes('kettlebell-swing'), kb.join(', '));
+    assert.ok(kb.includes('kettlebell-deadlift'), kb.join(', '));
   });
 
   it('가벼운 맨몸 스쿼트 · 런지는 무게 실은 스쿼트 · 런지와 한 날에 두지 않는다 — 스쿼트 · 런지를 가리지 않고', () => {

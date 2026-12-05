@@ -96,7 +96,7 @@ export const ANCHOR_FACTORS: Record<string, AnchorFactor> = {
   'cable-rear-delt-fly': { anchor: 'overheadPress', factor: 0.12, perHand: true },
 
   // 무릎과 한 손을 벤치에 대고 당겨 몸이 받쳐 준다 — 한쪽 덤벨로 바벨 로우의 절반 가까이 든다(0.4로 두면 원암 32kg이 체스트 서포티드 63kg이 됐다)
-  'one-arm-dumbbell-row': { anchor: 'row', factor: 0.48, perHand: true },
+  'one-arm-dumbbell-row': { anchor: 'row', factor: 0.45, perHand: true },
   't-bar-row': { anchor: 'row', factor: 1.0 },
   'pendlay-row': { anchor: 'row', factor: 0.95 },
   'straight-arm-pulldown': { anchor: 'row', factor: 0.3 },
@@ -123,7 +123,7 @@ export const ANCHOR_FACTORS: Record<string, AnchorFactor> = {
 
   // 덤벨만 있는 곳
   'dumbbell-romanian-deadlift': { anchor: 'deadlift', factor: 0.33, perHand: true },
-  'dumbbell-bent-over-row': { anchor: 'row', factor: 0.4, perHand: true },
+  'dumbbell-bent-over-row': { anchor: 'row', factor: 0.38, perHand: true },
   'dumbbell-calf-raise': { anchor: 'squat', factor: 0.15, perHand: true },
   'dumbbell-rear-delt-fly': { anchor: 'overheadPress', factor: 0.1, perHand: true },
   'dumbbell-floor-press': { anchor: 'bench', factor: 0.32, perHand: true },
