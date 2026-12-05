@@ -98,6 +98,7 @@ export * from './repRules.ts';
 export * from './dayFeel.ts';
 export * from './blocks.ts';
 export * from './plateau.ts';
+export * from './weekCatchUp.ts';
 export * from './roadmap.ts';
 export * from './variety.ts';
 export * from './mainVariants.ts';

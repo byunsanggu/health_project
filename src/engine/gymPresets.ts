@@ -104,7 +104,7 @@ export const GYM_PRESETS: readonly GymPreset[] = [
     hint: '바벨과 랙 위주, 머신은 거의 없는 곳',
     equipmentIds: [
       ...BASE, 'barbell-set', 'dumbbells', 'power-rack', 'pull-up-bar',
-      'dip-station', 'ab-wheel', 'landmine', 'kettlebells', 'rowing-machine',
+      'dip-station', 'ab-wheel', 'landmine', 'kettlebells', 'rowing-machine', 'air-bike-machine',
     ],
     visibility: 'public',
   },

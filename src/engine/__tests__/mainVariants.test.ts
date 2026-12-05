@@ -16,7 +16,7 @@ import { availableExercises, COMMON_EQUIPMENT_IDS } from '../equipment.ts';
 import { presetEquipment } from '../gymPresets.ts';
 import { exerciseById, EXERCISES } from '../exercises.ts';
 import { estimate1RM } from '../load.ts';
-import { suggestStartingLoad, workingWeightFor, ANCHOR_FACTORS } from '../strength.ts';
+import { suggestStartingLoad, workingWeightFor, ANCHOR_FACTORS, firstFromRecordFactor } from '../strength.ts';
 import { buildSession } from '../session.ts';
 import { DEFAULT_GYM } from '../gym.ts';
 import { findPlateaus } from '../plateau.ts';
@@ -312,19 +312,23 @@ describe('처음 하는 짝의 무게 — 하던 메인의 최근 기록으로, 
     ['hack-squat', 'back-squat', 10],
   ];
 
-  it('최근 날의 가장 잘한 세트로 계수 비만큼 옮기고, 90%로 낮춰 내림한다 — 같은 반복 · 여유로 든 무게보다 늘 가볍다', () => {
+  // 85%(기구 갈래가 다르면 — 바벨 → 핵 스쿼트 기계 — 그 85%)로 낮춘다. 예전엔 90%였다 — 원암 덤벨 로우 기록에서 체스트 서포티드
+  // 로우가 할 수 있는 무게보다 무겁게 나와(strength.ts FIRST_FROM_RECORD · CROSS_IMPLEMENT) 다른 종목 기록에서 옮긴 첫 무게를 모두 낮췄다
+  it('최근 날의 가장 잘한 세트로 계수 비만큼 옮기고, 85%로 낮춰 내림한다 — 같은 반복 · 여유로 든 무게보다 늘 가볍다', () => {
     for (const [id, from, max] of cases) {
       const exercise = exerciseById(id)!;
       const start = suggestStartingLoad({ exercise, repRange: { min: 6, max }, targetRir: 3, history, index, related: mainSiblings(id) });
       const recent = Math.max(...history[1]!.sets.filter((one) => one.exerciseId === from).map((one) => estimate1RM(one)));
       const equivalent = workingWeightFor(recent / ANCHOR_FACTORS[from]!.factor * ANCHOR_FACTORS[id]!.factor, max, 3);
       assert.equal(start.method, 'related-lift', id);
-      assert.ok(start.weightKg !== null && start.weightKg <= equivalent * 0.9 + 1e-9 && start.weightKg >= equivalent * 0.9 - 0.5, `${id}: ${start.weightKg} vs ${equivalent}`);
+      const factor = firstFromRecordFactor(from, id);
+      assert.ok(factor <= 0.85 + 1e-9, `${id}: ${factor}`);
+      assert.ok(start.weightKg !== null && start.weightKg <= equivalent * factor + 1e-9 && start.weightKg >= equivalent * factor - 0.5, `${id}: ${start.weightKg} vs ${equivalent}`);
       assert.match(start.rationale, new RegExp(exerciseById(from)!.name));
       assert.match(start.rationale, /가볍게/);
     }
     const incline = suggestStartingLoad({ exercise: exerciseById('incline-barbell-press')!, repRange: { min: 6, max: 10 }, targetRir: 3, history, index, related: mainSiblings('incline-barbell-press') });
-    assert.equal(incline.weightKg, 56.5, '벤치 80kg × 8회(여유 2) → 인클라인 10회 여유 3에 56.5kg');
+    assert.equal(incline.weightKg, 50.5, '벤치 80kg × 8회(여유 2) → 인클라인 10회 여유 3에 50.5kg');
     assert.ok(incline.weightKg! < 80 * 0.8, '하던 벤치 무게의 80%보다 가볍다');
   });
 

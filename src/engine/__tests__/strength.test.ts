@@ -172,3 +172,63 @@ describe('작은 고립 종목 기록으로 큰 종목을 키우지 않는다', 
     assert.ok((afterLateral.weightKg ?? 0) <= (plain.weightKg ?? 0), `${afterLateral.weightKg} > ${plain.weightKg}`);
   });
 });
+
+describe('짝 종목의 첫 무게 — 다른 기구 사이도 할 수 있는 무게의 85%를 넘지 않는다', () => {
+  /*
+   * [기록한 종목, 무게, 횟수 → 처음 하는 종목, 목표 횟수, 남길 여유, 메인 짝(관련 종목)으로 짐작하는가, 허용 범위].
+   * 범위는 그 기록이 보여 준 힘을 실제에 가까운 비율로 옮긴 작업 무게의 55%~85%(기구 칸 반올림 몫만 조금 넉넉히).
+   * 예전 값: 원암 덤벨 로우 32kg → 체스트 서포티드 로우 62.5kg(할 수 있는 무게의 122%), 덤벨 루마니안 24kg → 루마니안 52.5kg(96%),
+   * 덤벨 벤치 30kg → 바벨 벤치 77.5kg(93%), 레그프레스 160kg → 핵 스쿼트 80kg(95%), 덤벨 힙 쓰러스트 30kg → 힙 쓰러스트 72.5kg(92%).
+   */
+  const table: [string, number, number, string, number, number, boolean, [number, number]][] = [
+    ['one-arm-dumbbell-row', 32, 10, 'chest-supported-row', 10, 2, true, [28, 44]],
+    ['barbell-row', 60, 8, 'one-arm-dumbbell-row', 10, 2, false, [15.5, 24.5]],
+    ['barbell-bench-press', 80, 8, 'incline-barbell-press', 10, 3, true, [33.5, 52.5]],
+    ['dumbbell-bench-press', 30, 10, 'barbell-bench-press', 8, 2, true, [45.5, 71]],
+    ['barbell-bench-press', 80, 8, 'dumbbell-bench-press', 10, 2, true, [16, 25]],
+    ['conventional-deadlift', 140, 5, 'romanian-deadlift', 10, 3, true, [49.5, 77.5]],
+    ['trap-bar-deadlift', 120, 5, 'conventional-deadlift', 6, 3, true, [59.5, 93]],
+    ['back-squat', 100, 6, 'hack-squat', 10, 3, true, [51, 79.5]],
+    ['leg-press', 160, 10, 'hack-squat', 10, 2, true, [46, 72]],
+    ['dumbbell-romanian-deadlift', 24, 10, 'romanian-deadlift', 10, 2, true, [30, 46.5]],
+    ['dumbbell-hip-thrust', 30, 12, 'hip-thrust', 10, 2, true, [43, 67.5]],
+    ['standing-dumbbell-press', 16, 10, 'dumbbell-push-press', 8, 2, false, [11, 17.5]],
+    ['barbell-overhead-press', 50, 6, 'seated-dumbbell-press', 10, 2, true, [10.5, 16]],
+    ['kettlebell-deadlift', 24, 10, 'romanian-deadlift', 10, 2, false, [26, 40.5]],
+    ['conventional-deadlift', 100, 5, 'kettlebell-deadlift', 10, 3, false, [18, 28]],
+  ];
+
+  for (const [from, kg, reps, to, max, rir, related, [lo, hi]] of table) {
+    it(`${from} ${kg}kg × ${reps} → ${to}: ${lo}~${hi}kg`, async () => {
+      const { mainSiblings } = await import('../mainVariants.ts');
+      const exercise = exerciseById(to) as Exercise;
+      const history = [session('2026-11-20', sets(from, 2, { weightKg: kg, reps, rir: 2 }))];
+      const start = suggest(exercise, { history, repRange: { min: 6, max }, targetRir: rir, related: related ? mainSiblings(to) : undefined });
+      assert.equal(start.method, 'related-lift');
+      assert.ok(start.weightKg !== null && start.weightKg >= lo && start.weightKg <= hi, `${start.weightKg}kg`);
+    });
+  }
+
+  it('원암 덤벨 로우 32kg × 10 — 체스트 서포티드 로우가 하던 덤벨 두 개 무게(64kg)를 넘지 않고 50kg 밑에서 시작한다', async () => {
+    const { mainSiblings } = await import('../mainVariants.ts');
+    const history = [session('2026-11-20', sets('one-arm-dumbbell-row', 3, { weightKg: 32, reps: 10, rir: 2 }))];
+    for (const [max, rir] of [[10, 2], [8, 3], [12, 2]] as const) {
+      const start = suggest(exerciseById('chest-supported-row') as Exercise, { history, repRange: { min: 6, max }, targetRir: rir, related: mainSiblings('chest-supported-row') });
+      assert.ok(start.weightKg! < 50, `${max}회 여유 ${rir}: ${start.weightKg}kg`);
+    }
+  });
+
+  it('보조 딥스 — 미는 힘으로 도움을 짐작한다 (어시스트 풀업처럼 체중에서 뺀 몫, 말도 "밀 수 있을 만큼")', () => {
+    const dip = exerciseById('assisted-dip') as Exercise;
+    for (const [profile, lo, hi] of [
+      [{ bodyweightKg: 75, level: 'beginner', sex: 'male' }, 30, 45],
+      [{ bodyweightKg: 80, level: 'intermediate', sex: 'male' }, 20, 35],
+      [{ bodyweightKg: 58, level: 'beginner', sex: 'female' }, 35, 44],
+    ] as const) {
+      const start = suggest(dip, { profile });
+      assert.ok(start.weightKg !== null && start.weightKg >= lo && start.weightKg <= hi, `${JSON.stringify(profile)}: 도움 ${start.weightKg}kg`);
+      assert.match(start.rationale, /밀 수 있을 만큼/);
+    }
+    assert.match(suggest(exerciseById('assisted-pull-up') as Exercise, { profile: { bodyweightKg: 75, level: 'beginner' } }).rationale, /당길 수 있을 만큼/);
+  });
+});

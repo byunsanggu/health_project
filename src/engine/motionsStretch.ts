@@ -15,6 +15,7 @@ import {
   ballAt, footOn, handsOnHips, keys, mat, pelvisFromLegs, plant, shoulderMid, solveFor, standing,
   type Cable, type Clip, type Link, type Prim,
 } from './motionKit.ts';
+import { CIRCUIT_CARDIO_CLIPS } from './motionsCardio.ts';
 import { deadBug } from './motionsCore.ts';
 import { hipThrust, squat } from './motionsLower.ts';
 import {
@@ -594,12 +595,12 @@ function armCircle(id: string): Clip {
   // 앞으로 돌리기: 아래 → 뒤 → 머리 위 → 앞 → 아래
   const forward: [number, number][] = [[0, 2], [170, 14], [150, 45], [115, 110], [80, 178], [0, 125], [0, 60]];
   const back = [...forward].reverse();
+  // 키를 같은 간격으로 — 앞으로 7키, 아래에서 한 번 지나(뒤로 도는 시작), 뒤로 7키(끝 키가 처음 자세). 예전엔 아래를 지나는 키를
+  // 반 칸 사이에 끼워 넣어, 그 앞뒤로 팔이 두 배 빠르기(한 프레임에 손 8cm)로 휙 내려갔다 올라왔다
   const list: KeyList = [];
   forward.forEach(([p, e], i) => list.push([i / 14, i === 0 ? '앞으로 크게 돌리기' : undefined, at(p, e)]));
-  back.forEach(([p, e], i) => list.push([(7 + i) / 14, i === 0 ? '뒤로 크게 돌리기' : undefined, at(p, e)]));
-  list.push([1, undefined, at(0, 2)]);
-  // 뒤로 도는 첫 키는 앞으로 도는 끝(0, 60)과 이어진다 — 아래(0, 2)에서 한 번 지나간다
-  list.splice(7, 0, [6.5 / 14, undefined, at(0, 2)]);
+  list.push([7 / 14, '뒤로 크게 돌리기', at(0, 2)]);
+  back.forEach(([p, e], i) => list.push([(8 + i) / 14, undefined, at(p, e)]));
   return { id, cycle: 4, view: [72, 8], keys: keys(...list), scene: [], linear: true, work: [0, 1] };
 }
 
@@ -751,10 +752,11 @@ function wristElbow(id: string): Clip {
   const list: KeyList = [];
   for (let i = 0; i < 8; i += 1) list.push([i * 0.06, i === 0 ? '손목 돌리기' : undefined, at(circle[i % 4]!)]);
   list.push([0.48, undefined, at(fwdArm(48, 180))]);
-  list.push([0.54, '팔꿈치 굽혔다 펴기', at(curlArm(8))]);
-  list.push([0.64, undefined, at(curlArm(138))]);
+  // 앞으로 든 팔을 내려 굽히기로 — 0.26초에 팔을 다 내리면 손이 한 프레임에 9cm씩 휙 떨어졌다. 0.35초는 둔다
+  list.push([0.56, '팔꿈치 굽혔다 펴기', at(curlArm(8))]);
+  list.push([0.65, undefined, at(curlArm(138))]);
   list.push([0.74, undefined, at(curlArm(8))]);
-  list.push([0.84, undefined, at(curlArm(138))]);
+  list.push([0.83, undefined, at(curlArm(138))]);
   list.push([0.92, undefined, at(curlArm(8))]);
   list.push([1, undefined, at(circle[0]!)]);
   return { id, cycle: 4.4, view: [40, 10], keys: keys(...list), scene: [], work: [0, 1] };
@@ -1122,6 +1124,8 @@ export function stretchStyle(stepId: string): StretchStyle | null {
  */
 const CARDIO_CLIPS: Record<string, (id: string) => Clip> = {
   elliptical: ellipticalStride,
+  // 서킷의 맨몸 유산소(줄넘기 · 제자리 뛰기 · 무릎 올리기)와 에어바이크 (motionsCardio.ts)
+  ...CIRCUIT_CARDIO_CLIPS,
 };
 
 /** 유산소 종목 id(cardio.ts)의 기계 시연. 따로 만든 시연이 없으면 null */

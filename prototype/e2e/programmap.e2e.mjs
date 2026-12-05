@@ -1,5 +1,5 @@
 // 내 프로그램 — 기록 › 자세히 맨 위에 지금 과정(이름 · 하는 일 · 주마다 칸 · 이번 주 · 다음), 내 정보 › 프로그램에 짧게.
-//   몇 주째 늘지 않는 메인 종목이 있으면 오늘 › 자세히에 처방 하나 — "10% 내려 다시 쌓기"를 누르면 그 종목이 가벼워진다.
+//   몇 번 연속 늘지 않는 메인 종목이 있으면 오늘 › 자세히에 처방 하나 — "10% 내려 다시 쌓기"를 누르면 그 종목이 가벼워진다.
 import { check, onboard, tab, todayDetail, freshStorage } from './lib.mjs';
 
 const KEY = 'volume-coach.proto.state';
@@ -73,7 +73,7 @@ export default async function ({ page, url, shot }) {
   const tip = page.locator('.plateau-card');
   check(await tip.count() === 1, '늘지 않는 종목 카드가 없습니다');
   const tipText = await tip.textContent();
-  check(/주째 60kg × 8회에서 늘지 않았습니다/.test(tipText), '카드: ' + tipText);
+  check(/번 연속 60kg × 8회에서 늘지 않았습니다/.test(tipText), '카드: ' + tipText);
   check((await tip.locator('.plateau-yes').textContent()).trim() === '10% 내려 다시 쌓기', '메인 종목 처방이 내려 다시 쌓기가 아닙니다');
   const stalledId = await tip.getAttribute('data-exercise');
   const name = await page.evaluate((id) => window.FitEngine.EXERCISES.find((item) => item.id === id).name, stalledId);

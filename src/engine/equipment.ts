@@ -171,6 +171,8 @@ export const EQUIPMENT_CATALOG: readonly EquipmentItem[] = [
    * 기구 id와 종목 id가 다르다 (treadmill / treadmill-walk, stationary-bike / bike).
    */
   { id: 'elliptical-machine', name: '일립티컬 · 크로스트레이너', category: 'cardio' },
+  // 크로스핏 박스 · 요즘 헬스장의 바람개비 자전거 — 팔 손잡이도 같이 밀고 당겨 짧고 세게 타기 좋다(서킷 유산소)
+  { id: 'air-bike-machine', name: '에어바이크', category: 'cardio' },
   {
     id: 'smith-machine', name: '스미스머신', category: 'rack', common: true,
     measurement: {
@@ -359,6 +361,11 @@ export const EXERCISE_REQUIREMENTS: Record<string, readonly string[]> = {
   'smith-hip-thrust': ['smith-machine', 'bench-flat'],
   'smith-split-squat': ['smith-machine'],
   'dumbbell-pullover': ['dumbbells', 'bench-flat'],
+  // 7차
+  'dumbbell-push-press': ['dumbbells'],
+  'kettlebell-deadlift': ['kettlebells'],
+  // 어시스트 머신은 대개 풀업 · 딥스 겸용 — 무릎 패드가 몸을 들어 주는 같은 기계다
+  'assisted-dip': ['assisted-pull-up-machine'],
 };
 
 /**
@@ -594,6 +601,7 @@ export function gymFromCatalog(selection: GymSelection): GymProfile {
   if (selected.has('kettlebells')) {
     // 케틀벨은 4kg씩 뛴다. 덤벨 사다리로 계산하면 없는 무게가 처방된다.
     overrides['kettlebell-swing'] = { kind: 'dumbbell', availableKg: [...KETTLEBELL_LADDER] };
+    overrides['kettlebell-deadlift'] = { kind: 'dumbbell', availableKg: [...KETTLEBELL_LADDER] };
     // 덤벨 없이 케틀벨로 하는 고블릿 스쿼트도 케틀벨 무게로
     if (!selected.has('dumbbells') && overrides['goblet-squat'] !== 'unavailable') {
       overrides['goblet-squat'] = { kind: 'dumbbell', availableKg: [...KETTLEBELL_LADDER] };
@@ -897,8 +905,8 @@ export const EQUIPMENT_GUIDE: Record<string, EquipmentGuide> = {
     look: '벨트가 돌아가는 위를 걷거나 뛰는 기계입니다',
   },
   'stationary-bike': {
-    // 에어바이크(어썰트바이크)는 팔 손잡이도 같이 움직이지만, 앱에서 쓰는 자리(몸 풀기 · 유산소)는 실내 자전거와 같다
-    aka: ['사이클', '실내 사이클', '실내자전거', '스핀 바이크', '스피닝', '자전거', '리컴번트', '에어바이크', '에어 바이크', '어썰트바이크', '어썰트 바이크'],
+    // 에어바이크(어썰트바이크)는 따로 있다 — 팔 손잡이까지 같이 밀고 당기는 기계라 서킷 유산소에서 따로 쓴다
+    aka: ['사이클', '실내 사이클', '실내자전거', '스핀 바이크', '스피닝', '자전거', '리컴번트'],
     look: '바퀴 없이 페달만 밟는 자전거입니다',
   },
   'rowing-machine': {
@@ -912,6 +920,10 @@ export const EQUIPMENT_GUIDE: Record<string, EquipmentGuide> = {
   'elliptical-machine': {
     aka: ['일립티컬', '엘립티컬', '크로스트레이너', '크로스 트레이너', '일립티컬 머신'],
     look: '양발을 긴 발판에 올리고 손잡이를 앞뒤로 밀며 타원을 그리는 기계입니다',
+  },
+  'air-bike-machine': {
+    aka: ['에어바이크', '에어 바이크', '어썰트바이크', '어썰트 바이크', '팬바이크', '팬 바이크', '바람개비 자전거'],
+    look: '앞에 커다란 바람개비 바퀴가 달린 자전거입니다. 페달과 함께 두 손잡이도 앞뒤로 움직입니다',
   },
   'smith-machine': {
     aka: ['스미스', '레일 달린 바벨', '가이드 바벨', '스미스 머신', '스미스 랙', '멀티프레스'],
@@ -991,6 +1003,7 @@ export const EQUIPMENT_SHORT: Readonly<Record<string, string>> = {
   'rowing-machine': '앉아서 줄 당기며 미끄러지기',
   'stair-climber': '돌아 올라오는 계단 오르기',
   'elliptical-machine': '발판 밀며 타원 그리기',
+  'air-bike-machine': '팔과 다리로 같이 밟는 자전거',
   'smith-machine': '레일 따라 움직이는 바벨',
 };
 

@@ -9,7 +9,7 @@
  * motions.ts가 EXTRA_MOTIONS를 표에 더한다.
  */
 import {
-  ARM_REACH, STAND_HEIGHT, block, cableTower, flatBench, hangingArms, keys, lying, mat, plank, plant, seatBench, seated, shoulderMid,
+  ARM_REACH, STAND_HEIGHT, block, cableTower, flatBench, hangingArms, keys, lying, mat, placeShoulders, plank, plant, seatBench, seated, shoulderMid,
   solveFor, solvePose, standing,
   type Clip, type Key, type Prim,
 } from './motionKit.ts';
@@ -486,8 +486,13 @@ function mountainClimber(id: string, fault?: string): Clip {
     ankle: [side * 0.1, 0.15, base.pelvis[2] + 0.02], fwd: normalize([0, -0.55, 1]), up: normalize([0, 1, 0.55]), pole: [0, 0.15, 1],
   });
   const change = fault === 'hips-up' ? piked : (p: Pose3) => p;
-  const right = change({ ...base, legR: drive(-1) });
-  const left = change({ ...base, legL: drive(1) });
+  /*
+   * 무릎을 당기는 동안은 엉덩이가 조금 오른다(어깨는 손 위에 그대로) — 판자 높이 그대로 다리를 접으면 넓적다리가 곧게 아래를 보는
+   * 순간 무릎이 바닥을 뚫는다(골반 높이 < 넓적다리 길이). 판자 발을 발볼로 딛게 바꾸며 몸이 3cm 낮아져 드러났다
+   */
+  const hipsUp = (p: Pose3, deg: number): Pose3 => placeShoulders({ ...p, pitch: (p.pitch ?? 90) + deg }, shoulderMid(p));
+  const right = change(hipsUp({ ...base, legR: drive(-1) }, 8));
+  const left = change(hipsUp({ ...base, legL: drive(1) }, 8));
   const label = fault === 'hips-up' ? '엉덩이가 솟음' : undefined;
   // 두 다리를 바꾸는 사이에 판자 자세를 한 번 지난다 — 바로 이으면 두 무릎이 같이 바닥으로 내려앉았다
   const flat = change(base);
@@ -495,7 +500,7 @@ function mountainClimber(id: string, fault?: string): Clip {
   const swing = (side: 1 | -1): Pose3 => {
     const rest = (side > 0 ? base.legL : base.legR)!.ankle!;
     const leg: LegSpec = { ankle: [side * 0.1, 0.3, (rest[2] + base.pelvis[2]) / 2], fwd: normalize([0, -0.8, 0.6]), up: normalize([0, 0.6, 0.8]), pole: [0, 0.15, 1] };
-    return change(side > 0 ? { ...base, legL: leg } : { ...base, legR: leg });
+    return change(hipsUp(side > 0 ? { ...base, legL: leg } : { ...base, legR: leg }, 8));
   };
   const list: KeyList = [
     [0, label ?? '오른 무릎 당기기', right], [0.125, undefined, swing(-1)], [0.25, undefined, flat], [0.375, undefined, swing(1)],

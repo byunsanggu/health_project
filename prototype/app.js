@@ -496,6 +496,9 @@
         topSet: state.topSet,
         repSuggestSkip: state.repSuggestSkip,
         plateauFixes: state.plateauFixes,
+        // 밀린 주를 고른 날로 마무리하기로 했으면 그 주의 계획 · 그 주에 "그대로 두기"를 눌렀는가 — 이 폰에만
+        weekPlan: state.weekPlan,
+        catchUpSkip: state.catchUpSkip,
         mobility: state.mobility,
         // PT 몸 풀기를 어디까지 했는지 — 오늘만(날짜가 붙어 있다). 다시 켜도 목록이 "3/7 하다 멈춤"을 말하고 그 동작부터 잇는다
         ptPrep: state.ptPrep,
@@ -828,6 +831,8 @@
       state.topSet = Boolean(settings.topSet);
       state.repSuggestSkip = settings.repSuggestSkip || {};
       state.plateauFixes = settings.plateauFixes && typeof settings.plateauFixes === 'object' ? settings.plateauFixes : {};
+      state.weekPlan = settings.weekPlan && Array.isArray(settings.weekPlan.days) ? settings.weekPlan : null;
+      state.catchUpSkip = typeof settings.catchUpSkip === 'string' ? settings.catchUpSkip : null;
       state.mobility = settings.mobility || null;
       state.ptPrep = settings.ptPrep || null;
       state.skipToday = settings.skipToday || null;
@@ -1183,7 +1188,33 @@
   function scheduledTemplateIndex() {
     // 서킷 위주 — 근력 날이 한 주 1~2번뿐이라 주마다 같은 날만 하지 않게, 지금까지 한 근력 날 수로 돈다
     if (LIVE && circuitFocusOn()) return circuitStrengthIndex();
-    return weekSessionsDone() % state.program.templates.length;
+    return programIndexAt(weekSessionsDone());
+  }
+
+  /**
+   * 밀린 주를 고른 날로 마무리하는 중인가(E.weekCatchUp을 적용했다) — 이번 주 것이고, 고른 날 이름이 지금 프로그램과 같을 때만.
+   * 프로그램을 다시 짰으면(새 과정 · 내 루틴) 템플릿 번호가 다른 날을 가리키니 버린다.
+   */
+  function activeWeekPlan() {
+    var plan = state.weekPlan;
+    if (!LIVE || !plan || plan.monday !== state.monday || !state.program || !state.program.templates) return null;
+    var templates = state.program.templates;
+    var same = Array.isArray(plan.days) && plan.days.length > 0 && plan.days.every(function (day, i) {
+      return templates[day] && plan.names && templates[day].name === plan.names[i];
+    });
+    return same ? plan : null;
+  }
+
+  /**
+   * 이번 주 order번째(0부터) 프로그램 날의 템플릿 번호 — 보통은 차례대로(order % 날 수). 밀린 주를 고른 날로 마무리하는 중이면
+   * 고른 때부터는 고른 날을 차례로, 다 하면 다시 차례대로. 빠진 날은 이번 주에 하지 않고, 다음 주는 처음(①)부터다.
+   */
+  function programIndexAt(order) {
+    var count = state.program.templates.length;
+    var plan = activeWeekPlan();
+    var k = plan ? order - plan.from : -1;
+    if (plan && k >= 0 && k < plan.days.length) return Math.min(plan.days[k], count - 1);
+    return order % count;
   }
 
   /** 실제로 오늘 할 날. 직접 고른 게 있으면 그것. */
@@ -1383,6 +1414,13 @@
     repSuggestSkip: {},
     // 멈춘 종목에 한 처방 { 종목id: { kind, date } } — 그날부터 다시 센다. 운동 기록으로 계산한 것이라 이 폰에만
     plateauFixes: {},
+    /*
+     * 밀린 주를 고른 날로 마무리하기 — { monday, from: 고를 때까지 이번 주에 한 운동 수, days: 템플릿 번호(할 순서),
+     * names: 그때 날 이름(프로그램이 바뀌었으면 버린다), dates: 놓을 날 }. 그 주가 지나면 저절로 안 쓴다.
+     */
+    weekPlan: null,
+    /** 이번 주 밀린 주 카드에 "그대로 두기"를 누른 주의 월요일 */
+    catchUpSkip: null,
     friendName: null,
     friendCode: null,
     friends: [],
@@ -2411,8 +2449,8 @@
           if (!plateauResetFor(item.exercise.id)) return item;
           return Object.assign({}, item, {
             note: E.isAssisted(item.exercise)
-              ? '몇 주째 늘지 않아 이번에는 도움을 한 칸 늘리고, 여기서 다시 줄여 갑니다.'
-              : '몇 주째 늘지 않아 이번에는 10% 가볍게 하고, 여기서 다시 올립니다.',
+              ? '몇 번 연속 늘지 않아 이번에는 도움을 한 칸 늘리고, 여기서 다시 줄여 갑니다.'
+              : '몇 번 연속 늘지 않아 이번에는 10% 가볍게 하고, 여기서 다시 올립니다.',
             sets: item.sets.map(function (set) {
               // 도와주는 기계(어시스트 풀업)는 도움을 늘려서 쉽게 — 도움 0(맨몸)이었어도 한 칸
               if (set.weightKg != null && E.isAssisted(item.exercise)) return Object.assign({}, set, { weightKg: E.easierLoad(item.exercise, set.weightKg, E.RESET_FACTOR, item.loading) });
@@ -6235,7 +6273,7 @@
     var templates = state.program.templates;
     if (LIVE && circuitFocusOn()) return firstPartKind() === 'circuit' ? circuitStrengthIndex() : null;
     var counted = E.hasWorkout({ sets: state.todaySets.concat(state.circuitSets || []), circuit: circuitTodayList() }) ? 1 : 0;
-    var at = ((LIVE ? weekDoneBefore() : todayIndex()) + counted) % templates.length;
+    var at = LIVE ? programIndexAt(weekDoneBefore() + counted) : (todayIndex() + counted) % templates.length;
     // 첫 운동을 다른 날로 바꿔 했는데(다른 날 하기) 그날이 차례면 — 건너뛴 원래 차례의 날을
     if (state.dayOverride != null && at === currentTemplateIndex()) at = scheduledTemplateIndex();
     return at;
@@ -6914,7 +6952,7 @@
     ]);
   }
 
-  /* ── 멈춘 종목 — 몇 주째 늘지 않는 종목에 처방 하나 ─────────── */
+  /* ── 멈춘 종목 — 몇 번 연속 늘지 않는 종목에 처방 하나 ─────────── */
 
   /** 지금 프로그램에서 멈춘 종목(오래 멈춘 순). 내 루틴이어도 본다 — 종목 바꾸기만 권하지 않는다. */
   function currentPlateaus() {
@@ -6962,6 +7000,10 @@
         templates: state.program.templates.map(function (template) {
           return Object.assign({}, template, {
             slots: template.slots.map(function (slot) {
+              // 격주로 번갈아 하던 짝이 멈췄으면 짝만 바꾼다 — 그 자리의 원래 종목은 그대로 번갈아 한다
+              if (slot.alternate && slot.alternate.exerciseId === exercise.id && slot.exerciseId !== exercise.id) {
+                return Object.assign({}, slot, { alternate: Object.assign({}, slot.alternate, { exerciseId: to.id }) });
+              }
               if (slot.exerciseId !== exercise.id) return slot;
               // 고른 종목을 매주 한다 — 격주로 번갈아 하던 종목은 이 자리에서 뺀다
               var swapped = Object.assign({}, slot, { exerciseId: to.id });
@@ -7430,7 +7472,7 @@
     var sameWeek = known && date <= E.addDays(state.monday, 6);
     var nextIndex = !LIVE ? (currentTemplateIndex() + 1) % templates.length
       // 오늘 운동 다음 — 하루 두 번 운동한 날(두 번째가 프로그램 다음 날)이면 둘을 다 지나서
-      : sameWeek ? programDaysThroughToday() % templates.length : 0;
+      : sameWeek ? programIndexAt(programDaysThroughToday()) : 0;
     // 그날이 속한 주의 템플릿 — 다음 주로 넘어가면 격주 종목이 바뀐다(금요일에 본 예고와 월요일 화면이 같게).
     // 날을 모르면(이번 주에 남은 계획일이 없다) 다음 주다
     templates = weekTemplatesFor(known ? date : E.addDays(state.monday, 7));
@@ -7965,6 +8007,11 @@
       var restNotes = conditioningPlanNotes(false);
       screen.appendChild(restNotes.length ? restNotes[0]
         : el('p', { class: 'hint-line rest-day-text', text: '쉬는 날에는 가볍게 걷거나 스트레칭만 해도 충분합니다. 근육은 쉬는 동안 자랍니다.' }));
+      // 걷기 · 스트레칭은 누르면 바로 — 있는 유산소 기록 · 따라 하는 스트레칭으로
+      screen.appendChild(restDayLine(null));
+    } else if (restLineMode()) {
+      // 계획상 쉬는 요일 · 약속을 채운 날 — 목록은 그대로 두고(해도 된다) 조용한 한 줄
+      screen.appendChild(restDayLine('쉬는 날'));
     }
 
     renderWarnings();
@@ -7982,6 +8029,10 @@
     // 지난번에 아프다고 했으면 시작 전에 그것 하나만 묻는다 — 오늘 할 운동이 바뀌는 질문이라서
     var painAsk = painAskCard();
     if (painAsk) screen.appendChild(painAsk);
+
+    // 이번 주가 밀렸으면 — 남은 날에 할 수 있는 만큼, 덜 한 부위부터(누르면 이번 주 남은 차례가 그 날들로)
+    var catchUp = restDay ? null : catchUpNow();
+    if (catchUp) screen.appendChild(catchUpCard(catchUp));
 
     if (!detail) {
       if (nextLift) screen.appendChild(simplePlanRow(nextLift, doneSets > 0 ? '다음 운동' : '첫 운동', firstChallenge));
@@ -8662,6 +8713,193 @@
   function todayRestDay() {
     // 하루 두 번째 운동을 고른 날은 쉬는 날이 아니다(스스로 골랐다)
     return LIVE && !secondPart() && state.todaySets.length === 0 && !state.sessionStartedAt && weekSessionsDone() >= trainingDays().length;
+  }
+
+  /* ── 이번 주가 밀렸을 때 · 쉬는 날 한 줄 ─────────────────────
+   *
+   * 엔진 weekCatchUp.ts. 이번 주 약속까지 남은 횟수를 남은 날에 다 못 놓으면(하루 한 번 · 프로그램이 원래 붙여 하는 만큼 ·
+   * 같은 부위를 크게 쓰는 날은 이틀 연속 두지 않고) 오늘 화면에 조용한 카드 하나 — "이번 주 남은 3일에 2번만 해도 됩니다 ·
+   * 하체 ① · 상체 ②". 이번 주에 덜 한 부위를 채우는 날을 고른다. 누르면 이번 주 남은 차례가 그 날들이 된다(state.weekPlan →
+   * programIndexAt). 빠지는 날은 이번 주에 하지 않고, 다음 주는 처음(①)부터 평소대로다. 약속 횟수(streak.ts)는 프로그램의
+   * 주 횟수 하나로 모든 주를 세서 한 주만 줄이는 길이 없다 — 그래서 횟수는 그대로 두고 한 만큼 센다고 말한다.
+   *
+   * 쉬는 날 한 줄 — 계획상 쉬는 요일(오늘 쉬어도 남은 운동 요일에 다 할 수 있다) · 약속을 이미 채운 날, 오늘 아직 운동을 안
+   * 했으면 "쉬는 날 · 10분 걷기 · 스트레칭". 누르면 있는 가벼운 흐름(유산소 기록 · 혼자 따라 하는 스트레칭)을 연다. 해도 되고
+   * 안 해도 된다 — 알림도 말소리도 없고, 운동한 날로 세지 않는다(약속 · 시즌 · 연속은 근력 본세트 · 서킷만 센다).
+   */
+
+  /** 남은 날에 다 못 하면 고른 날들(E.weekCatchUp) — 시작 전, 직접 고른 날이 없고, 이번 주에 아직 안 정했을 때만. */
+  function catchUpNow() {
+    if (!LIVE || !state.program || !state.program.templates || !state.program.templates.length || !state.todayDate || !state.monday) return null;
+    if (state.started || state.todaySets.length > 0 || state.sessionStartedAt || state.sessionClosed) return null;
+    // 하루 두 번째 운동 · 직접 고른 날 · 서킷 위주(차례가 근력 날 수로 돈다)는 묻지 않는다
+    if (secondPart() || state.dayOverride != null || circuitFocusOn()) return null;
+    if (state.catchUpSkip === state.monday || (state.weekPlan && state.weekPlan.monday === state.monday)) return null;
+    try {
+      return E.weekCatchUp({
+        templates: weekTemplatesFor(state.todayDate),
+        index: index,
+        monday: state.monday,
+        today: state.todayDate,
+        done: weekDoneBefore(),
+        target: currentStreak().thisWeek.target,
+        trainedToday: false,
+        history: state.history.filter(function (item) { return item.date < state.todayDate; }),
+        plannedWeekdays: trainingDays(),
+        level: (state.lifter && state.lifter.level) || (state.block && state.block.level) || undefined,
+      });
+    } catch (err) {
+      return null;
+    }
+  }
+
+  /** 고른 날로 이번 주를 마무리한다 — 남은 차례가 그 날들로. 오늘 목록도 그 첫 날로 다시 짠다. */
+  function applyCatchUp(plan) {
+    var templates = state.program.templates;
+    if (!plan.days.every(function (day) { return templates[day]; })) return;
+    state.weekPlan = {
+      monday: state.monday,
+      from: weekDoneBefore(),
+      days: plan.days.slice(),
+      names: plan.days.map(function (day) { return templates[day].name; }),
+      dates: plan.dates.slice(),
+    };
+    state.dayOverride = null;
+    pushLog('이번 주', '이번 주는 <b>' + plan.daysLine + '</b>' + particleOf(plan.names[plan.names.length - 1], '으로/로') +
+      ' 마무리합니다. 약속 횟수는 그대로 두고 한 만큼 셉니다.');
+    rebuildSession();
+    persist();
+    render();
+  }
+
+  /** 밀린 주 카드 — 고른 날과 "이렇게 하기" · "그대로 두기". 안 누르면 아무것도 안 바뀐다. 그대로 두면 이번 주에는 다시 묻지 않는다. */
+  function catchUpCard(plan) {
+    return el('div', { class: 'notice catchup-card', role: 'group', 'aria-label': '이번 주가 밀렸을 때' }, [
+      el('div', { class: 'catchup-title', text: plan.title }),
+      el('div', { class: 'catchup-days', text: plan.daysLine }),
+      el('p', { class: 'hint-line', text: plan.note }),
+      el('div', { class: 'chip-row' }, [
+        el('button', {
+          type: 'button', class: 'pick catchup-yes', text: '이렇게 하기',
+          onclick: function () { applyCatchUp(plan); },
+        }),
+        el('button', {
+          type: 'button', class: 'pick catchup-no', text: '그대로 두기',
+          onclick: function () {
+            state.catchUpSkip = state.monday;
+            persist();
+            render();
+          },
+        }),
+      ]),
+    ]);
+  }
+
+  /** 이번 주 남은 고른 날 이름 — 밀린 주를 고른 날로 마무리하는 중일 때만. 다 했으면 빈 배열. */
+  function weekPlanLeft() {
+    var plan = activeWeekPlan();
+    if (!plan) return null;
+    // 이번 주에 한 운동 수 — 오늘 한 것까지(약속과 같은 셈)
+    var done = weekDoneBefore() + E.workoutCount(todayDayLog());
+    var left = [];
+    for (var k = Math.max(0, done - plan.from); k < plan.days.length; k += 1) left.push(E.dayShortName(plan.names[k]));
+    return left;
+  }
+
+  /** 연속 카드 한 줄 — 고른 날로 마무리하는 중이고 아직 약속을 못 채운 주면 "이번 주는 상체 ②로 마무리합니다 · 한 만큼 셉니다". */
+  function catchUpStreakLine(streak) {
+    if (!streak || !streak.thisWeek || streak.thisWeek.kept || !streak.thisWeek.open) return null;
+    var left = weekPlanLeft();
+    if (!left) return null;
+    if (left.length === 0) return '이번 주는 고른 날을 다 했습니다. 약속 횟수는 그대로 두고 한 만큼 셉니다.';
+    return '이번 주는 ' + left.join(' · ') + particleOf(left[left.length - 1], '으로/로') + ' 마무리합니다. 한 만큼 셉니다.';
+  }
+
+  /**
+   * 쉬는 날 한 줄을 띄울 날인가 — 'kept'(이번 주 약속을 채웠다 · 가볍게 하는 주의 절반 같은) · 'planned'(계획상 쉬는 요일).
+   * 약속한 날을 다 한 날(todayRestDay)은 제목부터 쉬는 날이라 따로 그린다. 오늘 운동을 했거나 시작했으면 없다.
+   * 계획상 쉬는 요일은 처음 쓰는 주에는 띄우지 않는다 — 첫 운동을 하러 온 날일 수 있다.
+   */
+  function restLineMode() {
+    if (!LIVE || !state.program || !state.todayDate || !state.monday || todayRestDay()) return null;
+    if (state.started || state.todaySets.length > 0 || state.sessionStartedAt || state.sessionClosed || secondPart()) return null;
+    var streak = currentStreak();
+    if (streak.thisWeek.kept) return 'kept';
+    if (firstWeek()) return null;
+    var plan = activeWeekPlan();
+    try {
+      return E.plannedRestDay({
+        monday: state.monday, today: state.todayDate, plannedWeekdays: trainingDays(), done: weekDoneBefore(),
+        target: plan ? plan.from + plan.days.length : streak.thisWeek.target,
+        plannedDates: plan ? plan.dates : undefined,
+      }) ? 'planned' : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  /** "쉬는 날 · 10분 걷기 · 스트레칭" — label이 없으면(제목이 이미 쉬는 날) 둘만. 한 것은 ✓ */
+  function restDayLine(label) {
+    var walked = state.cardioToday.length > 0;
+    var stretched = restStretchDone();
+    return el('div', { class: 'rest-line', role: 'group', 'aria-label': '쉬는 날 — 해도 되고 안 해도 됩니다' }, [
+      label ? el('span', { class: 'rest-line-key', text: label }) : null,
+      el('button', {
+        type: 'button', class: 'rest-chip rest-walk', 'aria-pressed': String(walked),
+        text: walked ? '유산소 ✓' : '10분 걷기', 'aria-label': walked ? '유산소 기록 보기' : '10분 걷기 — 유산소 기록 열기',
+        onclick: openRestWalk,
+      }),
+      el('button', {
+        type: 'button', class: 'rest-chip rest-stretch', 'aria-pressed': String(stretched),
+        text: stretched ? '스트레칭 ✓' : '스트레칭', 'aria-label': '스트레칭 — 그림을 보며 따라 하기',
+        onclick: startRestStretch,
+      }),
+    ]);
+  }
+
+  /** 10분 걷기 — 오늘 › 자세히의 유산소 기록을 빠르게 걷기 10분 · 편하게로 채워 연다(기록하기는 사람이 누른다). */
+  function openRestWalk() {
+    state.todayDetail = true;
+    state.extrasOpen = true;
+    if (!state.cardioDraft && state.cardioToday.length === 0) {
+      state.cardioDraft = { exerciseId: 'brisk-walk', minutes: 10, zone: 'easy', before: false };
+    }
+    persist();
+    render();
+    var sheet = document.getElementById('cardio-sheet');
+    if (sheet && sheet.scrollIntoView) sheet.scrollIntoView({ block: 'start' });
+  }
+
+  /** 스트레칭 — 혼자 따라 하는 마무리 스트레칭 화면을 쉬는 날용으로(최근에 쓴 부위 위주). PT여도 말 없이 같은 화면. */
+  function startRestStretch() {
+    state.soloCool = { date: state.todayDate, active: true, done: false, checked: [], focus: null, endsAt: null, rest: true };
+    persist();
+    render();
+    screen.scrollTop = 0;
+  }
+
+  function restStretchDone() {
+    return Boolean(state.soloCool && state.soloCool.rest && state.soloCool.date === state.todayDate && state.soloCool.done);
+  }
+
+  /** 쉬는 날 스트레칭 부위 — 지난 사흘 동안 세트를 많이 한 부위부터, 모자라면 자주 뭉치는 곳(뒤허벅지 · 엉덩이 · 가슴 · 등 …). */
+  function restStretchMuscles() {
+    var count = {};
+    var since = E.addDays(state.todayDate, -3);
+    state.history.forEach(function (session) {
+      if (session.date < since || session.date >= state.todayDate) return;
+      (session.sets || []).forEach(function (set) {
+        if (set.warmup || !(set.reps > 0)) return;
+        var exercise = index.get(set.exerciseId);
+        var muscle = exercise && E.primaryMuscle(exercise);
+        if (muscle) count[muscle] = (count[muscle] || 0) + 1;
+      });
+    });
+    var out = Object.keys(count).sort(function (a, b) { return count[b] - count[a]; });
+    ['hamstrings', 'glutes', 'chest', 'back', 'quads', 'calves', 'rearDelt'].forEach(function (muscle) {
+      if (out.indexOf(muscle) < 0) out.push(muscle);
+    });
+    return out;
   }
 
   /** 코치 소리가 아직 잠겨 있는가(사람이 한 번도 안 눌렀다). 소리를 아예 못 내는 폰이면 잠긴 게 아니다. */
@@ -11882,7 +12120,15 @@
    * 없이 돌아갔다. 다 마친 뒤 고를 수 있게 둔다 — 같은 동작 목록(E.cooldownFor)과 같은 그림.
    */
   function coolMoves() {
-    return E.cooldownFor(trainedMusclesToday());
+    var trained = trainedMusclesToday();
+    // 쉬는 날 스트레칭 — 오늘 쓴 부위가 없으니 최근에 쓴 부위 위주로
+    if (trained.length === 0 && restStretchRun()) return E.cooldownFor(restStretchMuscles());
+    return E.cooldownFor(trained);
+  }
+
+  /** 지금 스트레칭이 쉬는 날 것인가(오늘 › 쉬는 날 한 줄에서 열었다) */
+  function restStretchRun() {
+    return Boolean(state.soloCool && state.soloCool.rest && state.soloCool.date === state.todayDate);
   }
 
   function soloCoolActive() {
@@ -11890,7 +12136,8 @@
   }
 
   function soloCoolDone() {
-    return Boolean(state.soloCool && state.soloCool.date === state.todayDate && state.soloCool.done);
+    // 쉬는 날 스트레칭을 했어도 운동한 뒤의 마무리 스트레칭은 따로 고를 수 있다
+    return Boolean(state.soloCool && state.soloCool.date === state.todayDate && state.soloCool.done && !state.soloCool.rest);
   }
 
   /** "마무리 스트레칭 4분 (선택)" — 혼자 하는 날, 세트를 한 뒤, 아직 안 했을 때만. */
@@ -11916,19 +12163,22 @@
   }
 
   function finishSoloCool(stopped) {
+    var what = restStretchRun() ? '스트레칭' : '마무리 스트레칭';
     state.soloCool = Object.assign({}, state.soloCool, { active: false, done: true, endsAt: null });
-    pushLog('마무리 스트레칭', stopped ? '마무리 스트레칭을 그만뒀습니다.' : '마무리 스트레칭을 마쳤습니다.');
+    pushLog(what, stopped ? what + '을 그만뒀습니다.' : what + '을 마쳤습니다.');
     persist();
     render();
   }
 
   function renderSoloCoolStage() {
     var moves = coolMoves();
+    // 쉬는 날 스트레칭 — 오늘 운동이 없으니 "마무리"가 아니라 그냥 스트레칭, 최근에 쓴 부위 위주
+    var rest = restStretchRun() && trainedMusclesToday().length === 0;
     screen.appendChild(el('div', { class: 'session-head' }, [
-      el('h2', { text: '마무리 스트레칭' }),
-      el('p', { class: 'meta', text: '오늘 쓴 부위 위주로 ' + E.mobilityMinutes(moves) + '분 · 혼자 따라 하기' }),
+      el('h2', { text: rest ? '스트레칭' : '마무리 스트레칭' }),
+      el('p', { class: 'meta', text: (rest ? '최근에 쓴 부위 위주로 ' : '오늘 쓴 부위 위주로 ') + E.mobilityMinutes(moves) + '분 · 혼자 따라 하기' }),
     ]));
-    screen.appendChild(stretchSheet(state.soloCool, moves, '오늘 쓴 부위 풀기',
+    screen.appendChild(stretchSheet(state.soloCool, moves, rest ? '쉬는 날 풀기' : '오늘 쓴 부위 풀기',
       '아프지 않을 만큼만 늘리고, 숨은 참지 말고 길게 내쉬세요.'));
     screen.appendChild(el('button', {
       type: 'button', class: 'finish cool-done', text: '스트레칭 끝',
@@ -15936,7 +16186,8 @@
     // PT — 마지막 종목 뒤, 스트레칭 앞의 마무리 운동
     if (ptOn() && state.started && state.ptRun && state.ptRun.finisher && finisherPending()) return renderFinisherScreen();
     // 혼자 하는 마무리 스트레칭도 그 화면 하나만 — 하루를 닫기 전이든 뒤든
-    if (!ptOn() && soloCoolActive()) return renderSoloCoolStage();
+    // 쉬는 날 스트레칭은 PT여도 같은 화면(말 없이 그림으로 따라 하기)
+    if (soloCoolActive() && (!ptOn() || restStretchRun())) return renderSoloCoolStage();
     // 서킷 날 — 오늘 운동 대신 서킷을 골랐거나, 서킷 위주의 서킷 날(근력 운동을 시작하기 전)
     if (!state.sessionClosed && circuitDayToday()) return renderCircuitDay();
     // 하루 두 번째 운동이 유산소만이면 그 카드 하나 — 근력 종목 목록(다음 날)을 보이지 않는다
@@ -16947,7 +17198,7 @@
     // 하루 두 번째 서킷 · 유산소면 차례(scheduledTemplateIndex)가 이미 첫 운동 다음 날이다 — 그날이 다음 운동 날
     var parts = secondPart();
     var ahead = parts && parts.kind !== 'strength' ? 0 : 1;
-    var next = templates[(scheduledTemplateIndex() + ahead) % templates.length];
+    var next = templates[ahead && LIVE ? programIndexAt(weekSessionsDone() + ahead) : (scheduledTemplateIndex() + ahead) % templates.length];
     var weight = muscleWeightsOf((next.slots || []).map(function (slot) { return { exercise: index.get(slot.exerciseId), sets: slot.sets || 0 }; }));
     var top = Math.max.apply(null, [0].concat(Object.keys(weight).map(function (muscle) { return weight[muscle]; })));
     return Object.keys(weight)
@@ -19727,7 +19978,7 @@
     var load = E.weeklyLoad(cardioWeekLogs());
     body.appendChild(el('p', { class: 'hint-line', text: load.text }));
 
-    screen.appendChild(el('div', { class: 'sheet' }, [
+    screen.appendChild(el('div', { class: 'sheet', id: 'cardio-sheet' }, [
       el('div', { class: 'sheet-head' }, [
         el('h3', { text: '유산소 추가' }),
         el('span', { class: 'meta', text: '근력 세트와 따로 셉니다' }),
@@ -21637,6 +21888,25 @@
       input.todayName = count >= 2 ? firstName + ' · ' + E.dayShortName(state.session.name) : firstName;
       input.nextIndex = programDaysThroughToday();
     }
+    /*
+     * 밀린 주를 고른 날로 마무리하는 중 — 칸 이름은 이번 주 몇 번째 운동인지(차례)로 그 날을, 남은 칸은 고른 날만큼,
+     * 고른 날짜의 요일부터 채운다(전신 · 전신을 이틀 연속 두지 않은 그 자리).
+     */
+    var plan = activeWeekPlan();
+    if (plan) {
+      var orderNames = [];
+      for (var order = 0; order < 14; order += 1) {
+        orderNames.push(E.dayShortName((state.program.templates[programIndexAt(order)] || {}).name || ''));
+      }
+      input.templateNames = orderNames;
+      if (!input.todayName) input.todayName = E.dayShortName((state.program.templates[currentTemplateIndex()] || {}).name || '');
+      if (input.nextIndex == null) input.nextIndex = weekSessionsDone() + 1;
+      input.target = Math.min(input.target, plan.from + plan.days.length);
+      var planDays = (plan.dates || []).map(function (date) {
+        return Math.round((Date.parse(date + 'T00:00:00Z') - Date.parse(state.monday + 'T00:00:00Z')) / 86400000);
+      }).filter(function (weekday) { return weekday >= 0 && weekday <= 6; });
+      if (planDays.length) input.plannedWeekdays = planDays;
+    }
     // 서킷만 한 날은 칸 이름도 "서킷" — 그날 하려던 근력 운동 이름이 붙으면 한 줄 안 것처럼 읽힌다
     return E.weekView(input).map(function (cell) {
       return circuitDays[cell.date] && cell.kind === 'done' ? Object.assign({}, cell, { name: '서킷' }) : cell;
@@ -22291,7 +22561,7 @@
           (streak.thisWeek.deload ? ' · 가볍게 하는 주' : '') }),
       ]),
       withStrip ? weekStrip() : null,
-      el('p', { class: 'streak-msg', text: streak.message }),
+      el('p', { class: 'streak-msg', text: catchUpStreakLine(streak) || streak.message }),
       streak.best > streak.current
         ? el('p', { class: 'hint-line', text: '최고 ' + streak.best + '주 연속' })
         : null,

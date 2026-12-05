@@ -254,12 +254,16 @@ function ballAt2(x: number, z: number, heel: number): LegSpec {
 
 /* ── 딥스 ───────────────────────────────────────── */
 
-export function dip(id: string, kind: 'chest' | 'triceps' | 'machine', fault?: string): Clip {
+export function dip(id: string, kind: 'chest' | 'triceps' | 'machine' | 'assisted', fault?: string): Clip {
   if (kind === 'machine') return machineDip(id, fault);
   const barY = 1.15;
   const half = 0.25;
-  const chest = kind === 'chest';
-  const legs = { legL: { fk: [chest ? 26 : 12, 4, 0, 80, -20] }, legR: { fk: [chest ? 26 : 12, 4, 0, 80, -20] } };
+  // 보조 딥스 — 가슴 딥스처럼 살짝 숙이고, 무릎을 꿇어 정강이를 패드에 얹는다(어시스트 풀업과 같은 패드)
+  const assisted = kind === 'assisted';
+  const chest = kind === 'chest' || assisted;
+  const legs = assisted
+    ? { legL: { fk: [10, 4, 0, 96, -12] }, legR: { fk: [10, 4, 0, 96, -12] } }
+    : { legL: { fk: [chest ? 26 : 12, 4, 0, 80, -20] }, legR: { fk: [chest ? 26 : 12, 4, 0, 80, -20] } };
   const hand = (side: 1 | -1): ArmSpec => ({ ik: [side * half, barY + 0.02, 0.06], pole: chest ? [side * 0.55, 0.1, -1] : [side * 0.15, 0.1, -1], hand: [0, 0, 1] });
   const at = (y: number, z: number, pitch: number, extra: Partial<Pose3> = {}): Pose3 =>
     placeShoulders({ pelvis: [0, 1.2, 0], pitch, spine: 0, neck: chest ? -10 : 0, ...legs, armL: hand(1), armR: hand(-1), ...extra }, [0, y, z]);
@@ -270,6 +274,15 @@ export function dip(id: string, kind: 'chest' | 'triceps' | 'machine', fault?: s
   if (fault === 'too-deep') swap(list, [1, 2], '너무 깊이', chest ? at(barY + 0.15, 0.16, 38) : at(barY + 0.17, 0.05, 10));
   else if (fault === 'shoulders-up') swap(list, [1, 2], '어깨가 들림', chest ? at(barY + 0.3, 0.12, 30, { scap: [1, 0.4] }) : at(barY + 0.32, 0.03, 6, { scap: [1, 0.4] }));
   else if (fault === 'lean') swap(list, [1, 2], '상체가 숙여짐', at(barY + 0.3, 0.14, 34));
+  if (assisted) {
+    // 기계 — 뒤 기둥 · 위 틀, 무릎 패드는 앞 아래 축에서 뻗은 쇠 팔 끝에 달려 몸과 같이 오르내린다
+    return {
+      id, cycle: 3, view: [62, 10], keys: keys(...list),
+      scene: [...dipBars(barY, half, 0.06), ...machineFrame(-0.42, 2.1, 1.0), { kind: 'frame', p: [0, 0.04, 0], size: [1.0, 0.08, 0.8] }],
+      links: [{ kind: 'pad', bone: ['shinL', 'shinR'], u: 0.3, off: [0, 0, 0.07], size: [0.42, 0.06, 0.24], pivot: [0.45, 0.35, 0.3], leverAt: 0.22 }],
+      work: [0.53, 1], fault,
+    };
+  }
   return { id, cycle: 3, view: [62, 10], keys: keys(...list), scene: dipBars(barY, half, 0.06), work: [0.53, 1], fault };
 }
 
@@ -362,6 +375,54 @@ export function overheadPress(id: string, kind: OverheadKind, fault?: string): C
   if (kind === 'machine') scene.push(...machineFrame(-0.45, 2.0, 1.0));
   if (kind === 'barbell') scene.push(...rack(-0.5, 1.4));
   return { id, cycle: 3, view: seatedKind ? [28, 8] : [40, 8], keys: keys(...list), scene, bar, hold, links, work: [0, 0.42], fault };
+}
+
+/**
+ * 덤벨 푸시프레스 — 덤벨을 어깨에 얹고 서서, 무릎을 살짝 굽혔다(딥) 다리로 튕기는 힘으로 머리 위까지 민다. 내릴 때는 어깨로 받는다.
+ * 손은 어깨 기준 자리라, 딥 · 튕길 때 몸이 오르내리면 손도 같이 오르내린다(덤벨이 어깨에 붙어 있다)
+ */
+export function pushPress(id: string, fault?: string): Clip {
+  const feet = { legL: plant(0.16, 0, 10), legR: plant(-0.16, 0, 10) };
+  const stand: Pose3 = { pelvis: [0, STAND_HEIGHT, -0.02], pitch: 2, spine: 0, neck: 0, ...feet };
+  const hands = (body: Pose3, wide: number, high: number, ahead: number, pole: Vec3, extra: Partial<Pose3> = {}): Pose3 => {
+    const s = shoulderMid({ ...body, ...extra });
+    return {
+      ...body,
+      armL: { ik: [s[0] + wide, s[1] + high, s[2] + ahead], pole, hand: [1, 0, 0] },
+      armR: { ik: [s[0] - wide, s[1] + high, s[2] + ahead], pole: [-pole[0], pole[1], pole[2]], hand: [1, 0, 0] },
+      ...extra,
+    };
+  };
+  // 어깨에 얹은 덤벨 — 손은 어깨 바깥 · 조금 위, 팔꿈치는 앞아래
+  const rack = (body: Pose3, extra: Partial<Pose3> = {}) => hands(body, 0.34, 0.1, 0.08, [1, -0.8, 0.3], extra);
+  // 딥 — 무릎을 굽혀 몸을 6cm 낮춘다(상체는 곧게)
+  const dipBody: Pose3 = { ...stand, pelvis: [0, STAND_HEIGHT - 0.07, -0.04], pitch: 3 };
+  // 튕김 — 다리를 다 펴고 뒤꿈치가 살짝 들리며, 덤벨은 이마 높이를 지난다
+  const driveBody: Pose3 = { ...stand, pelvis: [0, STAND_HEIGHT + 0.02, -0.02], legL: plant(0.16, 0, 10, { heel: 10 }), legR: plant(-0.16, 0, 10, { heel: 10 }) };
+  const topWide = 0.17;
+  const top = (body: Pose3, extra: Partial<Pose3> = {}) =>
+    hands(body, topWide, Math.sqrt((ARM_REACH * 0.993) ** 2 - (topWide - BODY.shoulder[0]) ** 2), 0, [1, -0.2, 0], extra);
+  const start = rack(stand);
+  const list: KeyList = [
+    [0, '무릎을 살짝 굽히기', start],
+    [0.14, '다리로 튕기며 밀기', rack(dipBody)],
+    [0.28, undefined, hands(driveBody, 0.28, 0.36, 0.04, [1, -0.5, 0.1])],
+    [0.42, '머리 위', top(stand)],
+    [0.54, '어깨로 천천히 받기', top(stand)],
+    [1, undefined, start],
+  ];
+  if (fault === 'arch') {
+    const arched: Partial<Pose3> = { spine: -22, pelvis: [0, STAND_HEIGHT, 0.05] };
+    const t = shoulderMid({ ...stand, ...arched });
+    const hand = (side: 1 | -1): ArmSpec => ({ ik: [t[0] + side * 0.15, t[1] + 0.55, t[2] + 0.08], pole: [side, -0.2, 0], hand: [1, 0, 0] });
+    swap(list, [3, 4], '허리를 젖혀서 밂', { ...stand, ...arched, armL: hand(1), armR: hand(-1) });
+  } else if (fault === 'half-rep') {
+    // 어깨까지 안 내리고 머리 위에서 반만 — 다리 반동도 쓰지 못한다
+    const half = hands(stand, 0.3, 0.38, 0.03, [1, -0.5, 0]);
+    swap(list, [0, 5], '조금만 내림', half);
+    setKey(list, 1, undefined, hands(dipBody, 0.3, 0.38, 0.03, [1, -0.5, 0]));
+  }
+  return { id, cycle: 2.6, view: [40, 8], keys: keys(...list), scene: [], hold: { L: 'dumbbell', R: 'dumbbell' }, work: [0.14, 0.42], fault };
 }
 
 export function landminePress(id: string, fault?: string): Clip {

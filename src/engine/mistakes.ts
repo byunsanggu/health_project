@@ -320,6 +320,10 @@ export const MISTAKES: Record<string, readonly CommonMistake[]> = {
   'smith-hip-thrust': [THRUST_ARCH, THRUST_CHIN],
   'smith-split-squat': [LUNGE_KNEE, LUNGE_BACK],
   'dumbbell-pullover': [PULLOVER_BEND, PULLOVER_ARCH],
+  // 7차 — 같은 실수 · 같은 고치는 말(새 소리를 만들지 않는다)
+  'dumbbell-push-press': [OHP_ARCH, PRESS_HALF],
+  'kettlebell-deadlift': [ROUND_BACK, LEAN_BACK_TOP],
+  'assisted-dip': [DIP_DEEP, DIP_SHRUG],
 };
 
 /** 종목별 목록이 없을 때 동작 패턴의 기본. */

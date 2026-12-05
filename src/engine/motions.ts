@@ -147,6 +147,12 @@ const MOTIONS: Record<string, Entry> = {
   'torso-rotation': entry((f) => C.torsoRotation('torso-rotation', f), ['swing']),
   'farmers-walk': entry((f) => C.farmersWalk('farmers-walk', f), ['lean']),
 };
+// 7차 — 덤벨 푸시프레스 · 케틀벨 데드리프트 · 보조 딥스
+Object.assign(MOTIONS, {
+  'dumbbell-push-press': entry((f) => U.pushPress('dumbbell-push-press', f), ['arch', 'half-rep']),
+  'kettlebell-deadlift': entry((f) => L.hinge('kettlebell-deadlift', 'kbDeadlift', f), ['round-back', 'lean-back']),
+  'assisted-dip': entry((f) => U.dip('assisted-dip', 'assisted', f), ['too-deep', 'shoulders-up']),
+});
 Object.assign(MOTIONS, EXTRA_MOTIONS, GEAR_MOTIONS);
 
 /** 시연 동작이 있는 종목 id */

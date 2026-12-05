@@ -1021,6 +1021,33 @@ export const EXERCISES: readonly Exercise[] = [
     contribution: { chest: 0.65, back: 0.6, triceps: 0.25 },
     jointStress: { shoulder: 0.6, elbow: 0.2, lowBack: 0.1 },
   },
+  /*
+   * 7차 — 서킷 · 초보 하체에서 빠져 있던 것.
+   * 덤벨 푸시프레스는 무릎을 살짝 굽혔다 다리로 튕겨 머리 위로 미는 프레스 — 다리가 도와 스탠딩 덤벨 프레스보다 조금
+   * 무겁게 들고, 서킷의 미는 자리에서 숨도 찬다. 다리 반동을 맞추는 동작이라 중급부터.
+   * 케틀벨 데드리프트는 두 발 사이에 둔 케틀벨 하나를 두 손으로 드는 힌지 — 바벨 없이, 허리를 다치기 쉬운 처음에도
+   * 엉덩이를 뒤로 접는 법을 배운다. 스윙(튕기기)과 달리 천천히 든다.
+   * 보조 딥스는 어시스트 머신(풀업 · 딥스 겸용)의 무릎 패드가 몸을 들어 주는 딥스 — 맨몸 딥스를 한 개도 못 하는 처음에도
+   * 가슴 · 팔 뒤쪽을 민다. 숫자는 기계가 들어 주는 몫이다(어시스트 풀업과 같다).
+   */
+  {
+    id: 'dumbbell-push-press', name: '덤벨 푸시프레스', nameEn: 'Dumbbell Push Press',
+    equipment: 'dumbbell', pattern: 'verticalPush', increment: 2,
+    contribution: { frontDelt: 1, triceps: 0.55, sideDelt: 0.4, quads: 0.3, glutes: 0.2, abs: 0.15 },
+    jointStress: { shoulder: 0.65, elbow: 0.3, wrist: 0.3, lowBack: 0.25, knee: 0.2 },
+  },
+  {
+    id: 'kettlebell-deadlift', name: '케틀벨 데드리프트', nameEn: 'Kettlebell Deadlift',
+    equipment: 'dumbbell', pattern: 'hinge', increment: 4,
+    contribution: { glutes: 0.85, hamstrings: 0.75, quads: 0.35, back: 0.35, forearms: 0.3 },
+    jointStress: { lowBack: 0.4, hip: 0.3, knee: 0.25 },
+  },
+  {
+    id: 'assisted-dip', name: '보조 딥스', nameEn: 'Assisted Dip',
+    equipment: 'machine', pattern: 'horizontalPush', increment: 5,
+    contribution: { chest: 0.85, triceps: 0.8, frontDelt: 0.4 },
+    jointStress: { shoulder: 0.55, elbow: 0.4, wrist: 0.3 },
+  },
 ]
 
 /** 시간을 재는 마무리 운동에만 쓰는 맨몸 동작 — 근력 프로그램 · 대체 종목 후보에는 넣지 않는다. */
@@ -1199,6 +1226,10 @@ export const EXERCISE_AKA: Record<string, readonly string[]> = {
   'pull-up': ['턱걸이', '철봉'],
   'chin-up': ['언더그립 턱걸이', '친업'],
   'assisted-pull-up': ['보조 턱걸이', '어시스트 풀업'],
+  // 7차
+  'dumbbell-push-press': ['덤벨 푸쉬프레스', '푸시프레스', '푸쉬 프레스', '덤벨 푸시 프레스'],
+  'kettlebell-deadlift': ['케틀벨 데드', '케틀벨데드리프트', 'KB 데드리프트'],
+  'assisted-dip': ['어시스트 딥스', '어시스트 딥', '보조 딥', '머신 보조 딥스'],
 };
 
 /** 띄어쓰기 · 가운뎃점 · 괄호 · 줄표를 지우고 소문자로 — '덤벨 컬'과 '덤벨컬'이 같은 말이다. */

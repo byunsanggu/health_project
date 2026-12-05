@@ -119,9 +119,10 @@ export function squat(id: string, load: SquatLoad, fault?: string): Clip {
       lean.armR = { ik: [-0.048, 0.205, 0.295], pole: [-0.25, -1, 0.1], in: 'chest', hand: [0, 0, 1] };
     }
     if (fault === 'elbows-drop' && load === 'front') {
-      // 팔꿈치가 떨어지면 바도 어깨 앞으로 밀려 나간다 (예전 바 자리)
-      lean.armL = { bar: 0.25, pole: [0.2, -1, 0.25], in: 'chest' };
-      lean.armR = { bar: -0.25, pole: [-0.2, -1, 0.25], in: 'chest' };
+      // 팔꿈치가 떨어지면 바도 어깨 앞으로 밀려 나간다 (예전 바 자리). 손목은 바른 자세처럼 point로 푼다 —
+      // 이 키만 point 없이 두면 손목 푸는 방식이 바뀌어 그 키를 지날 때 팔이 23cm 튀었다
+      lean.armL = { bar: 0.25, pole: [0.2, -1, 0.25], point: [0, -1, -0.25], in: 'chest' };
+      lean.armR = { bar: -0.25, pole: [-0.2, -1, 0.25], point: [0, -1, -0.25], in: 'chest' };
       lean.bar = { at: [0, 0.236, 0.15], in: 'chest' };
     }
     const label = fault === 'elbows-drop' ? '팔꿈치가 떨어짐' : fault === 'goblet-lean' ? '덤벨이 떨어지며 숙여짐' : '상체가 숙여짐';
@@ -432,8 +433,9 @@ function stepUp(id: string, fault?: string): Clip {
     [1, undefined, start],
   ];
   if (fault === 'back-leg') {
-    // 뒷발로 바닥을 차고 올라감
-    list.splice(1, 0, [0.14, '뒷발로 차고 올라감', { ...start, pelvis: [0.01, 0.92, 0.12], legR: ballAt(-0.11, -0.02, 6, 60), pitch: 22 }]);
+    // 뒷발로 바닥을 차고 올라감 — 찬 뒤 박스 뒤로 발을 드는 키(0.15)까지 0.3초는 둔다. 예전엔 0.14였다 —
+    // 38ms 사이에 발이 60cm를 건너뛰어 한 프레임에 31cm 튀었다
+    list.splice(1, 0, [0.07, '뒷발로 차고 올라감', { ...start, pelvis: [0.01, 0.92, 0.12], legR: ballAt(-0.11, -0.02, 6, 60), pitch: 22 }]);
   } else if (fault === 'knee-cave') {
     setKey(list, 1, '앞무릎이 안으로', passing);
   }
@@ -502,7 +504,7 @@ function leanBack(lock: Pose3): Pose3 {
 
 /* ── 힌지 ────────────────────────────────────────── */
 
-export type HingeKind = 'rdl' | 'stiff' | 'sumo' | 'trap' | 'goodMorning' | 'dbRdl' | 'pullThrough' | 'kbSwing';
+export type HingeKind = 'rdl' | 'stiff' | 'sumo' | 'trap' | 'goodMorning' | 'dbRdl' | 'pullThrough' | 'kbSwing' | 'kbDeadlift';
 
 export function hinge(id: string, kind: HingeKind, fault?: string): Clip {
   if (kind === 'goodMorning') return goodMorning(id, fault);
@@ -511,14 +513,28 @@ export function hinge(id: string, kind: HingeKind, fault?: string): Clip {
   const sumo = kind === 'sumo';
   const trap = kind === 'trap';
   const db = kind === 'dbRdl';
+  // 케틀벨 데드리프트 — 두 발 사이 바닥의 케틀벨 하나를 두 손으로. 발은 조금 넓게, 무릎을 더 굽혀 앉듯이 접는다
+  const kb = kind === 'kbDeadlift';
   const cave = fault === 'knee-cave';
   const legs = sumo
     ? { legL: plant(0.36, 0, 38, { pole: cave ? [-0.3, 0.1, 1] : undefined }), legR: plant(-0.36, 0, 38, { pole: cave ? [0.3, 0.1, 1] : undefined }) }
-    : { legL: plant(0.13, 0, 8), legR: plant(-0.13, 0, 8) };
-  const grip = sumo ? 0.17 : trap ? 0.28 : db ? 0.12 : 0.25;
-  const hand = (side: 1 | -1): ArmSpec => ({ bar: side * grip, pole: [side * 0.25, 0.1, -1], ...(trap ? { hand: [0, 0, 1] as Vec3 } : {}) });
+    : kb ? { legL: plant(0.2, 0, 16), legR: plant(-0.2, 0, 16) }
+      : { legL: plant(0.13, 0, 8), legR: plant(-0.13, 0, 8) };
+  const grip = sumo ? 0.17 : trap ? 0.28 : db ? 0.12 : kb ? 0.04 : 0.25;
+  const hand = (side: 1 | -1): ArmSpec => ({ bar: side * grip, pole: kb ? [side * 0.6, 0.1, -1] : [side * 0.25, 0.1, -1], ...(trap ? { hand: [0, 0, 1] as Vec3 } : {}) });
   const base: Pose3 = { pelvis: [0, 0.8, -0.2], pitch: 30, spine: 2, neck: 0, ...legs, armL: hand(1), armR: hand(-1) };
-  const lock = hipHinge(base, { knee: 4, back: -0.03, barY: trap ? 0.76 : sumo ? 0.74 : 0.79, grip, ahead: trap ? 0 : -0.1 });
+  const hinged = hipHinge(base, { knee: 4, back: -0.03, barY: trap ? 0.76 : sumo ? 0.74 : 0.79, grip, ahead: trap ? 0 : -0.1 });
+  /*
+   * 케틀벨은 두 손을 몸 가운데에 모아 팔이 곧게 늘어진다 — 다 선 자세에서 손잡이가 닿는 높이를 몸에서 잰다. 바벨 높이(0.79)를
+   * 주면 곧게 서서는 못 닿아 hipHinge가 몸을 숙이거나 뒤로 젖힌 채 잠갔다
+   */
+  const kbLock = (): Pose3 => {
+    const upright: Pose3 = { ...base, pelvis: pelvisFromLegs(base.legL!, 4, -0.03), pitch: 3 };
+    const sh = shoulderMid(upright);
+    const hang = Math.sqrt((ARM_REACH * 0.982) ** 2 - (grip - BODY.shoulder[0]) ** 2 - 0.04 ** 2);
+    return { ...upright, bar: { at: [0, sh[1] - hang, sh[2] + 0.04] } };
+  };
+  const lock = kb ? kbLock() : hinged;
 
   // 아래 — RDL은 무릎 아래까지, 스티프는 더 깊게, 스모 · 트랩바는 바닥에서
   const bottom: Record<string, { knee: number; back: number; barY: number; neck: number; ahead: number }> = {
@@ -528,18 +544,31 @@ export function hinge(id: string, kind: HingeKind, fault?: string): Clip {
     stiff: { knee: 8, back: -0.33, barY: 0.34, neck: -20, ahead: 0.04 },
     sumo: { knee: 96, back: -0.15, barY: 0.225, neck: -14, ahead: 0.03 },
     trap: { knee: 82, back: -0.17, barY: 0.27, neck: -16, ahead: -0.01 },
+    // 손잡이 높이 — 바닥에 놓인 케틀벨의 손잡이(종 높이 24cm 안팎)
+    kbDeadlift: { knee: 78, back: -0.17, barY: 0.27, neck: -14, ahead: 0.0 },
   };
   const b = bottom[kind]!;
   const low = hipHinge({ ...base, neck: b.neck }, { knee: b.knee, back: b.back, barY: b.barY, grip, ahead: b.ahead });
+  // 가운데 키는 바닥과 잠근 자세의 가운데 — 케틀벨은 잠근 손 높이가 바벨(0.79)과 달라 그 값으로 (바벨 높이로 두면 팔이 8cm 못 미쳤다)
+  const lockBarY = kb ? lock.bar!.at[1] : 0.79;
+  const lockAhead = kb ? -0.1 : -0.1;
   const midway = (lowPose: { knee: number; back: number; barY: number; ahead: number }): Pose3 => hipHinge({ ...base, neck: b.neck / 2 }, {
-    knee: (lowPose.knee + 4) / 2, back: (lowPose.back - 0.03) / 2, barY: (lowPose.barY + 0.79) / 2, grip, ahead: (lowPose.ahead - 0.1) / 2,
+    knee: (lowPose.knee + 4) / 2, back: (lowPose.back - 0.03) / 2, barY: (lowPose.barY + lockBarY) / 2, grip, ahead: (lowPose.ahead + lockAhead) / 2,
   });
   const mid = midway(b);
-  const fromFloor = sumo || trap;
-  const list: KeyList = fromFloor
-    ? [[0, '바닥에서 밀기', low], [0.2, undefined, mid], [0.42, '잠그기', lock], [0.52, '내려놓기', lock], [0.78, undefined, mid], [1, undefined, low]]
-    : [[0, '엉덩이 뒤로 빼기', lock], [0.22, undefined, mid], [0.45, '최저점', low], [0.55, '엉덩이로 일어서기', low], [0.78, undefined, mid], [1, undefined, lock]];
-  const lowAt = fromFloor ? [0, 5] : [2, 3];
+  const fromFloor = sumo || trap || kb;
+  // 케틀벨은 두 손이 한 손잡이에 모여 팔이 곧게 늘어진다 — 키 사이를 곧은 줄로 이으면 일어서는 도중 어깨가 호를 그리며 먼저 올라
+  // 손이 손잡이에 못 미친다(9cm). 오르내리는 길을 세 칸으로 나눠 칸마다 다리 · 팔 길이로 자세를 다시 맞춘다
+  const kbAt = (u: number): Pose3 => hipHinge({ ...base, neck: b.neck * (1 - u) }, {
+    knee: b.knee + (4 - b.knee) * u, back: b.back + (-0.03 - b.back) * u, barY: b.barY + (lockBarY - b.barY) * u, grip, ahead: b.ahead + (lockAhead - b.ahead) * u,
+  });
+  const list: KeyList = kb
+    ? [[0, '바닥에서 밀기', low], [0.12, undefined, kbAt(0.3)], [0.24, undefined, kbAt(0.6)], [0.33, undefined, kbAt(0.85)], [0.42, '잠그기', lock],
+      [0.52, '내려놓기', lock], [0.61, undefined, kbAt(0.85)], [0.7, undefined, kbAt(0.6)], [0.84, undefined, kbAt(0.3)], [1, undefined, low]]
+    : fromFloor
+      ? [[0, '바닥에서 밀기', low], [0.2, undefined, mid], [0.42, '잠그기', lock], [0.52, '내려놓기', lock], [0.78, undefined, mid], [1, undefined, low]]
+      : [[0, '엉덩이 뒤로 빼기', lock], [0.22, undefined, mid], [0.45, '최저점', low], [0.55, '엉덩이로 일어서기', low], [0.78, undefined, mid], [1, undefined, lock]];
+  const lowAt = kb ? [0, 9] : fromFloor ? [0, 5] : [2, 3];
   const relabel = (label: string, pose: Pose3) => {
     lowAt.forEach((i, n) => setKey(list, i, n === 0 ? label : list[i]![1], pose));
   };
@@ -558,13 +587,13 @@ export function hinge(id: string, kind: HingeKind, fault?: string): Clip {
     relabel('무릎이 안으로', low);
   } else if (fault === 'lean-back') {
     const lean = leanBack(lock);
-    const at = fromFloor ? [2, 3] : [0, 5];
+    const at = kb ? [4, 5] : fromFloor ? [2, 3] : [0, 5];
     at.forEach((i, n) => setKey(list, i, n === 0 ? '허리를 뒤로 젖힘' : list[i]![1], lean));
   }
   return {
-    id, cycle: fromFloor ? 3.8 : 3.6, view: sumo || trap ? [30, 12] : [62, 12], keys: keys(...list),
-    scene: [mat([0, 0, 0.05], 1.9, 1.2)],
-    bar: db ? { kind: 'guide' } : { kind: trap ? 'trap' : 'barbell', plates: 0.225 },
+    id, cycle: fromFloor ? 3.8 : 3.6, view: sumo || trap ? [30, 12] : kb ? [48, 12] : [62, 12], keys: keys(...list),
+    scene: [mat([0, 0, 0.05], kb ? 1.0 : 1.9, 1.2)],
+    bar: db ? { kind: 'guide' } : kb ? { kind: 'kettlebell' } : { kind: trap ? 'trap' : 'barbell', plates: 0.225 },
     hold: db ? { L: 'dumbbell', R: 'dumbbell' } : undefined,
     work: fromFloor ? [0, 0.42] : [0.55, 1], fault,
   };

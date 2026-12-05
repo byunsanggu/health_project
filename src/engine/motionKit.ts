@@ -6,8 +6,8 @@
  * 기구 위치를 그리기만 한다. 그래서 동작이 맞는지는 엔진 테스트가 본다.
  */
 import {
-  ARM_REACH, BODY, LEG_REACH, STAND_HEIGHT, add, blend, cross, distance, madd, normalize, perpendicular, point, rotateAbout,
-  scale, solvePose, sub, wrapCycle,
+  ARM_REACH, BODY, LEG_REACH, STAND_HEIGHT, add, blendPose, cross, distance, dot, fillPose, madd, normalize, perpendicular, point,
+  rotateAbout, scale, solvePose, sub, wrapCycle,
   type ArmSpec, type BoneName, type LegSpec, type Pose3, type Solved, type Vec3,
 } from './rig.ts';
 
@@ -125,6 +125,11 @@ export interface Clip {
   /** 흔한 실수를 보여 주는 동작이면 그 실수 id */
   fault?: string;
   /**
+   * 줄넘기 줄 — 두 손 사이에 걸린 고리가 손을 잇는 축 둘레로 돈다. turns는 한 주기에 도는 바퀴, at은 t = 0일 때 고리의 각
+   * (0 = 바로 아래, 90 = 앞), reach는 손을 잇는 축에서 고리 가운데까지(m). 그리는 쪽은 'cableLine' 여러 개로 받는다
+   */
+  rope?: { turns: number; at?: number; reach: number };
+  /**
    * 그림에서 더 밝힐 근육 — 종목 근육 비율로 고른 덩어리 무게 위에 덮어쓴다 (0~1).
    * 엔진 근육 이름에 없는 세부 근육(내전근 adductors · 중둔근 gluteMed)도 여기서 켠다.
    */
@@ -148,14 +153,23 @@ export function clipPose(clip: Clip, t: number): { pose: Pose3; label?: string }
   const s = span <= 0 ? 0 : Math.min(1, Math.max(0, (at - from.t) / span));
   let label: string | undefined;
   for (const key of keys) if (key.t <= at + 1e-9 && key.label) label = key.label;
+  // 키 위에서는 키 자세 그대로 (아래 채우기는 같은 자세를 기본값까지 적어 둔 것뿐이다)
+  if (s <= 0) return { pose: from.pose, label };
+  if (s >= 1) return { pose: to.pose, label };
   if (clip.smooth && keys.length > 2 && span > 0) {
     // 한 바퀴로 이어진 키 — 마지막 키(1)는 처음(0)과 같은 자세다
     const n = keys.length - 1;
     const prev = i > 0 ? keys[i - 1]! : { ...keys[n - 1]!, t: keys[n - 1]!.t - 1 };
     const next = i + 2 <= n ? keys[i + 2]! : { ...keys[1]!, t: keys[1]!.t + 1 };
-    return { pose: hermite(prev.pose, from.pose, to.pose, next.pose, [prev.t, from.t, to.t, next.t], s), label };
+    const [p0, p1, p2, p3] = fillAll([prev.pose, from.pose, to.pose, next.pose]) as [Pose3, Pose3, Pose3, Pose3];
+    return { pose: hermite(p0, p1, p2, p3, [prev.t, from.t, to.t, next.t], s), label };
   }
-  return { pose: blend(from.pose, to.pose, clip.linear ? s : ease(s)), label };
+  return { pose: blendPose(from.pose, to.pose, clip.linear ? s : ease(s)), label };
+}
+
+/** 앞뒤 키까지 서로 빠진 값을 채운다 (fillPose) — 한쪽 키에만 적은 값이 구간 끝에서 뚝 끊기지 않게 */
+function fillAll(poses: Pose3[]): Pose3[] {
+  return poses.map((pose) => poses.reduce((acc, other) => (other === pose ? acc : fillPose(acc, other)), pose));
 }
 
 /** 단조 3차 곡선의 키 기울기 — 앞뒤 기울기의 부호가 다르거나 한쪽이 0이면(되돌아오는 끝 · 머묾) 0 */
@@ -249,10 +263,59 @@ export function ankleStrap(solved: Solved, side: 'L' | 'R'): Vec3 {
   return madd(solved.bones[side === 'L' ? 'shinL' : 'shinR'].b, normalize(sub(foot.b, foot.a)), 0.03);
 }
 
+/* ── 손바닥이 뒤집히지 않게 ─────────────────────────── */
+
+/** 손바닥 길잡이를 짚어 두는 칸 수 — 한 칸 사이에 손바닥이 90° 넘게 돌면 놓친다 */
+const PALM_STEPS = 240;
+const palmGuides = new WeakMap<Clip, { L: Vec3[] | null; R: Vec3[] | null }>();
+
+/**
+ * 한 주기를 따라 이어 둔 손바닥 — 손잡이를 쥔 손은 손바닥이 손잡이에 수직인 두 쪽 중 어느 쪽인지 프레임마다 아래팔 앞면으로
+ * 고른다(rig.ts). 팔꿈치를 벌린 프레스 · 중립 그립처럼 아래팔 앞면이 손잡이와 거의 나란하면 그 고름이 프레임마다 바뀌어 손바닥이
+ * 180° 뒤집혔다(바벨 벤치 팔꿈치 벌림 · 뉴트럴 그립 풀다운 · 아놀드 프레스 등 29개 동작).
+ * 주기를 촘촘히 짚어 앞 칸과 이어지는 쪽을 고르고, 전체 방향은 고름이 확실한 칸(아래팔 앞면 · 바닥 쪽과 잘 갈리는 칸)이 많이 고른 쪽으로 둔다.
+ */
+function palmGuide(clip: Clip): { L: Vec3[] | null; R: Vec3[] | null } {
+  const cached = palmGuides.get(clip);
+  if (cached) return cached;
+  const poses = Array.from({ length: PALM_STEPS }, (_, i) => clipPose(clip, i / PALM_STEPS).pose);
+  const solved = poses.map((pose) => solvePose(pose));
+  const along = (side: 'L' | 'R'): Vec3[] | null => {
+    const specs = poses.map((pose) => (side === 'L' ? pose.armL : pose.armR));
+    if (specs.every((spec) => !spec || spec.fk)) return null;
+    const palms = solved.map((s) => s.hands[side].palm);
+    const out: Vec3[] = [palms[0]!];
+    for (let i = 1; i < palms.length; i += 1) out.push(dot(palms[i]!, out[i - 1]!) < 0 ? scale(palms[i]!, -1) : palms[i]!);
+    // 고름이 확실한 칸일수록 무겁게 — 지금까지 보이던 손바닥 쪽을 지킨다
+    let vote = 0;
+    for (let i = 0; i < palms.length; i += 1) {
+      const spec = specs[i];
+      const sure = !spec || spec.fk ? 1 : spec.point ? Math.abs(palms[i]![1]) : Math.abs(dot(palms[i]!, solved[i]!.bones[side === 'L' ? 'forearmL' : 'forearmR'].f));
+      vote += sure * Math.sign(dot(out[i]!, palms[i]!));
+    }
+    return vote < 0 ? out.map((v) => scale(v, -1)) : out;
+  };
+  const guide = { L: along('L'), R: along('R') };
+  palmGuides.set(clip, guide);
+  return guide;
+}
+
+/** 주기 위치 t의 손바닥 길잡이 (짚어 둔 칸 사이를 섞는다) */
+function palmAt(list: Vec3[] | null, t: number): Vec3 | undefined {
+  if (!list) return undefined;
+  const at = wrapCycle(t) * PALM_STEPS;
+  const i = Math.floor(at) % PALM_STEPS;
+  const u = at - Math.floor(at);
+  const a = list[i]!;
+  const b = list[(i + 1) % PALM_STEPS]!;
+  return normalize(add(scale(a, 1 - u), scale(b, u)), a);
+}
+
 /** 한 프레임 — 뼈와 움직이는 기구 위치. */
 export function clipFrame(clip: Clip, t: number): ClipFrame {
   const { pose, label } = clipPose(clip, t);
-  const solved = solvePose(pose);
+  const guide = palmGuide(clip);
+  const solved = solvePose(pose, { L: palmAt(guide.L, t), R: palmAt(guide.R, t) });
   const moving: Placed[] = [];
   const up: Vec3 = [0, 1, 0];
 
@@ -320,6 +383,28 @@ export function clipFrame(clip: Clip, t: number): ClipFrame {
       moving.push({ kind: 'frame', p: madd(link.pivot, along, len / 2), size: [0.05, len, 0.05], x: normalize(cross(along, [0, 0, 1]), [1, 0, 0]), y: along });
     }
     if (!link.hidden) moving.push({ kind: link.kind, p, size: link.size, x, y });
+  }
+
+  // 줄넘기 줄 — 손에서 손까지 반원 고리. 고리 가운데가 손을 잇는 축 둘레를 돈다
+  if (clip.rope) {
+    const l = solved.hands.L.grip;
+    const r = solved.hands.R.grip;
+    const axis = normalize(sub(l, r), [1, 0, 0]);
+    const turn = 2 * Math.PI * (clip.rope.turns * wrapCycle(t)) + ((clip.rope.at ?? 0) * Math.PI) / 180;
+    // 축에 수직인 아래 · 앞 — 각 0이 아래, 90이 앞
+    const down = normalize(perpendicular([0, -1, 0], axis), [0, -1, 0]);
+    const ahead = normalize(cross(axis, down), [0, 0, 1]);
+    const out = add(scale(down, Math.cos(turn)), scale(ahead, Math.sin(turn)));
+    const pieces = 14;
+    let prev = l;
+    for (let k = 1; k <= pieces; k += 1) {
+      const u = k / pieces;
+      const at = madd(add(scale(l, 1 - u), scale(r, u)), out, clip.rope.reach * Math.sin(Math.PI * u) ** 0.7);
+      const along = normalize(sub(at, prev));
+      const len = distance(at, prev);
+      moving.push({ kind: 'cableLine', p: madd(prev, along, len / 2), size: [0.004, len], x: along, y: normalize(perpendicular(up, along), [0, 0, 1]) });
+      prev = at;
+    }
   }
 
   // 케이블 줄
@@ -407,7 +492,7 @@ export function plant(x: number, z: number, out = 10, opts: { y?: number; heel?:
   const upv: Vec3 = [flat[0] * Math.sin(lift), Math.cos(lift), flat[2] * Math.sin(lift)];
   const ball: Vec3 = [x + flat[0] * BODY.ball, y, z + flat[2] * BODY.ball];
   const ankle = add(madd(ball, fwd, -BODY.ball), scale(upv, BODY.ankle));
-  return { ankle, fwd, up: upv, pole: opts.pole ?? add(flat, [0, 0.15, 0]), ground: [0, 1, 0] };
+  return { ankle, fwd, up: upv, pole: opts.pole ?? add(flat, [0, 0.15, 0]), ground: [0, 1, 0], groundAt: y };
 }
 
 /**
@@ -422,7 +507,7 @@ export function footOn(ball: Vec3, normal: Vec3, toward: Vec3, heel = 0, pole?: 
   const fwd = rotateAbout(flat, side, heel);
   const up = rotateAbout(n, side, heel);
   const ankle = add(madd(ball, fwd, -BODY.ball), scale(up, BODY.ankle));
-  return { ankle, fwd, up, pole: pole ?? add(flat, scale(n, 0.15)), ground: n };
+  return { ankle, fwd, up, pole: pole ?? add(flat, scale(n, 0.15)), ground: n, groundAt: dot(ball, n) };
 }
 
 /** 바닥(높이 y)에서 발볼 자리를 정한 발 — 뒤꿈치를 들어도 발볼은 그대로 */
@@ -632,16 +717,21 @@ export function seated(seat: number, hipZ = 0, lean = 0, extra: Partial<Pose3> =
   };
 }
 
-/** 엎드려 발끝으로 버틴 몸. angle은 몸이 바닥과 이룬 각, 발끝은 z = toeZ에서 바닥에 닿는다 */
+/**
+ * 엎드려 발끝으로 버틴 몸. angle은 몸이 바닥과 이룬 각, 꺾어 바닥에 댄 발가락 끝이 z = toeZ.
+ *
+ * 발은 정강이와 직각 — 발등이 머리 쪽을 본다. 발볼이 바닥을 딛고 발가락은 발볼에서 꺾여 바닥에 눕는다(머리 쪽으로).
+ * 예전에는 곧게 편 발의 발끝 한 점으로 섰다 — 발볼이 바닥에서 5cm 떠 있었고, 바닥을 적지 않은 발이라 선 발(바닥을 적은 발)과
+ * 이어지는 버피에서 발가락이 한 프레임에 꺾였다 펴졌다(발끝 6.8cm). 이제 발볼과 발가락이 바닥에 붙어 있다.
+ */
 export function plank(angle: number, toeZ: number, extra: Partial<Pose3> = {}, width = 0.1): Pose3 {
   const a = (angle * Math.PI) / 180;
-  // 발은 정강이와 직각 — 발끝이 바닥을, 발등이 머리 쪽을 본다
   const fwd: Vec3 = [0, -Math.cos(a), Math.sin(a)];
   const up: Vec3 = [0, Math.sin(a), Math.cos(a)];
   const foot = (x: number): LegSpec => {
-    const toe: Vec3 = [x, 0, toeZ];
-    const ankle = add(madd(toe, fwd, -BODY.toe), scale(up, BODY.ankle));
-    return { ankle, fwd, up, pole: [0, -1, 0.1] };
+    const ball: Vec3 = [x, 0, toeZ - (BODY.toe - BODY.ball)];
+    const ankle = add(madd(ball, fwd, -BODY.ball), scale(up, BODY.ankle));
+    return { ankle, fwd, up, pole: [0, -1, 0.1], ground: [0, 1, 0], groundAt: 0 };
   };
   const legL = foot(width);
   const legR = foot(-width);

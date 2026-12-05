@@ -715,7 +715,9 @@ export function finisherMinutes(level: TrainingLevel, weekInBlock = 1): number {
 }
 
 /** 마무리 운동 한 바퀴에 넣을 수 있는 유산소 — 그 자리에서 바로 타고 내릴 수 있는 것만. */
-const WOD_CARDIO_ORDER = ['row', 'bike', 'elliptical', 'stair', 'jump-rope', 'treadmill-run'];
+const WOD_CARDIO_ORDER = ['row', 'air-bike', 'bike', 'elliptical', 'stair', 'jump-rope', 'treadmill-run'];
+/** 기구 목록을 모를 때는 넣지 않는 기계 — 흔한 헬스장에 없는 것(에어바이크) */
+const WOD_CARDIO_RARE: ReadonlySet<string> = new Set(['air-bike']);
 
 function wodCardioOptions(
   level: TrainingLevel,
@@ -728,7 +730,7 @@ function wodCardioOptions(
     .map((id) => CARDIO.find((item) => item.id === id))
     .filter((item): item is CardioExercise => Boolean(item))
     // 기구가 있어야 하는 것만 — 줄넘기는 줄이 있는지 알 수 없어 기구 목록을 준 곳에서는 넣지 않는다
-    .filter((item) => (owned ? Boolean(item.equipmentId && owned.has(item.equipmentId)) : true))
+    .filter((item) => (owned ? Boolean(item.equipmentId && owned.has(item.equipmentId)) : !WOD_CARDIO_RARE.has(item.id)))
     // 초보 · 무릎이나 발목이 아픈 사람에게는 뛰는 것 · 계단을 주지 않는다
     .filter((item) => !((level === 'beginner' || sore) && item.impact !== 'low'));
 }

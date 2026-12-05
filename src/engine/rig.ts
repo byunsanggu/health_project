@@ -172,6 +172,11 @@ export interface LegSpec {
   in?: FrameName;
   /** 딛은 면의 위쪽 — 뒤꿈치를 들면 발가락은 꺾여 이 면에 눕는다 */
   ground?: Vec3;
+  /**
+   * 딛은 면의 자리 — 면 위의 점 p가 dot(p, ground) = groundAt. 있으면 발가락은 면을 파고드는 만큼만 꺾인다(발이 면에서 뜨면
+   * 곧게). 없으면 발볼이 그 면에 닿아 있다고 본다. ground도 없으면 바닥(높이 0)이다 — 발끝이 바닥 밑으로 들어가지 않는다.
+   */
+  groundAt?: number;
 }
 
 export interface Pose3 {
@@ -288,20 +293,49 @@ function legFk(spec: number[]): { thigh: Vec3; front: Vec3; shin: Vec3; shinFron
   return { thigh, front, shin, shinFront, foot, footUp };
 }
 
-function footBone(ankle: Vec3, fwd: Vec3, up: Vec3, ground?: Vec3): Bone {
+/** 바닥 — 딛은 면을 적지 않은 발도 발끝이 바닥 밑으로 들어가지 않게 */
+const FLOOR: Vec3 = [0, 1, 0];
+
+/** 발가락을 발등 쪽으로 꺾는 끝 (발끝으로 서면 발가락은 거의 직각까지 꺾인다) */
+const TOE_BEND_MAX = (100 * Math.PI) / 180;
+
+/**
+ * 발 — 뒤꿈치에서 발끝까지. 발끝이 딛은 면을 파고들면 발가락을 발볼에서 발등 쪽으로 꺾어 면 위로 올린다(파고드는 만큼만,
+ * 발볼이 면에 닿아 있으면 면에 눕는다).
+ * 예전에는 "면을 적은 발이고 발끝이 면 쪽을 향하면 다 꺾는다"였다. 면을 적은 키와 안 적은 키 사이에서 발가락이 한 프레임에
+ * 꺾였다 펴졌다(버피 판자 발끝이 6.8cm 튐). 이제는 발볼이 면에서 얼마나 떠 있는지로 꺾는 각을 이어서 정한다.
+ */
+function footBone(ankle: Vec3, fwd: Vec3, up: Vec3, ground?: Vec3, groundAt?: number): Bone {
   const heel = madd(madd(ankle, fwd, -BODY.heel), up, -BODY.ankle);
-  let toe = madd(madd(ankle, fwd, BODY.toe), up, -BODY.ankle);
-  // 뒤꿈치를 들어 발끝이 면을 파고들면, 발가락을 꺾어 면에 눕힌다 (발볼에서 앞으로)
-  if (ground && dot(fwd, ground) < -0.02) {
-    const ball = madd(madd(ankle, fwd, BODY.ball), up, -BODY.ankle);
-    const flat = normalize(perpendicular(fwd, ground), fwd);
-    toe = madd(ball, flat, BODY.toe - BODY.ball);
+  const ball = madd(madd(ankle, fwd, BODY.ball), up, -BODY.ankle);
+  const n = ground ? normalize(ground) : FLOOR;
+  const reach = BODY.toe - BODY.ball;
+  // 발볼이 면에서 떠 있는 높이 — 면 자리를 모르면 발볼이 면에 닿아 있다
+  const lift = ground && groundAt === undefined ? 0 : dot(ball, n) - (ground ? groundAt! : 0);
+  const fn = dot(fwd, n);
+  let toe = madd(ball, fwd, reach);
+  if (lift + reach * fn < 0) {
+    // 발가락 방향 u(ψ) = fwd·cos ψ + up·sin ψ — 발끝 높이 lift + reach·(fn·cos ψ + un·sin ψ)가 0이 되는 가장 작은 ψ
+    const un = dot(up, n);
+    const r = Math.hypot(fn, un);
+    // β는 0~2π — 발등이 수평을 지나며 부호가 바뀌어도(발이 곧게 아래를 볼 때) 꺾는 각이 끊기지 않게
+    const beta = (Math.atan2(un, fn) + 2 * Math.PI) % (2 * Math.PI);
+    const c = -lift / (reach * Math.max(r, 1e-9));
+    const psi = Math.max(0, Math.min(c >= 1 ? beta : beta - Math.acos(Math.max(-1, c)), beta, TOE_BEND_MAX));
+    toe = madd(ball, add(scale(fwd, Math.cos(psi)), scale(up, Math.sin(psi))), reach);
   }
   return { a: heel, b: toe, f: up };
 }
 
-/** 자세 하나를 뼈 위치로 푼다. */
-export function solvePose(pose: Pose3): Solved {
+/**
+ * 손바닥이 볼 쪽의 길잡이 — 손잡이를 쥔 손(닿을 곳으로 푸는 팔)은 손바닥이 손잡이에 수직인 두 쪽 중 하나다. 어느 쪽인지는
+ * 아래팔 앞면으로 고르는데, 팔꿈치를 벌린 프레스처럼 아래팔 앞면이 손잡이와 나란하면 프레임마다 쪽이 바뀌어 손바닥이 180° 뒤집혔다.
+ * 동작 한 주기를 따라 이어 둔 손바닥(motionKit의 clipFrame)을 주면 그쪽에 가까운 손바닥을 고른다.
+ */
+export interface PalmGuide { L?: Vec3; R?: Vec3 }
+
+/** 자세 하나를 뼈 위치로 푼다. guide는 손바닥이 볼 쪽(없으면 아래팔 앞면 · 바닥 쪽으로 고른다). */
+export function solvePose(pose: Pose3, guide?: PalmGuide): Solved {
   // 골반 · 허리 · 가슴 · 머리
   let pelvis: Frame = { ...WORLD, o: pose.pelvis };
   pelvis = turn(pelvis, 'y', pose.yaw ?? 0);
@@ -417,6 +451,8 @@ export function solvePose(pose: Pose3): Solved {
       palm = normalize(cross(axis, handDir));
       // 손바닥은 팔꿈치가 향한 쪽의 반대(아래팔 앞면) 쪽으로. 바닥을 짚으면 아래로
       if (pointDir ? palm[1] > 0 : dot(palm, foreFront) < 0) palm = scale(palm, -1);
+      const hint = guide?.[side];
+      if (hint && dot(palm, hint) < 0) palm = scale(palm, -1);
     }
 
     const handTip = madd(wrist, normalize(sub(grip, wrist)), 0.17);
@@ -483,7 +519,7 @@ export function solvePose(pose: Pose3): Solved {
 
     bones[`thigh${side}` as BoneName] = { a: hip, b: knee, f: thighFront };
     bones[`shin${side}` as BoneName] = { a: knee, b: ankle, f: shinFront };
-    bones[`foot${side}` as BoneName] = footBone(ankle, fwd, up, spec.ground);
+    bones[`foot${side}` as BoneName] = footBone(ankle, fwd, up, spec.ground, spec.groundAt);
   }
 
   return { bones, hands, frames, bar, miss };
@@ -508,6 +544,82 @@ export function blend<T>(a: T, b: T, s: number): T {
     return out as T;
   }
   return a;
+}
+
+/** 자세에 적지 않으면 solvePose가 읽는 값 */
+const POSE_DEFAULTS: Partial<Record<keyof Pose3, number | number[]>> = {
+  pitch: 0, yaw: 0, roll: 0, spine: 0, twist: 0, bend: 0, neck: 0, scap: [0, 0],
+};
+
+/** 딛은 다리의 발볼 — 면 자리(groundAt)를 모르는 발을 "발볼이 면에 닿아 있다"로 채울 때 */
+function ballOf(leg: LegSpec): Vec3 | null {
+  if (!leg.ankle) return null;
+  const fwd = normalize(leg.fwd ?? [0, 0, 1], [0, 0, 1]);
+  const up = normalize(perpendicular(leg.up ?? [0, 1, 0], fwd), [0, 1, 0]);
+  return madd(madd(leg.ankle, fwd, BODY.ball), up, -BODY.ankle);
+}
+
+/** 각도 배열의 빠진 뒤쪽 값(손목 · 발목 등)은 0 — 짧은 배열을 다른 키 길이로 늘린다 */
+function padFk<T extends ArmSpec | LegSpec>(spec: T, other: T): T {
+  if (!spec.fk || !other.fk || spec.fk.length >= other.fk.length) return spec;
+  return { ...spec, fk: [...spec.fk, ...other.fk.slice(spec.fk.length).map(() => 0)] };
+}
+
+function fillArm(arm: ArmSpec | undefined, other: ArmSpec | undefined): ArmSpec | undefined {
+  if (!arm || !other || !arm.fk || !other.fk) return arm;
+  const out = padFk(arm, other);
+  return out.turn === undefined && other.turn !== undefined ? { ...out, turn: 0 } : out;
+}
+
+function fillLeg(leg: LegSpec | undefined, other: LegSpec | undefined): LegSpec | undefined {
+  if (leg?.fk && other?.fk) return padFk(leg, other);
+  if (!leg || !other || leg.fk || other.fk || (leg.in && leg.in !== 'world')) return leg;
+  if (leg.ground === undefined) {
+    // 면을 안 적은 발은 바닥(높이 0)을 딛는다 — 다른 키가 면을 적었을 때만 채운다
+    if (other.ground === undefined && other.groundAt === undefined) return leg;
+    return { ...leg, ground: FLOOR, groundAt: 0 };
+  }
+  if (leg.groundAt === undefined) {
+    // 면 자리를 안 적은 발은 발볼이 그 면에 닿아 있다(solvePose가 읽는 그대로)
+    const ball = ballOf(leg);
+    return ball ? { ...leg, groundAt: dot(ball, normalize(leg.ground)) } : leg;
+  }
+  return leg;
+}
+
+/**
+ * 키 사이를 섞기 전에, 다른 키에만 적은 값을 이 자세에 채운다 — solvePose가 그 값을 없을 때 읽는 기본값으로.
+ *
+ * blend는 한쪽 키에만 있는 값을 그 키 쪽 값 그대로 끌고 가다 다음 키에서 뚝 끊는다. 실수 동작(어깨가 들림 · 몸이 흔들림)은
+ * 바른 동작 키에 허리 굽힘 · 날개뼈 · 딛은 면을 하나만 더 적어 만들기 때문에, 그 키를 지나는 순간 몸이 8~20cm 튀었다.
+ * 빠진 쪽을 기본값(굽힘 0 · 날개뼈 [0, 0] · 바닥)으로 채우면 그 사이가 이어진다.
+ */
+export function fillPose(pose: Pose3, other: Pose3): Pose3 {
+  let out: Pose3 | null = null;
+  const set = <K extends keyof Pose3>(key: K, value: Pose3[K]) => {
+    out ??= { ...pose };
+    out[key] = value;
+  };
+  for (const key of Object.keys(POSE_DEFAULTS) as (keyof Pose3)[]) {
+    if (pose[key] === undefined && other[key] !== undefined) set(key, POSE_DEFAULTS[key] as never);
+  }
+  for (const key of ['scapL', 'scapR'] as const) {
+    if (pose[key] === undefined && other[key] !== undefined) set(key, pose.scap ?? [0, 0]);
+  }
+  for (const key of ['legL', 'legR'] as const) {
+    const leg = fillLeg(pose[key], other[key]);
+    if (leg !== pose[key]) set(key, leg);
+  }
+  for (const key of ['armL', 'armR'] as const) {
+    const arm = fillArm(pose[key], other[key]);
+    if (arm !== pose[key]) set(key, arm);
+  }
+  return out ?? pose;
+}
+
+/** 두 자세 사이 — 한쪽에만 적은 값은 다른 쪽을 기본값으로 채워 섞는다(fillPose). */
+export function blendPose(a: Pose3, b: Pose3, s: number): Pose3 {
+  return blend(fillPose(a, b), fillPose(b, a), s);
 }
 
 /** 0~1 주기로 접는다 (1.45 % 1 이 0.4499…로 떨어지는 오차까지). */

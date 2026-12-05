@@ -28,7 +28,8 @@ export type CardioMode =
   | 'outdoor-run'
   | 'swim'
   | 'brisk-walk'
-  | 'stairs-climb';
+  | 'stairs-climb'
+  | 'air-bike';
 
 export interface CardioExercise {
   id: CardioMode;
@@ -129,6 +130,20 @@ export const CARDIO: readonly CardioExercise[] = [
     needsMachine: true,
     equipmentId: 'stair-climber',
     note: '엉덩이와 허벅지를 크게 씁니다. 사실상 가벼운 하체 운동입니다.',
+  },
+  /*
+   * 에어바이크 — 앞의 바람개비 바퀴가 세게 밟을수록 무거워진다. 팔 손잡이도 같이 밀고 당겨 짧고 세게 하기 좋다(서킷 · 마무리).
+   * 앉아서 하니 충격은 없고, 다리에 실리는 몫은 실내 자전거보다 조금 크다(팔이 나눠 갖지만 세게 밟는다)
+   */
+  {
+    id: 'air-bike',
+    name: '에어바이크',
+    legLoad: 0.45,
+    impact: 'low',
+    muscles: ['quads', 'glutes', 'back'],
+    needsMachine: true,
+    equipmentId: 'air-bike-machine',
+    note: '팔과 다리를 같이 써서 짧게 세게 하기 좋습니다. 충격이 없어 무릎에 편합니다.',
   },
   {
     id: 'stairs-climb',

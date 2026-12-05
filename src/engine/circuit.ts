@@ -319,7 +319,7 @@ const JOINT_CEILING: Readonly<Record<TrainingLevel, number>> = { beginner: 0.5, 
 export type CircuitUnit = 'reps' | 'seconds' | 'meters' | 'calories' | 'minutes';
 
 /** 서킷 안의 유산소 — 기계 넷(등록한 것만) · 줄넘기 · 맨몸으로 숨차기 */
-export type CircuitCardioId = 'row' | 'bike' | 'run' | 'stair' | 'walk-incline' | 'elliptical' | 'rope' | 'rope-step' | 'high-knees' | 'march' | 'run-in-place';
+export type CircuitCardioId = 'row' | 'bike' | 'run' | 'stair' | 'walk-incline' | 'elliptical' | 'air-bike' | 'rope' | 'rope-step' | 'high-knees' | 'march' | 'run-in-place';
 
 type Tier = 'beginner' | 'intermediate' | 'advanced';
 
@@ -349,15 +349,15 @@ export interface CircuitCardio {
   /** 쉽게 — 더 쉬운 유산소. 없으면 같은 것을 덜 */
   easier?: CircuitCardioId;
   /**
-   * 3D 시연(우리 rig) — 몸 풀기 시연 id(stretchMotionFor). 꼭 맞는 시연이 없으면 가장 가까운 것, 그것도
-   * 없으면 비운다(그림 한 장만). 새로 지어내지 않는다.
+   * 3D 시연(우리 rig) — 몸 풀기 시연 id(stretchMotionFor) 또는 유산소 시연 id(cardioMotionFor — 일립티컬 · 에어바이크 ·
+   * 맨몸 제자리 유산소). 꼭 맞는 시연이 없으면 가장 가까운 것.
    */
   motion?: string;
   /** 시연이 꼭 맞지 않고 가까운 것으로 대신했는가 — 보고에 쓴다 */
   motionApprox?: boolean;
   /** 선 그림(equipmentArt의 유산소 그림 id) */
   art: string;
-  /** 기구 3D 썸네일(prototype/thumbs/eq) */
+  /** 3D 썸네일(prototype/thumbs/eq) — 기계는 그 기구 그림, 맨몸 유산소는 그 동작 그림(tools/thumbs가 시연으로 굽는다) */
   thumb?: string;
   /** 한 단위에 걸리는 초(어림) — 빨리 끝내기 바퀴 수 · 유산소 분 */
   secondsPer: number;
@@ -400,29 +400,35 @@ export const CIRCUIT_CARDIO: readonly CircuitCardio[] = [
     motion: 'elliptical', art: 'elliptical', thumb: 'elliptical-machine', secondsPer: 1,
   },
   {
+    // 에어바이크 — 칼로리가 실내 자전거보다 빨리 오른다(팔도 같이). 앉아서 하니 초보 · 아픈 날도 된다
+    id: 'air-bike', name: '에어바이크', equipmentId: 'air-bike-machine', cardioMode: 'air-bike', unit: 'calories', impact: false, beginner: true,
+    amount: { beginner: 5, intermediate: 8, advanced: 10 }, step: 1, note: '기계 화면의 칼로리를 보세요',
+    motion: 'air-bike', art: 'air-bike', thumb: 'air-bike-machine', secondsPer: 4,
+  },
+  {
     id: 'rope', name: '줄넘기', needsRope: true, cardioMode: 'jump-rope', unit: 'reps', impact: true, beginner: false,
     amount: { beginner: 0, intermediate: 40, advanced: 50 }, step: 10, easier: 'rope-step',
-    art: 'jump-rope', secondsPer: 0.5,
+    motion: 'jump-rope', art: 'jump-rope', thumb: 'jump-rope', secondsPer: 0.5,
   },
   {
     id: 'rope-step', name: '줄넘기 흉내', unit: 'seconds', impact: false, beginner: true,
     amount: { beginner: 30, intermediate: 30, advanced: 30 }, step: 5, note: '제자리 스텝 · 줄 없이 가볍게',
-    art: 'jump-rope', secondsPer: 1,
+    motion: 'rope-step', art: 'jump-rope', thumb: 'rope-step', secondsPer: 1,
   },
   {
     id: 'high-knees', name: '무릎 올려 제자리 뛰기', unit: 'reps', impact: true, beginner: false,
     amount: { beginner: 0, intermediate: 30, advanced: 40 }, step: 10, note: '양발 합쳐 센다', easier: 'march',
-    art: 'outdoor-run', secondsPer: 0.5,
+    motion: 'high-knees', art: 'outdoor-run', thumb: 'high-knees', secondsPer: 0.5,
   },
   {
     id: 'march', name: '무릎 올려 제자리 걷기', unit: 'seconds', impact: false, beginner: true,
     amount: { beginner: 30, intermediate: 30, advanced: 30 }, step: 5, note: '팔을 크게 흔들며',
-    art: 'brisk-walk', secondsPer: 1,
+    motion: 'march', art: 'brisk-walk', thumb: 'march', secondsPer: 1,
   },
   {
     id: 'run-in-place', name: '제자리 뛰기', unit: 'seconds', impact: true, beginner: false,
     amount: { beginner: 0, intermediate: 30, advanced: 40 }, step: 5, note: '왕복 달리기처럼 빠르게', easier: 'march',
-    art: 'outdoor-run', secondsPer: 1,
+    motion: 'run-in-place', art: 'outdoor-run', thumb: 'run-in-place', secondsPer: 1,
   },
 ];
 
@@ -3676,6 +3682,7 @@ const GEAR_NAMES_KO: Readonly<Record<string, string>> = {
   'resistance-bands': '밴드', 'ab-wheel': '앱 휠', 'suspension-trainer': 'TRX', 'plyo-box': '스텝 박스', 'power-rack': '파워랙',
   'pull-up-bar': '풀업 바', 'captains-chair': '니 레이즈대', 'foam-roller': '폼롤러',
   treadmill: '러닝머신', 'stair-climber': '천국의 계단', 'rowing-machine': '로잉머신', 'stationary-bike': '실내 자전거', 'elliptical-machine': '일립티컬',
+  'air-bike-machine': '에어바이크',
 };
 
 /** 준비물 차례 — 카드의 준비물 줄과 같은 차례로 먼저 */

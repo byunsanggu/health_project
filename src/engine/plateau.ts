@@ -20,6 +20,13 @@ import type { Exercise, MuscleGroup, SessionLog, TrainingLevel } from './types.t
  * 세 번 넘게 했는데 한 번도 늘지 않았고, 그게 2주 넘게 이어졌다. 가볍게 하는 주 · 아픈 날 · 별로인 날처럼 일부러
  * 가볍게 한 날(95% 밑)은 세지 않는다. 무게를 올린 뒤 횟수가 잠깐 줄어든 것은 늘어난 것으로 본다(이중 진행의 정상).
  * 맨몸 · 밴드 · 버티는 종목은 보지 않는다 — 더 어려운 동작으로 바꾸는 안내가 따로 있다(load.ts).
+ *
+ * 주가 아니라 "그 종목을 한 번"으로 센다. 보조 · 작은 운동은 격주로 번갈아 하니(variety.ts) 2주에 한 번 돌아온다 —
+ * 주로 세면 세 번 늘지 않은 것이 "6주째"가 되고, 기간으로 자르면 네 번을 다 못 본다. 그래서 넉넉한 기간(20주) 안에서
+ * 한 번씩 세고, 문장도 "3번 연속"이다. 메인(주 1~2회)은 예전과 같다 — 세 번 넘게 · 2주 넘게.
+ * 오래 쉬었다 돌아온 종목(짝 메인으로 두 과정을 하고 돌아온 원래 메인 · 다른 과정에 빠졌던 보조 · 쉬다 온 사람)은 4주 넘게
+ * 빈 자리 뒤의 첫 번부터 다시 센다 — 석 달 전 기록과 견주어 돌아오자마자 "늘지 않았다"고 하지 않는다.
+ * 격주로 번갈아 하는 짝 종목(slot.alternate)도 같은 자리 역할로 본다.
  */
 
 export type PlateauFixKind = 'reset' | 'reps' | 'swap';
@@ -52,12 +59,13 @@ export interface Plateau {
   /** 마지막으로 늘어난 날의 무게 · 횟수 */
   weightKg: number;
   reps: number;
-  /** 늘지 않은 번 수와 기간(주) */
+  /** 늘지 않은 번 수(그 종목을 한 번 = 한 번) — 문장 · 정렬은 이것으로 */
   sessions: number;
+  /** 마지막으로 늘어난 날부터 마지막으로 한 날까지(주) */
   weeks: number;
   /** 마지막으로 한 날 */
   lastDate: string;
-  /** 한 줄 — "벤치프레스 — 3주째 60kg × 8회에서 늘지 않았습니다." */
+  /** 한 줄 — "벤치프레스 — 3번 연속 60kg × 8회에서 늘지 않았습니다." */
   headline: string;
   fix: PlateauFix;
 }
@@ -86,8 +94,10 @@ export const PLATEAU_SESSIONS = 3;
 export const PLATEAU_MIN_DAYS = 14;
 /** 일부러 가볍게 한 날로 보는 선 — 이보다 가벼우면 세지 않는다 */
 const LIGHTER = 0.95;
-/** 이 기간 안의 기록만 본다 */
-const LOOKBACK_DAYS = 70;
+/** 이 기간 안의 기록만 본다 — 격주로 하는 종목도 네 번 넘게 보이게 */
+const LOOKBACK_DAYS = 140;
+/** 그 종목을 이만큼 넘게 안 했다가 돌아왔으면 돌아온 날부터 다시 센다 */
+export const RETURN_GAP_DAYS = 28;
 /** 마지막으로 한 지 이만큼 지났으면(쉬었다) 묻지 않는다 */
 const STALE_DAYS = 21;
 /** 이전 처방을 기억하는 기간 — 이 안에서 다시 멈추면 다음 처방으로 */
@@ -129,6 +139,18 @@ function exposures(history: readonly SessionLog[], exerciseId: string, today: st
     }
   }
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * 마지막으로 오래 비었던 자리 뒤의 기록만 — 4주 넘게 안 했다가 돌아온 종목은 돌아온 첫 번이 새 출발점이다.
+ * 짝 메인으로 두 과정(8~12주)을 하고 돌아온 원래 메인, 지난 과정에 빠졌다 다시 들어온 보조, 쉬다 온 사람.
+ */
+function sinceReturn(list: readonly Exposure[]): Exposure[] {
+  let start = 0;
+  for (let i = 1; i < list.length; i += 1) {
+    if (daysBetween(list[i - 1]!.date, list[i]!.date) > RETURN_GAP_DAYS) start = i;
+  }
+  return list.slice(start);
 }
 
 /** 마지막으로 늘어난 날과 그 뒤로 늘지 않은 날들. */
@@ -216,15 +238,21 @@ export function findPlateaus(input: PlateauInput): Plateau[] {
   const from = new Date(Date.parse(`${input.today}T00:00:00Z`) - LOOKBACK_DAYS * 86_400_000).toISOString().slice(0, 10);
   const slots = new Map<string, { role: Plateau['role']; repRange: RepRange; fixed: boolean }>();
   const inProgram = new Set<string>();
+  const note = (exerciseId: string, role: Plateau['role'], repRange: RepRange, fixed: boolean) => {
+    inProgram.add(exerciseId);
+    const known = slots.get(exerciseId);
+    // 한 주에 메인으로도 보조로도 나오면 메인으로 본다
+    if (!known || (role === 'primary' && known.role !== 'primary')) slots.set(exerciseId, { role, repRange, fixed });
+  };
   for (const template of input.templates) {
     for (const slot of template.slots) {
-      inProgram.add(slot.exerciseId);
       const exercise = input.index.get(slot.exerciseId);
       const role = slot.role ?? (exercise && isSmall(exercise) ? 'isolation' : 'accessory');
-      const known = slots.get(slot.exerciseId);
-      // 한 주에 메인으로도 보조로도 나오면 메인으로 본다
-      if (!known || (role === 'primary' && known.role !== 'primary')) {
-        slots.set(slot.exerciseId, { role, repRange: slot.repRange, fixed: Boolean(template.fixed) });
+      note(slot.exerciseId, role, slot.repRange, Boolean(template.fixed));
+      // 격주로 번갈아 하는 짝 — 2주에 한 번 돌아오는 같은 자리 종목
+      const other = slot.alternate;
+      if (other && other.exerciseId !== slot.exerciseId && other.repRange && role !== 'primary') {
+        note(other.exerciseId, role, other.repRange, Boolean(template.fixed));
       }
     }
   }
@@ -236,7 +264,8 @@ export function findPlateaus(input: PlateauInput): Plateau[] {
     const record = input.fixes?.[exerciseId];
     // 처방을 했으면(그대로 두기 포함) 그날부터 다시 센다
     const start = record && record.date > from ? record.date : from;
-    const list = exposures(input.history, exerciseId, input.today, start);
+    // 4주 넘게 비었다 돌아왔으면 돌아온 날부터
+    const list = sinceReturn(exposures(input.history, exerciseId, input.today, start));
     if (list.length < PLATEAU_SESSIONS + 1) continue;
     const found = stall(list);
     if (!found || found.flat.length < PLATEAU_SESSIONS) continue;
@@ -262,11 +291,12 @@ export function findPlateaus(input: PlateauInput): Plateau[] {
       sessions: found.flat.length,
       weeks,
       lastDate: last.date,
-      headline: `${exercise.name} — ${weeks}주째 ${isAssisted(exercise) ? '도움 ' : ''}${best.weightKg}kg × ${best.reps}회에서 늘지 않았습니다.`,
+      headline: `${exercise.name} — ${found.flat.length}번 연속 ${isAssisted(exercise) ? '도움 ' : ''}${best.weightKg}kg × ${best.reps}회에서 늘지 않았습니다.`,
       fix,
     });
   }
-  return out.sort((a, b) => b.weeks - a.weeks || b.sessions - a.sessions);
+  // 오래 멈춘 순 — 번 수로(격주 종목이 주로 세면 두 배로 길어 보인다), 같으면 기간
+  return out.sort((a, b) => b.sessions - a.sessions || b.weeks - a.weeks);
 }
 
 function fixFor(

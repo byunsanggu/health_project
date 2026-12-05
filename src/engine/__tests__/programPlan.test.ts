@@ -58,7 +58,7 @@ describe('멈춘 종목 — 찾기', () => {
     assert.equal(found!.weightKg, 60);
     assert.equal(found!.reps, 8);
     assert.ok(found!.sessions >= PLATEAU_SESSIONS);
-    assert.match(found!.headline, /벤치프레스 — \d주째 60kg × 8회에서 늘지 않았습니다\./);
+    assert.match(found!.headline, /벤치프레스 — \d번 연속 60kg × 8회에서 늘지 않았습니다\./);
     assert.equal(found!.fix.kind, 'reset');
     assert.equal(found!.fix.factor, 0.9);
     assert.match(found!.fix.text, /52.5kg/);

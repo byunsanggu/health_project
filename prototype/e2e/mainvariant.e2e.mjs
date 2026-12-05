@@ -2,7 +2,7 @@
 //   2번째 과정의 가볍게 하는 주: 오늘 한 줄이 "다음 주부터 … 메인도 바꿉니다 · 바벨 벤치프레스 → 인클라인 바벨프레스 등"
 //   3번째 과정 시작: 새 과정 카드에 "메인 종목도 바꿉니다", 오늘 첫 운동이 인클라인 바벨프레스(벤치 기록으로 낮게 잡은 무게),
 //   내 정보 › 프로그램 규칙 문장에 "두 과정마다 비슷한 종목으로". 5번째 과정 시작: 처음 종목(바벨 벤치프레스)으로 돌아온다.
-import { check, gymTab, onboard, tab } from './lib.mjs';
+import { check, gymTab, onboard, settleHistory, tab } from './lib.mjs';
 
 const KEY = 'volume-coach.proto.state';
 // 화요일 — 처음 설정한 과정은 그 주 월요일(11월 30일)부터. 중급은 5주 쌓고 한 주 가볍게
@@ -16,6 +16,8 @@ const LIFTS = [
 ];
 
 async function setBlock(page, block, sessionDates) {
+  // 창을 닫은 뒤의 뒤로 이동(history.back → 다시 그리기 · 저장)이 끝난 뒤에 적는다 — 그 저장이 넣은 과정을 덮어썼다
+  await settleHistory(page);
   await page.evaluate(({ key, value, dates, lifts }) => {
     const saved = JSON.parse(localStorage.getItem(key));
     saved.settings.block = value;

@@ -185,7 +185,7 @@ describe('TRX · 랜드마인 · 스미스 기구', () => {
   it('붙여넣은 목록에서 흔히 쓰는 말을 알아본다', () => {
     const cases: [string, string][] = [
       ['TRX', 'suspension-trainer'], ['서스펜션', 'suspension-trainer'],
-      ['어썰트바이크', 'stationary-bike'], ['에어바이크', 'stationary-bike'],
+      ['어썰트바이크', 'air-bike-machine'], ['에어바이크', 'air-bike-machine'], ['실내 사이클', 'stationary-bike'],
       ['스텝퍼', 'stair-climber'], ['사이드 레터럴 머신', 'lateral-raise-machine'],
       ['로우 로우', 'chest-supported-row-machine'], ['멀티힙', 'glute-kickback-machine'],
     ];

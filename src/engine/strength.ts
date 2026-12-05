@@ -1,5 +1,5 @@
 import { estimate1RM } from './load.ts';
-import { isAssisted } from './exercises.ts';
+import { exerciseById, isAssisted } from './exercises.ts';
 import { workingWeight } from './repmax.ts';
 import { nearestLoadable, type LoadingSpec } from './gym.ts';
 import { LEVEL_LABELS_KO } from './levels.ts';
@@ -32,21 +32,22 @@ export interface AnchorFactor {
 export const ANCHOR_FACTORS: Record<string, AnchorFactor> = {
   // 가슴
   'barbell-bench-press': { anchor: 'bench', factor: 1 },
-  'dumbbell-bench-press': { anchor: 'bench', factor: 0.36, perHand: true },
+  'dumbbell-bench-press': { anchor: 'bench', factor: 0.37, perHand: true },
   'incline-dumbbell-press': { anchor: 'bench', factor: 0.32, perHand: true },
   'machine-chest-press': { anchor: 'bench', factor: 0.8 },
   'pec-deck': { anchor: 'bench', factor: 0.45 },
   'cable-fly': { anchor: 'bench', factor: 0.22, perHand: true },
   // 어깨
   'barbell-overhead-press': { anchor: 'overheadPress', factor: 1 },
-  'seated-dumbbell-press': { anchor: 'overheadPress', factor: 0.4, perHand: true },
+  'seated-dumbbell-press': { anchor: 'overheadPress', factor: 0.42, perHand: true },
   'machine-shoulder-press': { anchor: 'overheadPress', factor: 0.85 },
   'landmine-press': { anchor: 'overheadPress', factor: 0.75 },
   'lateral-raise': { anchor: 'overheadPress', factor: 0.13, perHand: true },
   'cable-lateral-raise': { anchor: 'overheadPress', factor: 0.12, perHand: true },
   // 등
   'barbell-row': { anchor: 'row', factor: 1 },
-  'chest-supported-row': { anchor: 'row', factor: 0.9 },
+  // 가슴을 대고 반동 없이 당긴다 — 바벨 로우보다 확실히 가볍다(0.9로 두면 바벨 로우 기록에서 한 칸 무겁게 나왔다)
+  'chest-supported-row': { anchor: 'row', factor: 0.8 },
   'seated-cable-row': { anchor: 'row', factor: 0.95 },
   'lat-pulldown': { anchor: 'row', factor: 0.9 },
   'neutral-grip-pulldown': { anchor: 'row', factor: 0.9 },
@@ -54,16 +55,17 @@ export const ANCHOR_FACTORS: Record<string, AnchorFactor> = {
   'reverse-pec-deck': { anchor: 'row', factor: 0.3 },
   // 하체
   'back-squat': { anchor: 'squat', factor: 1 },
-  'hack-squat': { anchor: 'squat', factor: 1.1 },
-  'leg-press': { anchor: 'squat', factor: 1.9 },
+  // 기계마다 썰매 무게가 달라 숫자가 크게 갈린다 — 바벨과 기계 사이는 한 번 더 낮춘다(crossImplement)
+  'hack-squat': { anchor: 'squat', factor: 1.05 },
+  'leg-press': { anchor: 'squat', factor: 2.0 },
   'goblet-squat': { anchor: 'squat', factor: 0.25 },
   'walking-lunge': { anchor: 'squat', factor: 0.22, perHand: true },
   'leg-extension': { anchor: 'squat', factor: 0.45 },
   'standing-calf-raise': { anchor: 'squat', factor: 0.7 },
   // 힌지
   'conventional-deadlift': { anchor: 'deadlift', factor: 1 },
-  'romanian-deadlift': { anchor: 'deadlift', factor: 0.7 },
-  'hip-thrust': { anchor: 'deadlift', factor: 0.9 },
+  'romanian-deadlift': { anchor: 'deadlift', factor: 0.75 },
+  'hip-thrust': { anchor: 'deadlift', factor: 1.0 },
   'lying-leg-curl': { anchor: 'deadlift', factor: 0.3 },
   // 팔·코어
   'barbell-curl': { anchor: 'bench', factor: 0.35 },
@@ -74,9 +76,10 @@ export const ANCHOR_FACTORS: Record<string, AnchorFactor> = {
   'cable-crunch': { anchor: 'bench', factor: 0.45 },
 
   // 확장 (2차)
-  'incline-barbell-press': { anchor: 'bench', factor: 0.85 },
+  'incline-barbell-press': { anchor: 'bench', factor: 0.8 },
   'decline-barbell-press': { anchor: 'bench', factor: 1.05 },
-  'smith-bench-press': { anchor: 'bench', factor: 1.0 },
+  // 바가 레일에 걸려 덜 흔들리지만 기계마다 바 무게가 다르다 — 바벨보다 조금 낮게
+  'smith-bench-press': { anchor: 'bench', factor: 0.95 },
   'floor-press': { anchor: 'bench', factor: 0.9 },
   'low-to-high-cable-fly': { anchor: 'bench', factor: 0.2, perHand: true },
   'close-grip-bench-press': { anchor: 'bench', factor: 0.85 },
@@ -92,8 +95,9 @@ export const ANCHOR_FACTORS: Record<string, AnchorFactor> = {
   'front-raise': { anchor: 'overheadPress', factor: 0.14, perHand: true },
   'cable-rear-delt-fly': { anchor: 'overheadPress', factor: 0.12, perHand: true },
 
-  'one-arm-dumbbell-row': { anchor: 'row', factor: 0.4, perHand: true },
-  't-bar-row': { anchor: 'row', factor: 0.95 },
+  // 무릎과 한 손을 벤치에 대고 당겨 몸이 받쳐 준다 — 한쪽 덤벨로 바벨 로우의 절반 가까이 든다(0.4로 두면 원암 32kg이 체스트 서포티드 63kg이 됐다)
+  'one-arm-dumbbell-row': { anchor: 'row', factor: 0.48, perHand: true },
+  't-bar-row': { anchor: 'row', factor: 1.0 },
   'pendlay-row': { anchor: 'row', factor: 0.95 },
   'straight-arm-pulldown': { anchor: 'row', factor: 0.3 },
   'assisted-pull-up': { anchor: 'row', factor: 0.6 },
@@ -102,47 +106,47 @@ export const ANCHOR_FACTORS: Record<string, AnchorFactor> = {
   'farmers-walk': { anchor: 'row', factor: 0.5, perHand: true },
 
   'front-squat': { anchor: 'squat', factor: 0.82 },
-  'smith-squat': { anchor: 'squat', factor: 0.95 },
+  'smith-squat': { anchor: 'squat', factor: 1.0 },
   'bulgarian-split-squat': { anchor: 'squat', factor: 0.2, perHand: true },
   'step-up': { anchor: 'squat', factor: 0.18, perHand: true },
   'seated-calf-raise': { anchor: 'squat', factor: 0.45 },
   'leg-press-calf-raise': { anchor: 'squat', factor: 1.2 },
 
   'sumo-deadlift': { anchor: 'deadlift', factor: 1.0 },
-  // 손잡이가 몸 옆이라 컨벤셔널보다 조금 더 드는 사람이 많다 — 처음 무게를 짐작할 때는 같게(낮은 쪽으로) 본다
-  'trap-bar-deadlift': { anchor: 'deadlift', factor: 1.0 },
-  'stiff-leg-deadlift': { anchor: 'deadlift', factor: 0.65 },
+  // 손잡이가 몸 옆이라 컨벤셔널보다 조금 더 드는 사람이 많다(1.05). 같게 두면 트랩바 기록에서 컨벤셔널이 한 칸 무겁게 나왔다
+  'trap-bar-deadlift': { anchor: 'deadlift', factor: 1.05 },
+  'stiff-leg-deadlift': { anchor: 'deadlift', factor: 0.7 },
   'good-morning': { anchor: 'deadlift', factor: 0.45 },
   'cable-pull-through': { anchor: 'deadlift', factor: 0.35 },
   'seated-leg-curl': { anchor: 'deadlift', factor: 0.3 },
-  'machine-hip-thrust': { anchor: 'deadlift', factor: 0.9 },
+  'machine-hip-thrust': { anchor: 'deadlift', factor: 0.95 },
 
   // 덤벨만 있는 곳
-  'dumbbell-romanian-deadlift': { anchor: 'deadlift', factor: 0.28, perHand: true },
-  'dumbbell-bent-over-row': { anchor: 'row', factor: 0.35, perHand: true },
+  'dumbbell-romanian-deadlift': { anchor: 'deadlift', factor: 0.33, perHand: true },
+  'dumbbell-bent-over-row': { anchor: 'row', factor: 0.4, perHand: true },
   'dumbbell-calf-raise': { anchor: 'squat', factor: 0.15, perHand: true },
   'dumbbell-rear-delt-fly': { anchor: 'overheadPress', factor: 0.1, perHand: true },
   'dumbbell-floor-press': { anchor: 'bench', factor: 0.32, perHand: true },
-  'standing-dumbbell-press': { anchor: 'overheadPress', factor: 0.36, perHand: true },
+  'standing-dumbbell-press': { anchor: 'overheadPress', factor: 0.38, perHand: true },
   'dumbbell-overhead-extension': { anchor: 'bench', factor: 0.25 },
   // 6차 — 스미스는 바 무게가 가벼운 만큼 바벨판보다 조금 낮게, 풀오버는 덤벨 하나(두 손)
-  'smith-hip-thrust': { anchor: 'deadlift', factor: 0.85 },
+  'smith-hip-thrust': { anchor: 'deadlift', factor: 0.92 },
   'smith-split-squat': { anchor: 'squat', factor: 0.38 },
   'dumbbell-pullover': { anchor: 'bench', factor: 0.22 },
   /*
    * 격주로 번갈아 하는 짝으로 처음 하게 되는 종목 — 짝수 주 첫날에 "무게를 짐작할 수 없습니다"만 나오지 않게, 비슷한 종목보다
-   * 조금 낮게 잡는다(첫 세트를 보고 올리면 된다). 기계 스쿼트 셋은 핵 스쿼트(1.1)보다, 스미스판은 바벨판보다 낮게,
+   * 조금 낮게 잡는다(첫 세트를 보고 올리면 된다). 기계 스쿼트 셋은 핵 스쿼트(1.0)보다 조금, 스미스판은 바벨판보다 낮게,
    * 덤벨 하나를 드는 종목(덤벨 스모 스쿼트 · 덤벨 힙 쓰러스트)은 덤벨 하나 기준.
    */
-  'v-squat': { anchor: 'squat', factor: 0.9 },
+  'v-squat': { anchor: 'squat', factor: 0.95 },
   'pendulum-squat': { anchor: 'squat', factor: 0.9 },
-  'belt-squat': { anchor: 'squat', factor: 0.9 },
-  'dumbbell-sumo-squat': { anchor: 'squat', factor: 0.25 },
-  'dumbbell-reverse-lunge': { anchor: 'squat', factor: 0.2, perHand: true },
-  'dumbbell-hip-thrust': { anchor: 'deadlift', factor: 0.35 },
+  'belt-squat': { anchor: 'squat', factor: 0.95 },
+  'dumbbell-sumo-squat': { anchor: 'squat', factor: 0.27 },
+  'dumbbell-reverse-lunge': { anchor: 'squat', factor: 0.22, perHand: true },
+  'dumbbell-hip-thrust': { anchor: 'deadlift', factor: 0.4 },
   'machine-incline-chest-press': { anchor: 'bench', factor: 0.7 },
-  'smith-incline-press': { anchor: 'bench', factor: 0.75 },
-  'smith-shoulder-press': { anchor: 'overheadPress', factor: 0.9 },
+  'smith-incline-press': { anchor: 'bench', factor: 0.8 },
+  'smith-shoulder-press': { anchor: 'overheadPress', factor: 0.95 },
   'machine-high-row': { anchor: 'row', factor: 0.85 },
   'dumbbell-fly': { anchor: 'bench', factor: 0.18, perHand: true },
   'dumbbell-curl': { anchor: 'bench', factor: 0.14, perHand: true },
@@ -150,6 +154,11 @@ export const ANCHOR_FACTORS: Record<string, AnchorFactor> = {
   'machine-triceps-extension': { anchor: 'bench', factor: 0.35 },
   'machine-rear-delt-raise': { anchor: 'row', factor: 0.28 },
   'machine-crunch': { anchor: 'bench', factor: 0.4 },
+  // 7차 — 푸시프레스는 다리가 도와 스탠딩 덤벨 프레스보다 조금 더, 케틀벨 데드리프트는 케틀벨 하나(두 손)
+  'dumbbell-push-press': { anchor: 'overheadPress', factor: 0.46, perHand: true },
+  'kettlebell-deadlift': { anchor: 'deadlift', factor: 0.37 },
+  // 보조 딥스 — 무게로 쓰지 않는다. 밀 수 있는 힘(벤치 1RM × 1.1, 체중 포함)을 짐작해 도움을 정한다(ASSIST_STRENGTH)
+  'assisted-dip': { anchor: 'bench', factor: 1.1 },
 };
 
 /**
@@ -274,8 +283,8 @@ export function suggestStartingLoad(input: StartingLoadInput): StartingLoad {
   const sibling = input.related?.length && !isAssisted(input.exercise)
     ? recentRelated(mapping.anchor, input.related, input.history ?? [], input.index) : null;
   if (sibling) {
-    const target1RM = (sibling.oneRepMax / sibling.factor) * mapping.factor;
-    const working = workingWeightFor(target1RM, input.repRange.max, input.targetRir) * 0.9;
+    const target1RM = (sibling.oneRepMax / sibling.factor) * mapping.factor * crossImplement(sibling.exerciseId, input.exercise.id);
+    const working = workingWeightFor(target1RM, input.repRange.max, input.targetRir) * FIRST_FROM_RECORD;
     const weightKg = input.loading
       ? nearestLoadable(working, input.loading, 'down')
       : Math.floor(working / 0.5 + 1e-9) * 0.5;
@@ -310,7 +319,8 @@ export function suggestStartingLoad(input: StartingLoadInput): StartingLoad {
     };
   }
 
-  const target1RM = anchor1RM * mapping.factor;
+  // 다른 기구(한쪽 덤벨 ↔ 바벨 · 기계) 기록에서 옮길 때는 한 번 더 낮게
+  const target1RM = anchor1RM * mapping.factor * (fromHistory ? crossImplement(fromHistory.exerciseId, input.exercise.id) : 1);
   const working = workingWeightFor(target1RM, input.repRange.max, input.targetRir);
 
   /*
@@ -326,7 +336,8 @@ export function suggestStartingLoad(input: StartingLoadInput): StartingLoad {
         rationale: '체중을 몰라 도움을 짐작할 수 없습니다. 넉넉한 도움으로 한 세트 해 보고, 숫자를 눌러 고치세요. 숫자가 작을수록 어렵습니다.',
       };
     }
-    const pull = workingWeightFor(anchor1RM * PULLDOWN_FACTOR, input.repRange.max, input.targetRir) * 0.9;
+    const strength = ASSIST_STRENGTH[input.exercise.id] ?? { factor: PULLDOWN_FACTOR, verb: '당길' };
+    const pull = workingWeightFor(anchor1RM * strength.factor, input.repRange.max, input.targetRir) * 0.9;
     const wanted = Math.min(bodyweight * MAX_ASSIST_SHARE, Math.max(0, bodyweight - pull));
     const assist = input.loading ? nearestLoadable(wanted, input.loading, 'up') : round(wanted, 2.5);
     return {
@@ -334,13 +345,13 @@ export function suggestStartingLoad(input: StartingLoadInput): StartingLoad {
       weightKg: assist,
       method: fromHistory ? 'related-lift' : 'bodyweight-ratio',
       confidence: 'low',
-      rationale: `체중 ${bodyweight}kg에서 당길 수 있을 만큼을 빼고 기계가 도와줄 몫(도움 ${assist}kg)을 짐작했습니다. ` +
+      rationale: `체중 ${bodyweight}kg에서 ${strength.verb} 수 있을 만큼을 빼고 기계가 도와줄 몫(도움 ${assist}kg)을 짐작했습니다. ` +
         '숫자가 작을수록 어렵습니다 — 쉬우면 도움을 줄이세요.',
     };
   }
 
-  // 첫 수행은 보수적으로. 가벼우면 세트 중에 올리면 되지만 무거우면 다칠 수 있다.
-  const conservative = working * 0.9;
+  // 첫 수행은 보수적으로. 가벼우면 세트 중에 올리면 되지만 무거우면 다칠 수 있다. 다른 종목 기록에서 옮긴 무게는 더 낮게
+  const conservative = working * (fromHistory ? FIRST_FROM_RECORD : 0.9);
   const weightKg = input.loading
     ? nearestLoadable(conservative, input.loading, 'down')
     : round(conservative, 0.5);
@@ -362,6 +373,48 @@ export function suggestStartingLoad(input: StartingLoadInput): StartingLoad {
 
 /** 어시스트 풀업의 당기는 힘은 랫풀다운과 같은 계수로 본다(로우 1RM 기준). */
 const PULLDOWN_FACTOR = 0.9;
+/**
+ * 도와주는 기계마다 내가 낼 수 있는 힘 — 앵커 1RM × factor(체중을 포함한 무게). 어시스트 풀업은 당기는 힘(랫풀다운과 같게),
+ * 보조 딥스는 미는 힘(벤치 1RM의 1.1배 — 벤치를 체중만큼 드는 사람이 딥스를 열 번쯤 한다)
+ */
+const ASSIST_STRENGTH: Readonly<Record<string, { factor: number; verb: string }>> = {
+  'assisted-pull-up': { factor: PULLDOWN_FACTOR, verb: '당길' },
+  'assisted-dip': { factor: 1.1, verb: '밀' },
+};
+
+/**
+ * 다른 종목 기록에서 옮긴 첫 무게는 그 기록으로 짐작한 작업 무게의 85% — 계수 자체가 사람마다 10~15%씩 틀리므로,
+ * 바른 계수여도 첫날 무게가 할 수 있는 무게의 85%를 넘지 않게. (체중으로 짐작할 때는 아래처럼 90%)
+ */
+const FIRST_FROM_RECORD = 0.85;
+
+/**
+ * 기구 갈래 — 한쪽 덤벨(한 손에 하나) · 두 손에 하나(덤벨 · 케틀벨) · 바벨 · 스미스 · 기계 · 케이블.
+ * 갈래가 다른 종목 사이를 옮길 때는 계수가 더 크게 틀린다(원암 덤벨 로우는 무릎과 손을 벤치에 대고 들어 사람마다 바벨 로우의
+ * 40~55%, 기계는 브랜드마다 같은 숫자의 무게가 다르다). 그래서 한 번 더 낮춘다 — 원암 덤벨 로우 32kg × 10회에서 체스트 서포티드
+ * 로우가 63kg으로 나오던 것.
+ */
+const CROSS_IMPLEMENT = 0.85;
+
+type ImplementKind = 'perHand' | 'single' | 'free' | 'machine';
+
+/** 한쪽 덤벨 · 두 손에 하나(덤벨 · 케틀벨) · 바벨 · 스미스(곧은 봉) · 기계 · 케이블(브랜드마다 숫자가 다르다) */
+function implementKind(exerciseId: string): ImplementKind {
+  if (ANCHOR_FACTORS[exerciseId]?.perHand) return 'perHand';
+  const equipment = exerciseById(exerciseId)?.equipment;
+  if (equipment === 'dumbbell') return 'single';
+  return equipment === 'machine' || equipment === 'cable' ? 'machine' : 'free';
+}
+
+/** 기록한 종목 → 처음 하는 종목, 기구 갈래가 다르면 CROSS_IMPLEMENT */
+function crossImplement(fromId: string, toId: string): number {
+  return implementKind(fromId) === implementKind(toId) ? 1 : CROSS_IMPLEMENT;
+}
+
+/** 다른 종목 기록으로 첫 무게를 짐작할 때 짐작한 작업 무게에 곱하는 값 — 85%, 기구 갈래가 다르면 그 85% */
+export function firstFromRecordFactor(fromId: string, toId: string): number {
+  return FIRST_FROM_RECORD * crossImplement(fromId, toId);
+}
 /** 처음 도움은 체중의 이만큼을 넘지 않는다 — 그보다 많이 들어 주면 발판에 서 있는 것과 같다. */
 const MAX_ASSIST_SHARE = 0.75;
 
@@ -373,7 +426,7 @@ function anchorFromHistory(
   anchor: Anchor,
   history: readonly SessionLog[],
   index?: ReadonlyMap<string, Exercise>,
-): { value: number; label: string; factor: number } | null {
+): { value: number; label: string; factor: number; exerciseId: string } | null {
   let best: { value: number; factor: number; exerciseId: string } | null = null;
 
   for (const session of history) {
@@ -396,6 +449,7 @@ function anchorFromHistory(
     value: best.value,
     label: index?.get(best.exerciseId)?.name ?? best.exerciseId,
     factor: best.factor,
+    exerciseId: best.exerciseId,
   };
 }
 
