@@ -15981,6 +15981,8 @@ var RestSound = (function () {
     elliptical: 'elliptical-machine',
     row: 'rowing-machine',
     stair: 'stair-climber',
+    'air-bike': 'air-bike-machine',
+    'jump-rope': 'jump-rope',
   };
 
   /*
@@ -27717,8 +27719,8 @@ var RestSound = (function () {
   }
 
   /**
-   * 유산소 동작의 큰 그림 — 우리 rig의 몸 풀기 시연(로잉 · 자전거 · 러닝머신 · 계단)이 있으면 그것이 돌고,
-   * 없으면(줄넘기 · 제자리 동작) 선 그림 한 장. 시연을 새로 지어내지 않는다.
+   * 유산소 동작의 큰 그림 — 우리 rig의 시연(로잉 · 자전거 · 러닝머신 · 계단 · 에어바이크, 줄넘기 · 제자리 동작은
+   * motionsCardio.ts)이 E.cardioMotionFor로 돈다. 시연이 없는 것만 선 그림 한 장.
    */
   function circuitCardioPic(cardio, live) {
     if (live && cardio.motion) {

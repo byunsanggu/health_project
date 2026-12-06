@@ -155,7 +155,10 @@ export default async function ({ page, url, shot }) {
   await nextDay(page);
   const rest = page.locator('.rest-line');
   check(await rest.count() === 1, '고른 날을 다 한 일요일에 쉬는 날 줄이 없습니다');
-  check((await rest.textContent()).replace(/\s+/g, ' ').trim() === '쉬는 날10분 걷기스트레칭', '쉬는 날 줄: ' + await rest.textContent());
+  check((await rest.textContent()).replace(/\s+/g, ' ').trim() === '10분 걷기스트레칭', '쉬는 날 줄: ' + await rest.textContent());
+  // 약속(4번)은 아직이지만 이번 주에 하기로 고른 날은 다 했다 — 계획상 쉬는 날
+  check((await page.locator('.today-title').textContent()).trim() === '오늘은 쉬는 요일입니다', '고른 날을 다 한 날 제목: ' + await page.locator('.today-title').textContent());
+  check((await page.locator('.rest-day-next').textContent()).startsWith('하고 싶으면 '), '하고 싶으면 줄이 없습니다');
   check(await page.locator('.start-cta').count() === 1, '쉬는 날이어도 운동은 할 수 있어야 합니다');
   const sunday = await streakCount(page);
   check(sunday === '4번 중 3번', '일요일 약속 칸: ' + sunday);
@@ -187,8 +190,10 @@ export default async function ({ page, url, shot }) {
   await nextDay(page, 3);
   check(await page.locator('.catchup-card').count() === 0, '제때 하는 주에 밀린 주 카드가 뜹니다');
   const wed = page.locator('.rest-line');
-  check(await wed.count() === 1 && (await wed.locator('.rest-line-key').textContent()).trim() === '쉬는 날', '계획상 쉬는 수요일에 쉬는 날 줄이 없습니다');
-  check((await page.locator('.today-title').textContent()).includes('오늘은'), '쉬는 요일에도 오늘 할 운동은 그대로 보여야 합니다');
+  check(await wed.count() === 1, '계획상 쉬는 수요일에 걷기 · 스트레칭 줄이 없습니다');
+  check((await page.locator('.today-title').textContent()).trim() === '오늘은 쉬는 요일입니다', '쉬는 요일 제목: ' + await page.locator('.today-title').textContent());
+  check((await page.locator('.rest-day-next').textContent()).startsWith('하고 싶으면 '), '쉬는 요일에도 오늘 할 수 있는 운동은 보여야 합니다');
+  check(await page.locator('.start-cta').count() === 1, '쉬는 요일에도 운동 시작은 그대로여야 합니다');
   await shotBoth(page, shot, wed, '5-rest-wednesday');
 
   // 오늘 이미 운동했으면(세트가 있다) 쉬는 날 줄은 없다

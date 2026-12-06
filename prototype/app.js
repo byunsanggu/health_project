@@ -7266,6 +7266,8 @@
     elliptical: 'elliptical-machine',
     row: 'rowing-machine',
     stair: 'stair-climber',
+    'air-bike': 'air-bike-machine',
+    'jump-rope': 'jump-rope',
   };
 
   /*
@@ -7991,9 +7993,17 @@
     var challenge = beforeStart && !firstChallenge ? todayChallengeText() : '';
     // 하루 두 번째 운동(다음 날 미리 하기) — 제목 위에 작은 한 줄
     var second = secondPart();
+    /*
+     * 계획상 쉬는 요일 · 약속을 채운 날 — "오늘은 상체 ②" 위에 "쉬는 날"을 같이 두면 무엇을 하라는 건지 헷갈린다.
+     * 제목은 쉬는 날로, 오늘 할 수 있는 운동은 그 아래 한 줄("하고 싶으면 …"). 목록 · 운동 시작은 그대로 둔다.
+     */
+    var restLine = restDay ? null : restLineMode();
     screen.appendChild(el('div', { class: 'session-head today-head' }, restDay ? [
       el('h2', { class: 'today-title', text: '오늘은 쉬는 날입니다' }),
       el('p', { class: 'meta today-sub', text: '이번 주 ' + trainingDays().length + '번을 다 했습니다. 더 하셔도 됩니다' }),
+    ] : restLine ? [
+      el('h2', { class: 'today-title', text: restLine === 'kept' ? '이번 주 약속을 다 지켰습니다' : '오늘은 쉬는 요일입니다' }),
+      el('p', { class: 'meta today-sub rest-day-next', text: '하고 싶으면 ' + todayDayName(state.session.name) + ' · ' + state.lifts.length + '개 · 약 ' + estimate.totalMinutes + '분' }),
     ] : [
       // 보충 운동(다른 날 고르기)이면 — 가볍게 · 차례는 그대로
       second ? el('p', { class: 'second-kicker', text: '오늘 두 번째 운동' + (second.extra ? ' · 보충 · ' + E.EXTRA_DAY_LINE_KO : '') }) : null,
@@ -8009,9 +8019,9 @@
         : el('p', { class: 'hint-line rest-day-text', text: '쉬는 날에는 가볍게 걷거나 스트레칭만 해도 충분합니다. 근육은 쉬는 동안 자랍니다.' }));
       // 걷기 · 스트레칭은 누르면 바로 — 있는 유산소 기록 · 따라 하는 스트레칭으로
       screen.appendChild(restDayLine(null));
-    } else if (restLineMode()) {
-      // 계획상 쉬는 요일 · 약속을 채운 날 — 목록은 그대로 두고(해도 된다) 조용한 한 줄
-      screen.appendChild(restDayLine('쉬는 날'));
+    } else if (restLine) {
+      // 계획상 쉬는 요일 · 약속을 채운 날 — 목록은 그대로 두고(해도 된다) 걷기 · 스트레칭 두 칸
+      screen.appendChild(restDayLine(null));
     }
 
     renderWarnings();
@@ -19002,8 +19012,8 @@
   }
 
   /**
-   * 유산소 동작의 큰 그림 — 우리 rig의 몸 풀기 시연(로잉 · 자전거 · 러닝머신 · 계단)이 있으면 그것이 돌고,
-   * 없으면(줄넘기 · 제자리 동작) 선 그림 한 장. 시연을 새로 지어내지 않는다.
+   * 유산소 동작의 큰 그림 — 우리 rig의 시연(로잉 · 자전거 · 러닝머신 · 계단 · 에어바이크, 줄넘기 · 제자리 동작은
+   * motionsCardio.ts)이 E.cardioMotionFor로 돈다. 시연이 없는 것만 선 그림 한 장.
    */
   function circuitCardioPic(cardio, live) {
     if (live && cardio.motion) {
