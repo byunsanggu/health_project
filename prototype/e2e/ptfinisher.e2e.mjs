@@ -33,7 +33,8 @@ export default async function ({ page, url, shot }) {
   const intro = (await said()).slice(before);
   check(/(마무리|보너스|유산소).*\d+분.*시계 시작을 눌러/.test(intro), '마무리 운동 소개가 없습니다: ' + intro.slice(-200));
   check((await page.locator('#coach-say').textContent()).includes('분'), '화면 말풍선에 소개가 없습니다');
-  const minutes = Number((await page.locator('.finisher-card .meta').textContent()).match(/(\d+)분/)[1]);
+  // 분은 카드 제목 끝에 한 번("마무리 · 1분마다 12분") — 옆에 또 붙이지 않는다
+  const minutes = Number((await page.locator('.finisher-card h3').textContent()).trim().match(/(\d+)분$/)[1]);
   const cardio = /유산소/.test(intro);
   await shot('1-intro');
 

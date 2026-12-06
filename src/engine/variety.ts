@@ -120,10 +120,14 @@ export function varietyDayOf(template: SessionTemplate | undefined): VarietyDay 
   return { name: template.name, primaries, steady, alternates };
 }
 
-/** "바벨 벤치프레스 · 랫 풀다운은 그대로" — 넷 이상이면 셋까지와 "등". 없으면 빈 글. */
+/**
+ * "바벨 벤치프레스 · 랫 풀다운은 그대로" — 넷 이상이면 셋까지와 "외 N개". 없으면 빈 글.
+ * ("· 등은 그대로"라고 하면 "등(부위)은 그대로"로도 읽혀서 "외 N개"로 센다.)
+ */
 function staysLine(names: readonly string[]): string {
   if (names.length === 0) return '';
-  const shown = names.length > 3 ? [...names.slice(0, 3), '등'] : [...names];
+  if (names.length > 3) return ` · ${names.slice(0, 3).join(' · ')} 외 ${names.length - 3}개는 그대로`;
+  const shown = [...names];
   const last = shown.pop()!;
   return ` · ${[...shown, withParticle(last, '은/는')].join(' · ')} 그대로`;
 }

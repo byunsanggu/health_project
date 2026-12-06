@@ -301,8 +301,14 @@ export interface WeekViewInput {
   todayCount?: number;
   /** 오늘 칸 이름 — 오늘 두 번 했으면 둘 다("상체 ① · 하체 ①"). 없으면 todayIndex의 날 이름 */
   todayName?: string;
-  /** 다음 계획일의 차례 — 없으면 todayIndex + 1 */
+  /** 다음 계획일의 차례 — 없으면 todayIndex + 1(오늘 쉬면 todayIndex) */
   nextIndex?: number;
+  /**
+   * 오늘이 계획상 쉬는 날인가(weekCatchUp.ts plannedRestDay · 약속을 채운 날) — 오늘 화면이 "오늘은 쉬는 요일입니다"라고
+   * 하는 날. 아직 운동을 안 했으면 오늘 칸은 휴식이고, 오늘 한 번 한다고 치지 않는다(남은 날에 오늘 할 차례부터 채운다).
+   * 전에는 오늘 화면은 쉬는 요일인데 기록 탭의 오늘 칸은 "상체 ②"였다.
+   */
+  todayRest?: boolean;
 }
 
 function addDaysIso(date: string, days: number): string {
@@ -329,8 +335,9 @@ export function weekView(input: WeekViewInput): WeekCell[] {
   const countOf = (date: string) => Math.max(1, Math.round(input.trainedCounts?.[date] ?? 1));
   const todayCount = Math.max(1, Math.round(input.todayCount ?? 1));
   const done = trained.reduce((sum, date) => sum + countOf(date), 0) + (input.todayDone ? todayCount : 0);
-  // 오늘 아직 안 했으면 오늘 한 번은 하는 것으로 본다 — 오늘 화면의 "다음 운동"과 같은 가정
-  let remaining = Math.max(0, input.target - done - (input.todayDone ? 0 : 1));
+  const restToday = Boolean(input.todayRest) && !input.todayDone;
+  // 오늘 아직 안 했으면 오늘 한 번은 하는 것으로 본다 — 오늘 화면의 "다음 운동"과 같은 가정(오늘이 쉬는 날이면 아니다)
+  let remaining = Math.max(0, input.target - done - (input.todayDone || restToday ? 0 : 1));
 
   const cells: WeekCell[] = [];
   for (let weekday = 0; weekday < 7; weekday += 1) {
@@ -354,12 +361,15 @@ export function weekView(input: WeekViewInput): WeekCell[] {
   }
 
   const todayCell = cells.find((cell) => cell.date === input.today);
-  if (todayCell) {
+  if (todayCell && restToday) {
+    todayCell.kind = 'rest';
+    todayCell.name = '휴식';
+  } else if (todayCell) {
     todayCell.kind = input.todayDone ? 'done' : 'today';
     todayCell.name = input.todayName || nameAt(input.todayIndex);
   }
 
-  const firstNext = input.nextIndex ?? input.todayIndex + 1;
+  const firstNext = input.nextIndex ?? input.todayIndex + (restToday ? 0 : 1);
   let next = firstNext;
   const future = cells.filter((cell) => cell.date > input.today);
   const fill = (cell: WeekCell) => {

@@ -92,7 +92,9 @@ export default async function ({ page, url, shot }) {
   check(await page.locator('dialog .choice', { hasText: '동네 헬스장' }).count() === 0, '유형부터 고르게 합니다');
   check(await page.locator('dialog input[placeholder="헬스장 이름"]').inputValue() === '역삼 튼튼짐', '이름이 안 넘어왔습니다');
   check(await page.locator('dialog .gym-kind .pick[aria-pressed="true"]').textContent() === '일반 헬스장', '일반 헬스장이 기본이 아닙니다');
-  check((await page.locator('dialog').textContent()).includes('고른 기구 ' + onCount + '개'), '설문에서 고른 기구를 가져간다는 말이 없습니다');
+  // 처음 설정은 기구를 묻지 않는다 — "처음 설정에서 고른 기구"가 아니라 지금까지 켜 둔 기구를 가져간다고 말한다
+  check((await page.locator('dialog').textContent()).includes('지금까지 켜 둔 기구 ' + onCount + '개'), '켜 둔 기구를 가져간다는 말이 없습니다');
+  check(!(await page.locator('dialog').textContent()).includes('처음 설정에서 고른'), '처음 설정에서 고른 기구라고 합니다');
   await page.locator('dialog input[placeholder^="예: 역삼동"]').fill('역삼동');
   await page.locator('dialog input[placeholder^="층"]').fill('3층');
   await page.locator('dialog .finish', { hasText: '등록하고 기구 고르기' }).click();

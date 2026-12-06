@@ -125,12 +125,12 @@ describe('묶음 관리', () => {
   });
 });
 
-describe('크로스핏 세트 — 셋 이상 묶기', () => {
-  it('둘이면 슈퍼세트, 셋이면 크로스핏 세트다', () => {
+describe('서킷 세트 — 셋 이상 묶기', () => {
+  it('둘이면 슈퍼세트, 셋이면 서킷 세트다(크로스핏은 기능 이름에 쓰지 않는다)', () => {
     assert.equal(groupKind(['a', 'b']), 'superset');
     assert.equal(groupKind(['a', 'b', 'c']), 'circuit');
     assert.equal(groupLabel(['a', 'b']), '슈퍼세트');
-    assert.equal(groupLabel(['a', 'b', 'c']), '크로스핏 세트');
+    assert.equal(groupLabel(['a', 'b', 'c']), '서킷 세트');
   });
 
   it('넣으려는 종목을 이미 있는 것들과 하나씩 다 따진다', () => {
@@ -213,7 +213,7 @@ describe('크로스핏 세트 — 셋 이상 묶기', () => {
   });
 });
 
-describe('크로스핏 세트 휴식', () => {
+describe('서킷 세트 휴식', () => {
   it('바퀴가 길수록 바퀴 뒤에 더 쉰다', () => {
     /*
      * 다섯 동작을 연달아 하고 나면 숨이 찬 정도가 다르다. 여기서 휴식을

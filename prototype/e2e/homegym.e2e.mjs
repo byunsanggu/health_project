@@ -51,7 +51,7 @@ export default async function ({ page, url, shot }) {
   const menu = await page.locator('dialog').textContent();
   check(!menu.includes('기구에 사람이 있어요') && !menu.includes('맨 뒤로 미루기'), '집인데 메뉴에: ' + menu.replace(/\s+/g, ' ').slice(0, 200));
   check(menu.includes('이 운동 빼기'), '메뉴가 비었습니다');
-  check(menu.includes('다른 운동으로 바꾸기') && menu.includes('기구가 없거나 하기 싫을 때') && !menu.includes('사람이 있거나'), '집인데 바꾸기 줄: ' + menu.replace(/\s+/g, ' ').slice(0, 200));
+  check(menu.includes('다른 운동으로 바꾸기') && menu.includes('기구가 없거나 하기 싫을 때') && !menu.includes('사람이 쓰고'), '집인데 바꾸기 줄: ' + menu.replace(/\s+/g, ' ').slice(0, 200));
   await page.locator('dialog .modal-close').click();
   await shot('2-today');
 

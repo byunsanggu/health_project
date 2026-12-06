@@ -126,7 +126,7 @@ export default async function ({ page, url, shot }) {
   check(rows.length <= 6, '⋯이 여섯 줄이 넘습니다: ' + rows.join(' / '));
   check(JSON.stringify(rows) === JSON.stringify(['다른 운동으로 바꾸기', '아픈 데가 있어요', '이 운동 빼기', '이 운동 설정', 'PT 코치 켜기', '운동 끝내기']),
     '⋯ 줄: ' + rows.join(' / '));
-  check((await page.locator('dialog .menu-row', { hasText: '다른 운동으로 바꾸기' }).textContent()).includes('기구에 사람이 있거나 없을 때, 하기 싫을 때'), '바꾸기 둘째 줄이 다릅니다');
+  check((await page.locator('dialog .menu-row', { hasText: '다른 운동으로 바꾸기' }).textContent()).includes('기구가 없거나 사람이 쓰고 있을 때, 하기 싫을 때'), '바꾸기 둘째 줄이 다릅니다');
   await both(page, shot, '1-stage-menu');
 
   // 이 운동 설정 — 횟수 범위 · 쉬는 시간 · kg / lb 한 창

@@ -149,14 +149,14 @@ const HEAVY_PER_CIRCUIT = 1;
 
 export type GroupKind = 'superset' | 'circuit';
 
-/** 둘이면 슈퍼세트, 셋 이상이면 크로스핏 세트다. */
+/** 둘이면 슈퍼세트, 셋 이상이면 서킷 세트다(기능 이름에 '크로스핏'은 쓰지 않는다). */
 export function groupKind(group: readonly string[]): GroupKind {
   return group.length >= 3 ? 'circuit' : 'superset';
 }
 
 /** 화면에 그대로 쓸 이름. */
 export function groupLabel(group: readonly string[]): string {
-  return groupKind(group) === 'circuit' ? '크로스핏 세트' : '슈퍼세트';
+  return groupKind(group) === 'circuit' ? '서킷 세트' : '슈퍼세트';
 }
 
 /**

@@ -114,6 +114,8 @@ export interface SessionWarning {
   text: string;
   /** 의료 상담을 권해야 하는 수준인가 */
   medical?: boolean;
+  /** 없는 기구라 바꿔 넣은 종목(원래 → 넣은 것) — 화면이 여럿을 한 줄로 묶을 때 쓴다 */
+  swap?: { from: string; to: string };
 }
 
 export interface PlannedSession {
@@ -264,6 +266,7 @@ export function buildSession(input: BuildSessionInput): PlannedSession {
       warnings.push({
         kind: 'equipment',
         text: `${original.name} 대신 ${withParticle(replacement.name, '을/를')} 넣었습니다. 이 헬스장에 없는 기구입니다.`,
+        swap: { from: original.name, to: replacement.name },
       });
     }
 

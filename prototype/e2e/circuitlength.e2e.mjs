@@ -151,7 +151,8 @@ export default async function ({ page, url, shot }) {
   await shot('2b-strength-rest');
   await page.clock.runFor(61000);
   check(!(await text(page, '#focus .focus-cap')).includes('쉬기'), '1분이 지났는데 아직 쉬는 중입니다');
-  check((await text(page, '.focus-pos')).startsWith('근력 파트 · 2 /'), '다음 세트로 안 넘어갔습니다: ' + await text(page, '.focus-pos'));
+  // 위 줄은 두 종목을 번갈아 하는 전체 차례("전체 2 / 8") — 큰 배지(이 종목 몇 번째 세트 "1/4")와 다른 숫자라고 밝힌다
+  check((await text(page, '.focus-pos')).startsWith('근력 파트 · 전체 2 /'), '다음 세트로 안 넘어갔습니다: ' + await text(page, '.focus-pos'));
   // 나머지 세트 — 세트 끝 · 바로 다음 세트
   for (let set = 2; set <= order; set += 1) {
     if (set === order) check((await text(page, '.focus-next')) === '다음 · 자리 만들기', '마지막 세트 다음이 자리 만들기가 아닙니다: ' + await text(page, '.focus-next'));

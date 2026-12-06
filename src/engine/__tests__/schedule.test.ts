@@ -146,4 +146,19 @@ describe('이번 주 칸', () => {
     // 금(오늘) A · 토 B · 일 C — 주 3번을 지키려면 남은 날이 이것뿐이다
     assert.deepEqual(cells.slice(4).map((cell) => cell.kind + ':' + cell.name), ['today:A', 'planned:B', 'planned:C']);
   });
+
+  it('오늘이 계획상 쉬는 요일이면 오늘 칸은 휴식 — 오늘 할 차례는 다음 운동 요일로(오늘 화면 "쉬는 요일"과 같은 말)', async () => {
+    const { weekView } = await import('../schedule.ts');
+    // 주 4회(월 · 화 · 목 · 금), 월 · 화를 했고 오늘은 수요일
+    const input = {
+      monday: '2026-12-07', today: '2026-12-09', trainedDates: ['2026-12-07', '2026-12-08'], todayDone: false,
+      templateNames: ['상체 ①', '하체 ①', '상체 ②', '하체 ②'], todayIndex: 2, plannedWeekdays: [0, 1, 3, 4], target: 4,
+    };
+    assert.deepEqual(weekView({ ...input, todayRest: true }).map((cell) => cell.kind + ':' + cell.name),
+      ['done:상체 ①', 'done:하체 ①', 'rest:휴식', 'planned:상체 ②', 'planned:하체 ②', 'rest:휴식', 'rest:휴식']);
+    // 전에는 오늘 칸이 "상체 ②"이고 금요일이 휴식이었다
+    assert.deepEqual(weekView(input).slice(2, 5).map((cell) => cell.kind + ':' + cell.name), ['today:상체 ②', 'planned:하체 ②', 'rest:휴식']);
+    // 쉬는 날이라도 오늘 운동을 했으면 한 날로
+    assert.equal(weekView({ ...input, todayRest: true, todayDone: true })[2]!.kind, 'done');
+  });
 });

@@ -197,7 +197,7 @@ describe('백업 파일을 읽는다', () => {
     }
   });
 
-  it('체력 기르기(크로스핏식) 목표가 든 설문도 되살린다', () => {
+  it('체력 기르기 목표가 든 설문도 되살린다', () => {
     const backup = read(exported({ 설문: { ...answers, goals: ['conditioning', 'fatLoss'] } }));
     assert.deepEqual(backup.answers?.goals, ['conditioning', 'fatLoss']);
   });

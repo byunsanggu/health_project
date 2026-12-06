@@ -301,7 +301,8 @@ export default async function ({ page, url, shot }) {
   const upper2 = dayTexts.findIndex((line) => line.startsWith('상체 ②'));
   const lower2 = dayTexts.findIndex((line) => line.startsWith('하체 ②'));
   check(upper2 >= 0 && lower2 >= 0, '다른 날 줄: ' + dayTexts.join(' / '));
-  check(/상체 ② · [1-4]개 · 약 \d+분/.test(dayTexts[upper2]) && dayTexts[upper2].includes('가볍게 · 차례는 그대로'), '상체 ② 줄: ' + dayTexts[upper2]);
+  // "가볍게 · 차례는 그대로"는 머리 줄에 한 번 — 날마다 또 붙이지 않는다
+  check(/상체 ② · [1-4]개 · 약 \d+분/.test(dayTexts[upper2]) && !dayTexts.some((line) => line.includes('차례는 그대로')), '상체 ② 줄: ' + dayTexts[upper2]);
   check(dayTexts[upper2].includes('오전에 한 부위와 겹칩니다 · 회복이 덜 돼 무게가 덜 나올 수 있습니다'), '상체 ②에 겹친다는 한 줄이 없습니다: ' + dayTexts[upper2]);
   check(!dayTexts[lower2].includes('겹칩니다'), '하체 ②에 겹친다는 한 줄이 있습니다: ' + dayTexts[lower2]);
   await page.evaluate(() => document.querySelector('dialog[open] .second-other').scrollIntoView({ block: 'center' }));

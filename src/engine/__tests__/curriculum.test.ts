@@ -42,14 +42,15 @@ function everyCase(run: (level: TrainingLevel, days: number, gym: string) => voi
 const daySets = (result: ReturnType<typeof onboard>) =>
   result.program.templates.map((template) => template.slots.reduce((sum, slot) => sum + slot.sets, 0));
 
-describe('목표 — 체력 기르기(크로스핏식)를 고를 수 있다', () => {
+describe('목표 — 체력 기르기를 고를 수 있다', () => {
   it('목표 목록에 있고 이름 · 설명이 합니다체다', () => {
     assert.ok(TRAINING_GOALS.includes('conditioning'));
     assert.deepEqual(Object.keys(GOAL_LABELS_KO), [...TRAINING_GOALS]);
     assert.match(GOAL_LABELS_KO.conditioning, /체력/);
     assert.match(GOAL_HINTS_KO.conditioning, /니다$/);
     assert.ok(!GOAL_LABELS_KO.conditioning.includes(' · '), '목표 사이 구분 글자를 이름 안에 쓰지 않는다');
-    assert.equal(describeGoals(['conditioning', 'strength']), '근력 · 체력 기르기 (크로스핏식)');
+    assert.equal(describeGoals(['conditioning', 'strength']), '근력 · 체력 기르기');
+    assert.ok(!GOAL_LABELS_KO.conditioning.includes('크로스핏'), '기능 이름에 크로스핏을 쓰지 않는다');
   });
 
   it('숨찬 운동이 회복을 나눠 쓰므로 세트는 중간에서 멈춘다 — 감량과 같다', () => {
