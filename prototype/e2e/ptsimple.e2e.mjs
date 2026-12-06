@@ -87,7 +87,9 @@ export default async function ({ page, url, shot }) {
   check(await skipSub(page) === '다음 › | 2세트', '멈춘 화면 다음 ›: ' + await skipSub(page));
   await shot('2-paused');
   await page.locator('#focus .pt-resume').click();
-  check(await focusPhase(page) === 'count', '계속 뒤에 세트 준비로 안 돌아갔습니다');
+  // 계속 → 준비 화면을 한 번 그린 뒤 다음 틱에 세기(앞 준비)를 시작한다(maybeAutoCount의 setTimeout 0)
+  await page.clock.runFor(50);
+  check(await focusPhase(page) === 'count', '계속 뒤에 세트 준비로 안 돌아갔습니다: ' + await focusPhase(page) + ' / ' + await focusText(page, '.focus-what') + ' / ' + await goText(page));
 
   // 세트 완료 — 센 개수까지 적는다
   await ptGo(page, '바로 시작');
