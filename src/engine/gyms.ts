@@ -29,6 +29,11 @@ export interface GymEntry extends GymSelection {
   note?: string;
   /** 마지막으로 여기서 운동한 날 */
   lastUsedAt?: string;
+  /**
+   * 기구 목록이 짐작이다 — 등록할 때 그 헬스장 정보가 없어 흔한 기구로 채웠고, 아직 사람이 고친 적이 없다.
+   * 고치면(setEquipmentIds) 지운다. 화면은 "흔한 기구로 시작 — 확인해 주세요"를 남긴다.
+   */
+  equipmentGuess?: boolean;
 }
 
 export interface GymBook {

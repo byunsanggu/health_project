@@ -27979,6 +27979,9 @@
         el('div', { class: 'gym-here-meta', text:
           '기구 ' + (active.equipmentIds || []).length + '개 · 할 수 있는 종목 ' +
           E.availableExercises(active.equipmentIds || []).length + ' / ' + E.EXERCISES.length + '개' }),
+        // 등록할 때 정보가 없어 흔한 기구로 채운 곳 — 고치기 전까지 한 줄
+        active.equipmentGuess ? el('p', { class: 'hint-line warn gym-guess', text:
+          '이 헬스장 기구 정보가 없어 흔한 기구로 시작했습니다. "기구 고치기"에서 실제로 있는 것만 남겨 주세요.' }) : null,
       ];
       if (placeholder) {
         hereBody.push(el('div', { class: 'notice' }, [
@@ -28224,8 +28227,12 @@
       ]),
     ]));
 
-    screen.appendChild(el('div', { class: 'wizard-nav' }, [
-      el('button', { type: 'button', class: 'ghost', text: '초기 설정 다시 하기', onclick: confirmRedoSetup }),
+    /*
+     * 맨 아래 조용한 한 줄 — 전에는 처음 설정용 아래 고정 띠(wizard-nav)를 빌려 써서 헬스장 목록 위에 떠 있었다.
+     * 자주 누를 버튼이 아니라 화면 끝에 그냥 둔다.
+     */
+    screen.appendChild(el('div', { class: 'settings-foot' }, [
+      el('button', { type: 'button', class: 'link-btn settings-redo', text: '초기 설정 다시 하기', onclick: confirmRedoSetup }),
     ]));
   }
 
@@ -28615,8 +28622,12 @@
         el('div', { class: 'label', text: '기구 체크' }),
         el('div', { text: options.kept
           ? '등록했습니다. 지금까지 켜 둔 기구를 그대로 가져왔습니다. 아래 그림을 보고 없는 것은 눌러 빼고, 있는 것은 눌러 ✓ 해 주세요.'
-          : '등록했습니다. 아래 그림에서 있는 기구를 눌러 ✓ 해 주세요. 비슷한 곳을 먼저 고르면 대부분 채워집니다. ' +
-            '그림 옆 "크게"를 누르면 어떻게 생긴 기구인지 볼 수 있습니다.' }),
+          : entry.equipmentGuess
+            ? '등록했습니다. 이 헬스장 기구 정보가 아직 없어서 어느 헬스장에나 흔한 기구 ' + (entry.equipmentIds || []).length +
+              '개를 먼저 켜 두었습니다. 그림을 보고 없는 것은 눌러 빼고, 더 있는 것은 눌러 ✓ 해 주세요. ' +
+              '그림 옆 "크게"를 누르면 어떻게 생긴 기구인지 볼 수 있습니다.'
+            : '등록했습니다. 아래 그림에서 있는 기구를 눌러 ✓ 해 주세요. 비슷한 곳을 먼저 고르면 대부분 채워집니다. ' +
+              '그림 옆 "크게"를 누르면 어떻게 생긴 기구인지 볼 수 있습니다.' }),
       ]));
     }
     body.push(el('p', { class: 'asset-note', text:
@@ -29380,6 +29391,8 @@
       if (draft.kind === 'home') gymEntry.visibility = 'private';
       else gymEntry.onlyMe = true;
     }
+    // 그 헬스장 기구 정보가 없어 흔한 기구로 채웠다 — 사람이 고치기 전까지 "짐작"이라고 보여 준다
+    if (result.outcome === 'created' && !adopted && !draft.keepEquipment) gymEntry.equipmentGuess = true;
     useGym(gymEntry, { linkFrom: draft.linkFrom });
 
     /*
@@ -30664,6 +30677,8 @@
     var entry = currentGymEntry();
     if (!entry) return;
     var updated = Object.assign({}, entry, { equipmentIds: next });
+    // 사람이 직접 고쳤다 — 이제 짐작이 아니다
+    delete updated.equipmentGuess;
 
     state.gymBook = E.addGym(state.gymBook, updated);
     state.gym = E.activeProfile(state.gymBook);
