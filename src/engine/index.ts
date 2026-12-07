@@ -93,6 +93,7 @@ export * from './warmup.ts';
 export * from './autoregulation.ts';
 export * from './timeBudget.ts';
 export * from './swap.ts';
+export * from './lastTime.ts';
 export * from './onboarding.ts';
 export * from './repRules.ts';
 export * from './dayFeel.ts';

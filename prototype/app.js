@@ -10629,6 +10629,39 @@
     return { gymId: activeGymId(), machine: state.machinePick[lift.exercise.id] };
   }
 
+  /*
+   * 지난번 무게 · 횟수 — 세트마다 한 줄. 조금씩 더 들려면 지난번 숫자를 알아야 한다(점진적 과부하).
+   * 범위는 코치가 말하는 "지난번"과 같다(머신 · 케이블은 같은 헬스장 · 같은 기계만 — coachScope).
+   */
+  function lastSessionOf(lift) {
+    try {
+      return E.lastSessionFor(state.history, lift.exercise, state.todayDate, coachScope(lift));
+    } catch (err) {
+      return null;
+    }
+  }
+
+  /** "지난번 45kg × 8회 · 11월 27일" — 오늘 n번째(0부터) 세트와 같은 번호 세트. 없으면 '' */
+  function lastSetLine(lift, setIndex) {
+    if (!lift) return '';
+    var last = lastSessionOf(lift);
+    var one = E.lastSetFor(last, setIndex);
+    if (!one) return '';
+    return '지난번 ' + loadText(lift, one.weightKg) + ' × ' + one.reps + countUnit(lift.exercise) + ' · ' + dateText(last.date);
+  }
+
+  /** 자세히 — 그날 세트 전부 "지난번(11월 27일) 45kg × 8 · 8 · 7회" — 무게가 다르면 세트마다 무게도 */
+  function lastSessionLine(lift) {
+    var last = lift ? lastSessionOf(lift) : null;
+    if (!last) return '';
+    var unit = countUnit(lift.exercise);
+    var same = last.sets.every(function (one) { return one.weightKg === last.sets[0].weightKg; });
+    var body = same
+      ? loadText(lift, last.sets[0].weightKg) + ' × ' + last.sets.map(function (one) { return one.reps; }).join(' · ') + unit
+      : last.sets.map(function (one) { return loadText(lift, one.weightKg) + ' × ' + one.reps; }).join(' · ') + unit;
+    return '지난번(' + dateText(last.date) + ') ' + body;
+  }
+
   function settingKeyFor(lift) {
     return E.settingKey(activeGymId(), lift.exercise.id, state.machinePick[lift.exercise.id]);
   }
@@ -12616,6 +12649,9 @@
       }
       var plates = set.weightKg > 0 && lift.loading ? E.platePlan(set.weightKg, lift.loading) : null;
       if (plates) stage.appendChild(el('p', { class: 'stage-sub plates', text: E.describePlates(plates) }));
+      // 지난번 같은 세트 — 조금씩 더 들려면 지난번 숫자를 알아야 한다
+      var lastLine = lastSetLine(lift, cursor);
+      if (lastLine) stage.appendChild(el('p', { class: 'stage-sub last-time', text: lastLine }));
       if (E.isAssisted(lift.exercise)) stage.appendChild(el('p', { class: 'stage-sub assist-hint', text: ASSIST_HINT }));
       if (set.adjustment) {
         stage.appendChild(el('p', { class: 'stage-sub', text: set.adjustment.deltaKg === 0 ? set.adjustment.reason
@@ -14482,7 +14518,7 @@
     // 단계마다 채운다 — 아래에서 같은 순서로 그린다
     var view = {
       kicker: '', name: lift ? lift.exercise.name : '', line: null, pic: null, zoom: lift ? lift.exercise : null,
-      badge: null, go: null, skip: null, more: [], sets: -1, hint: '', cue: false,
+      badge: null, go: null, skip: null, more: [], sets: -1, hint: '', cue: false, last: '',
     };
     var menu = { phase: phase, title: lift ? lift.exercise.name : 'PT', lift: lift };
     var resume = { text: '▶ 계속', cls: 'pt-pause pt-resume', run: resumePt };
@@ -14500,6 +14536,8 @@
         : focusBadge(leadNum(run.leadLeft), paused ? '멈춤' : run.leadLeft > 0 ? '준비' : '', paused);
       // 무게 · 목표 개수 — 준비 중에는 숫자를 눌러 바꾸고, 세기 시작하면 보기만
       view.line = focusSetLine(ref.liftIndex, ref.setIndex, rep === 0);
+      // 세기 전(준비) — 지난번 같은 세트 숫자 한 줄
+      if (rep === 0) view.last = lastSetLine(ref.lift, setNo(ref.lift, ref.setIndex) - 1);
       // PT로 처음 세는 세트 — 다 못 하면 "세트 완료"를 누르라는 말
       if (state.ptStopHint === ref.liftIndex + ':' + ref.setIndex) {
         view.hint = isHold(ref.lift.exercise)
@@ -14508,6 +14546,7 @@
       }
       // 자세히 — 어디서 멈추는지 · (첫 세트 전) 자리 잡기 · 기계 세팅 · 다음 할 것 · 세트 칸
       view.more.push(focusStopLine(ref.lift, ref.set));
+      if (lastSessionLine(ref.lift)) view.more.push(el('p', { class: 'focus-next focus-last-all', text: lastSessionLine(ref.lift) }));
       view.more = view.more.concat(focusSetupBits(ref.lift));
       view.more.push(el('p', { class: 'focus-next', text: nextUpLine(ref.liftIndex, ref.setIndex) }));
       view.more.push(focusSetChips(ref.liftIndex, rep === 0));
@@ -14551,6 +14590,8 @@
       view.badge = focusBadge(focusNumNode('focus-rest-time', '', E.formatDuration(restRemaining())), paused ? '멈춤' : '휴식', paused);
       // 다음 세트 무게 · 목표 개수 — 쉬는 동안 여기서 바로 바꾼다
       view.line = ref ? focusSetLine(ref.liftIndex, ref.setIndex, true) : null;
+      // 쉬는 동안 — 다음 세트의 지난번 숫자
+      if (ref) view.last = lastSetLine(ref.lift, setNo(ref.lift, ref.setIndex) - 1);
       if (switching && nextLift) {
         var saved = state.machineSettings[settingKeyFor(nextLift)];
         var mainMuscles = Object.keys(nextLift.exercise.contribution || {})
@@ -14562,6 +14603,7 @@
       // 쉬고 나서 할 세트 — 어디서 멈추는지, 처음 하는 종목이면 자리 잡기 · 기계 세팅, 이 헬스장에 기계가 둘 이상이면 어느 기계
       if (ref) {
         view.more.push(focusStopLine(ref.lift, ref.set));
+        if (lastSessionLine(ref.lift)) view.more.push(el('p', { class: 'focus-next focus-last-all', text: lastSessionLine(ref.lift) }));
         view.more = view.more.concat(focusSetupBits(ref.lift));
         var restMachines = machineRow(ref.lift, ref.liftIndex);
         if (restMachines) view.more.push(restMachines);
@@ -14705,7 +14747,9 @@
       view.sets = ptSetsOpenFor(ref.liftIndex) ? ref.liftIndex : -1;
       view.pic = view.sets < 0 ? focusPic(ref.lift.exercise, state.setMotion !== false, 'set-motion') : null;
       view.line = focusSetLine(ref.liftIndex, ref.setIndex, true);
+      view.last = lastSetLine(ref.lift, setNo(ref.lift, ref.setIndex) - 1);
       view.more.push(focusStopLine(ref.lift, ref.set));
+      if (lastSessionLine(ref.lift)) view.more.push(el('p', { class: 'focus-next focus-last-all', text: lastSessionLine(ref.lift) }));
       view.more = view.more.concat(focusSetupBits(ref.lift));
       var readyMachines = machineRow(ref.lift, ref.liftIndex);
       if (readyMachines) view.more.push(readyMachines);
@@ -14818,6 +14862,7 @@
         el('span', { class: 'focus-name-text', text: view.name }),
       ]),
       view.line,
+      view.last ? el('p', { class: 'focus-last', text: view.last }) : null,
     ]));
 
     // 4. 자막 한 줄 — 코치가 방금 한 말(누르면 다 보인다). 그 자리에 맞춘 무게 · 멈춘 까닭 · 처음 세트 안내가 먼저
