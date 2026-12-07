@@ -1,20 +1,24 @@
 // 반복 기능을 찾기 쉬운가 — 내 정보의 "반복 · 강도"에서 한 곳에서 보고 바꾸고, 종목 줄(세트 · 무게 · 반복)을
 //   누르면 바로 그 종목 반복 수가 열리고, 직접 정한 종목은 목록에 표시된다. 여러 종목을 늘 많이 하면
 //   종목마다가 아니라 평소 반복 스타일을 한 번 묻는다.
-import { check, onboard, tab, todayDetail } from './lib.mjs';
+import { check, onboard, openGoalDetails, tab, todayDetail } from './lib.mjs';
 
 export default async function ({ page, url, shot }) {
   await page.clock.install({ time: new Date('2026-10-22T18:00:00+09:00') });
   await page.goto(url);
   await onboard(page);
 
-  // 내 정보 › 반복 · 강도 — 스타일 · 무거운 세트가 한 곳에
-  const pressed = page.locator('.rep-settings .rep-style-pick[aria-pressed="true"]');
+  // 내 정보 › 반복 · 강도 — 무거운 세트와 지금 스타일 한 줄. 스타일 고르기는 운동 횟수 · 목표 바꾸기 › 자세히 한 곳에만
+  const pressed = page.locator('dialog[open] .rep-style-pick[aria-pressed="true"]');
   await tab(page, '내 정보');
-  check(await page.locator('.rep-settings .rep-style-pick').count() === 5, '스타일 칩이 없습니다');
-  check((await pressed.textContent()).includes('목표에 맞춰'), '지금 스타일: ' + await pressed.textContent());
+  check(await page.locator('.rep-settings .rep-style-pick').count() === 0, '반복 · 강도에 스타일 칩이 또 있습니다');
+  check((await page.locator('.rep-settings .rep-style-now').textContent()).includes('목표에 맞춰'), '지금 스타일 한 줄: ' + await page.locator('.rep-settings .rep-style-now').textContent());
   check(await page.locator('.rep-settings .top-set-row').count() === 1, '무거운 세트 켜기가 없습니다');
+  await openGoalDetails(page);
+  check(await page.locator('dialog[open] .rep-style-pick').count() === 5, '스타일 칩이 없습니다');
+  check((await pressed.textContent()).includes('목표에 맞춰'), '지금 스타일: ' + await pressed.textContent());
   await shot('1-settings');
+  await page.locator('dialog[open] .modal-close').click();
   await tab(page, '오늘');
   const dialog = page.locator('dialog');
 
@@ -55,6 +59,6 @@ export default async function ({ page, url, shot }) {
   await shot('3-style-tip');
   await tip.locator('.rep-suggest-yes').click();
   check(await page.locator('.rep-suggest-style').count() === 0, '바꾼 뒤에도 묻습니다');
-  await tab(page, '내 정보');
+  await openGoalDetails(page);
   check((await pressed.textContent()).includes('가볍게 많이'), '바꿨는데 반복 방식이 그대로입니다');
 }

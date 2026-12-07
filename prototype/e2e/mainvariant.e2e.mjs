@@ -81,16 +81,10 @@ export default async function ({ page, url, shot }) {
     deloadOn: null, firstStartedOn: '2026-09-14', monthsAtStart: 14,
   }, weekly);
   await reloadToday(page);
-  const hint = page.locator('.variety-line');
-  check(await hint.count() === 1, '가볍게 하는 주에 한 줄이 없습니다');
-  const hintText = (await hint.textContent()).trim();
-  check(hintText === '다음 주부터 보조 종목을 새로 고르고 메인도 바꿉니다 · 바벨 벤치프레스 → 인클라인 바벨프레스 등', '가볍게 하는 주 한 줄: ' + hintText);
-  await hint.evaluate((node) => node.scrollIntoView({ block: 'center' }));
-  await shot('1-deload-hint-390');
-  await at360(page);
-  await hint.evaluate((node) => node.scrollIntoView({ block: 'center' }));
-  await shot('1-deload-hint-360');
-  await at390(page);
+  // 가볍게 하는 주에는 오늘 목록 밑의 "다음 주 …" 한 줄을 붙이지 않는다(쉬는 주다) — 메인이 바뀐다는 말은 아래 기록 › 자세히의
+  // 내 프로그램 "다음" 줄과 다음 주 새 과정 카드가 한다
+  check(await page.locator('.variety-line').count() === 0, '가볍게 하는 주인데 오늘 목록 밑에 다음 주 한 줄이 있습니다: ' + await page.locator('.variety-line').first().textContent().catch(() => ''));
+  await shot('1-deload-today-390');
   // 아직은 바뀌지 않았다 — 과정 한가운데서 바꾸지 않는다
   check((await saved(page)).program.templates[0].slots[0].exerciseId === 'barbell-bench-press', '가볍게 하는 주에 메인이 바뀌었습니다');
   // 기록 › 자세히의 내 프로그램 "다음" 줄도 같은 이야기
@@ -122,12 +116,20 @@ export default async function ({ page, url, shot }) {
   check(rows.length >= 4, '바뀐 메인이 너무 적습니다: ' + rows.join(' / '));
   check(/두 과정 뒤 다시 돌아옵니다/.test(await card.locator('.news-main-note').textContent()), '돌아온다는 말이 없습니다');
   const listLabels = await card.locator('.list-label').allTextContents();
-  check(listLabels.includes('바뀐 보조 종목') && !listLabels.some((text) => /메인은 그대로/.test(text)),
-    '보조 종목 줄 제목: ' + listLabels.join(' / '));
-  // "바뀐 보조 종목"에는 메인이 없다
-  const accessoryRows = (await card.locator('.news-change:not(.news-main)').allTextContents()).join(' / ');
-  check(!/인클라인 바벨프레스|트랩바 데드리프트|프론트 스쿼트/.test(accessoryRows), '보조 종목 줄에 메인: ' + accessoryRows);
+  check(!listLabels.some((text) => /메인은 그대로/.test(text)), '메인이 바뀌는데 "메인은 그대로"라고 합니다: ' + listLabels.join(' / '));
+  // 보조 종목 목록은 접혀 있다 — "바뀐 보조 종목 N개 보기 ›" 하나, 누르면 그 자리에서 펼친다
+  const toggle = card.locator('.news-accessory-toggle');
+  check(await toggle.count() === 1 && /^바뀐 보조 종목 \d+개 보기 ›$/.test((await toggle.textContent()).trim()), '보조 종목 접기 줄: ' + await toggle.textContent().catch(() => '없음'));
+  check(await card.locator('.news-accessory-list').count() === 0, '보조 종목 목록이 처음부터 펼쳐져 있습니다');
   await shotBoth(page, shot, '2-news', card);
+  await toggle.click();
+  await page.locator('.block-news .news-accessory-list').waitFor();
+  // "바뀐 보조 종목"에는 메인이 없다
+  const accessoryRows = (await card.locator('.news-accessory-list .news-change').allTextContents()).join(' / ');
+  check(accessoryRows.length > 0, '펼쳤는데 보조 종목 줄이 없습니다');
+  check(!/인클라인 바벨프레스|트랩바 데드리프트|프론트 스쿼트/.test(accessoryRows), '보조 종목 줄에 메인: ' + accessoryRows);
+  check((await card.locator('.news-accessory-toggle').textContent()).trim() === '바뀐 보조 종목 접기 ‹', '펼친 뒤 접기 줄이 없습니다');
+  await shotBoth(page, shot, '2b-news-open', card);
 
   // 오늘(상체 A) 첫 운동 — 인클라인 바벨프레스, 벤치 80kg × 8회 기록으로 낮게(벤치 무게보다 한참 가볍게)
   const lead = page.locator('.simple-row.first-card');

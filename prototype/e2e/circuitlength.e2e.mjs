@@ -4,7 +4,7 @@
 //   30분: 근력 파트 없이 몸 풀기 → 본 운동 → 스트레칭. 360×640 · 390×844에서 가로로 밀리지 않는다.
 //   본 운동 바로 앞(근력 파트가 있으면 그 뒤)에 동작 연습 — "다음 동작"으로 넘기고, 안 누르면 저절로, 건너뛸 수 있다.
 //   카드의 본 운동 제목 밑에 속도 한 줄, 본 운동 시작에 속도 자막.
-import { check, onboard, pickCircuitFormat, tab } from './lib.mjs';
+import { check, onboard, openCircuitChoices, pickCircuitFormat, tab } from './lib.mjs';
 
 const DAY = 24 * 3600 * 1000;
 const START = Date.parse('2026-11-24T18:00:00+09:00'); // 화요일
@@ -67,6 +67,7 @@ export default async function ({ page, url, shot }) {
   check((await text(page, '.circuit-card .circuit-explain')).includes('(크로스핏 수업과 비슷한 방식)'), '설명 한 줄이 없습니다');
   check((await text(page, '.circuit-card h3')) !== '' && !(await text(page, '.circuit-card h3')).includes('크로스핏'), '이름에 크로스핏이 들어갔습니다');
   const lengths = page.locator('.circuit-length button');
+  await openCircuitChoices(page);
   check(await lengths.count() === 4, '길이 칸이 넷이 아닙니다(중급은 75분까지)');
   check((await lengths.allTextContents()).join(',') === '30분,45분,60분,75분', '길이 칸 글이 다릅니다');
 
@@ -301,6 +302,7 @@ export default async function ({ page, url, shot }) {
   await tab(page, '오늘');
   await page.locator('.circuit-swap-link').click();
   await page.locator('.circuit-card').waitFor();
+  await openCircuitChoices(page);
   await page.locator('.circuit-length button', { hasText: '30분' }).click();
   check(await page.locator('.circuit-strength-label').count() === 0, '30분인데 근력 파트가 있습니다');
   check(!(await text(page, '.circuit-flow')).includes('근력 파트'), '30분 흐름에 근력 파트가 있습니다');
@@ -309,6 +311,8 @@ export default async function ({ page, url, shot }) {
   check(total30 >= 25 && total30 <= 30, '30분인데 약 ' + total30 + '분입니다');
   await page.reload();
   await page.locator('.circuit-card').waitFor();
+  check((await text(page, '.circuit-choices-now')).startsWith('30분 · '), '고른 길이가 한 줄에 없습니다: ' + await text(page, '.circuit-choices-now'));
+  await openCircuitChoices(page);
   check(await page.locator('.circuit-length button[aria-pressed="true"]').textContent() === '30분', '고른 길이를 기억하지 못합니다');
   await shot('6-length-30');
   await bothSizes(page, '30분 카드', shot, '6-length-30');

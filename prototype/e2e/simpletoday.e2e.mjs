@@ -98,7 +98,9 @@ export default async function ({ page, url, shot }) {
   check(/^다음 운동은 .요일 .+입니다\.$/.test((await page.locator('.done-next').textContent()).trim()), '다음 운동 한 줄: ' + await page.locator('.done-next').textContent());
   check(/^마무리 스트레칭 \d+분$/.test((await page.locator('.done-card .cool-offer').textContent()).trim()), '마무리 스트레칭 버튼이 없습니다');
   const links = (await page.locator('.done-card .closed-link').allTextContents()).map((t) => t.trim());
-  check(links.join('|') === '요약 다시 보기|운동 더 하기|아직 안 끝났습니다 — 이어서 하기', '끝난 카드 링크: ' + links.join('|'));
+  // "운동 더 하기"는 "오늘 한 번 더 운동하기" 창 안에 — 카드에 두 번 두지 않는다
+  check(links.join('|') === '요약 다시 보기|아직 안 끝났습니다 — 이어서 하기', '끝난 카드 링크: ' + links.join('|'));
+  check(await page.locator('.done-card .second-open').count() === 1, '끝난 카드에 오늘 한 번 더 운동하기가 없습니다');
   check(await page.locator('.streak-card, .preview-card').count() === 0, '끝난 화면에 카드가 여럿입니다');
   await shot('3-done');
 

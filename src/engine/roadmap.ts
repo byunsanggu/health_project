@@ -65,9 +65,9 @@ export interface RoadmapInput {
 const STYLE_TITLES: Record<TrainingStyle, string> = {
   hypertrophy: '근육 키우기',
   strength: '근력',
-  density: '빡세게',
-  peak: '한계 돌파',
-  conditioning: '체력',
+  density: '짧게 쉬며 몰아 하기',
+  peak: '최고 무게 확인',
+  conditioning: '체력 위주',
 };
 
 function purposeFor(input: RoadmapInput): { title: string; purpose: string } {
@@ -78,11 +78,11 @@ function purposeFor(input: RoadmapInput): { title: string; purpose: string } {
     case 'strength':
       return { title: '근력', purpose: '적은 횟수로 무겁게 들어 드는 무게 자체를 올립니다. 세트는 적고 쉬는 시간은 깁니다.' };
     case 'peak':
-      return { title: '한계 돌파', purpose: '세트를 줄이고 무게를 올려 지금 들 수 있는 최고 무게를 확인합니다.' };
+      return { title: STYLE_TITLES.peak, purpose: '세트를 줄이고 무게를 올려 지금 들 수 있는 최고 무게를 확인합니다.' };
     case 'density':
-      return { title: '빡세게', purpose: '쉬는 시간을 줄이고 세트를 늘려 짧게 몰아서 합니다.' };
+      return { title: STYLE_TITLES.density, purpose: '쉬는 시간을 줄이고 세트를 늘려 짧게 몰아서 합니다.' };
     case 'conditioning':
-      return { title: '체력', purpose: '짧은 휴식으로 여러 번 반복해 숨차는 힘을 올립니다.' };
+      return { title: STYLE_TITLES.conditioning, purpose: '짧은 휴식으로 여러 번 반복해 숨차는 힘을 올립니다.' };
     default:
       break;
   }
@@ -197,6 +197,17 @@ function nowFor(kind: RoadmapWeekKind, week: number, block: TrainingBlock): stri
     case 'deload':
       return '가볍게 하는 주입니다. 세트를 절반으로 줄여 쌓인 피로를 빼고, 다음 과정을 준비합니다.';
   }
+}
+
+/**
+ * "6주 과정(마지막 주는 가볍게) 중 1주차" — 주마다 칸(쌓는 주 + 가볍게 하는 주)과 같은 수로 센다. 전에는 칸이 여섯인데
+ * "5주 과정 중 1주차"라고 해서 둘이 다른 말을 했다. 가볍게 하는 주에는 "6주 과정 중 마지막 가볍게 하는 주".
+ * 내 정보 › 프로그램 한 줄이 쓴다(roadmap의 week · totalWeeks를 그대로 넘긴다).
+ */
+export function courseWeekLine(week: number, totalWeeks: number, deload: boolean): string {
+  const total = Math.max(1, Math.round(totalWeeks));
+  if (deload) return `${total}주 과정 중 마지막 가볍게 하는 주`;
+  return `${total}주 과정(마지막 주는 가볍게) 중 ${Math.min(total, Math.max(1, Math.round(week)))}주차`;
 }
 
 /** 지금 프로그램이 어디쯤인지 — 화면에 그대로 쓸 말과 주마다 칸. */

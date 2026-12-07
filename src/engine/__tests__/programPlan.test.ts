@@ -7,7 +7,7 @@ import { availableExercises } from '../equipment.ts';
 import { EXERCISES, exerciseById } from '../exercises.ts';
 import { buildProgram, runOnboarding, type OnboardingAnswers } from '../onboarding.ts';
 import { findPlateaus, similarExercise, switchedRepRange, PLATEAU_SESSIONS } from '../plateau.ts';
-import { programRoadmap } from '../roadmap.ts';
+import { courseWeekLine, programRoadmap } from '../roadmap.ts';
 import { goalRirFloor, type TrainingGoal } from '../goals.ts';
 import { planWeekSets, withStyleVolume, SESSION_GROWTH_MAX_GENTLE } from '../weekSets.ts';
 import { addDays } from '../volume.ts';
@@ -188,6 +188,14 @@ describe('내 프로그램 — 지금 어디쯤인지', () => {
     assert.match(map.now, /^5주차 — 이번 과정에서 가장 힘든 주/);
     assert.deepEqual(map.gains, ['바벨 벤치프레스 60kg × 8회 → 62.5kg × 9회']);
     assert.match(map.next, /메인 종목은 그대로/);
+  });
+
+  it('과정 몇 주차 한 줄은 칸 수(쌓는 주 + 가볍게 하는 주)와 같은 수로 센다', () => {
+    const map = programRoadmap({ block: block('intermediate'), today: MONDAY, goals: ['hypertrophy'], style: 'hypertrophy', templates, history: [] });
+    assert.equal(map.weeks.length, 6);
+    assert.equal(courseWeekLine(map.week, map.totalWeeks, false), '6주 과정(마지막 주는 가볍게) 중 1주차');
+    assert.equal(courseWeekLine(6, 6, true), '6주 과정 중 마지막 가볍게 하는 주');
+    assert.equal(courseWeekLine(9, 7, false), '7주 과정(마지막 주는 가볍게) 중 7주차');
   });
 
   it('가볍게 하는 주 — 마지막 칸, 다음 주부터 새 과정', () => {

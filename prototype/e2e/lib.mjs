@@ -489,3 +489,28 @@ export async function pickCircuitFormat(page, name) {
   await page.locator('.circuit-card').waitFor();
   return ((await page.locator('.circuit-format').textContent()) || '').trim();
 }
+
+/**
+ * 내 정보 › 프로그램 › 운동 횟수 · 목표 바꾸기 › 자세히 — 이번 과정 목표(블록 유형) · 평소 반복 스타일이 여기 있다(누르면 바로 바뀐다).
+ * 창을 연 채로 돌아온다. 닫으려면 dialog[open] .modal-close.
+ */
+export async function openGoalDetails(page) {
+  await tab(page, '내 정보');
+  const sections = page.locator('.me-sections button', { hasText: '설정' });
+  if (await sections.count() && await sections.getAttribute('aria-pressed') !== 'true') await sections.click();
+  await page.locator('.program-basics').click();
+  const more = page.locator('dialog[open] .plan-more-toggle');
+  await more.waitFor();
+  if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
+  await page.locator('dialog[open] .plan-more').waitFor();
+}
+
+/**
+ * 서킷 카드의 길이 · 강도 한 줄("45분 · 강도 기본 · 바꾸기 ›")을 펴서 원래 버튼(30 · 45 · 60분, 기본 · 빡세게)이 보이게 한다.
+ * 이미 펴져 있으면 그대로.
+ */
+export async function openCircuitChoices(page) {
+  const row = page.locator('.circuit-card .circuit-choices-toggle');
+  if (await row.count() && await row.getAttribute('aria-expanded') !== 'true') await row.click();
+  await page.locator('.circuit-card .circuit-length').waitFor();
+}

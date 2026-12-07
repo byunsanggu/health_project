@@ -121,6 +121,11 @@ export interface StreakInput {
   today?: string;
   /** 시작한 날. 없으면 첫 운동 날로 본다 — 그 주는 남은 날만큼으로 목표를 줄인다 */
   startDate?: string;
+  /**
+   * 그 주만 맞춘 약속 — 월요일 → 횟수. 밀린 주를 고른 날로 마무리하기로 한 주(weekCatchUp.ts catchUpTarget)만 들어 있다.
+   * 그 주의 약속(덜어내는 주 · 시작한 주로 줄인 것)보다 올리지는 않는다. 다른 주는 그대로다.
+   */
+  weekTargets?: Readonly<Record<string, number>>;
 }
 
 /**
@@ -158,7 +163,10 @@ function weekOf(input: StreakInput, weekStart: string, startDate?: string): Week
   const deload = (input.deloadWeeks ?? []).includes(weekStart);
   const full = deload ? deloadTarget(input.target) : input.target;
   // 시작한 주는 남은 날만큼만
-  const target = startDate && startDate >= weekStart && startDate <= weekEnd ? proratedTarget(full, startDate) : full;
+  const planned = startDate && startDate >= weekStart && startDate <= weekEnd ? proratedTarget(full, startDate) : full;
+  // 밀린 주를 고른 날로 마무리하기로 한 주는 그 주만 맞춘 횟수로(올리지는 않는다)
+  const fitted = input.weekTargets?.[weekStart];
+  const target = typeof fitted === 'number' && Number.isFinite(fitted) && fitted >= 1 ? Math.min(planned, Math.round(fitted)) : planned;
   const today = input.today ?? input.thisMonday;
 
   return {

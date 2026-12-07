@@ -49,8 +49,9 @@ export const TRACK_LABELS_KO: Record<CareerTrack, string> = {
 /** 무대 여섯 칸 — 지어낸 일반 이름. 아래에서 위로. */
 export const CAREER_LADDERS: Record<CareerTrack, readonly string[]> = {
   physique: ['동네 헬스장 데뷔', '시 대회', '전국 대회', '국가대표 선발전', '프로 무대', '정상 무대'],
-  platform: ['첫 플랫폼', '지역 플랫폼', '전국 플랫폼', '대표 선발 플랫폼', '마스터 플랫폼', '그랜드 플랫폼'],
-  open: ['첫 기록 측정', '동네 오픈전', '지역 오픈전', '전국 오픈전', '초청 경기', '챔피언스 데이'],
+  // '마스터' · '그랜드'는 게임 등급 이름처럼 읽혀서, '챔피언스 데이'는 실제 대회 이름과 겹쳐서 쓰지 않는다
+  platform: ['첫 플랫폼', '지역 플랫폼', '전국 플랫폼', '대표 선발 플랫폼', '초청 플랫폼', '정상 플랫폼'],
+  open: ['첫 기록 측정', '동네 오픈전', '지역 오픈전', '전국 오픈전', '초청 경기', '왕중왕전'],
 };
 
 export const STAGE_COUNT = 6;
@@ -180,6 +181,8 @@ export interface SeasonScoreInput {
   startDate?: string;
   /** 지난 시즌들의 피킹 주 — 연속을 셀 때 그 주는 덜어내는 주로 본다 */
   pastPeaks?: readonly string[];
+  /** 그 주만 맞춘 약속(streak.ts weekTargets) — 밀린 주를 고른 날로 마무리하기로 한 주. 그 주 점수 · 연속만 그 횟수로 센다 */
+  weekTargets?: Readonly<Record<string, number>>;
 }
 
 export interface SeasonProgress {
@@ -216,6 +219,7 @@ function streakFor(input: {
   today: string;
   startDate?: string;
   deloadWeeks: readonly string[];
+  weekTargets?: Readonly<Record<string, number>>;
 }): WeekResult[] {
   const streak = buildStreak({
     sessions: input.sessions,
@@ -225,6 +229,7 @@ function streakFor(input: {
     today: input.today,
     startDate: input.startDate,
     lookbackWeeks: 26,
+    weekTargets: input.weekTargets,
   });
   // 오래된 주부터
   return streak.weeks.slice().reverse();
@@ -250,6 +255,7 @@ export function seasonProgress(input: SeasonScoreInput): SeasonProgress {
     today: todayForStreak,
     startDate: input.startDate,
     deloadWeeks: [...(input.pastPeaks ?? []), window.peak],
+    weekTargets: input.weekTargets,
   });
   const shortSet = new Set(input.shortDates ?? []);
   const painWeeks = new Set((input.painDates ?? []).map((date) => weekStart(date)));
@@ -616,6 +622,8 @@ export interface CareerInput {
   startDate?: string;
   /** 오늘 운동을 마쳤는가 — 대회 당일에 운동을 마치면 그 자리에서 끝낸다 */
   dayDone?: boolean;
+  /** 그 주만 맞춘 약속(streak.ts weekTargets) */
+  weekTargets?: Readonly<Record<string, number>>;
 }
 
 export interface CareerStep {
@@ -637,6 +645,7 @@ export function scoreInput(career: CareerState, input: CareerInput, window: Seas
     painDates: input.painDates,
     startDate: input.startDate,
     pastPeaks: career.history.map((item) => addDays(item.end, -6)),
+    weekTargets: input.weekTargets,
   };
 }
 
@@ -749,6 +758,7 @@ function bankKeptWeeks(c: CareerState, input: CareerInput, track: CareerTrack): 
     today: input.today,
     startDate: input.startDate,
     deloadWeeks: [...c.history.map((item) => addDays(item.end, -6)), ...(c.current ? [c.current.peak] : [])],
+    weekTargets: input.weekTargets,
   });
   let add = 0;
   let through = c.bankedThrough;
@@ -770,16 +780,24 @@ export function currentGrowth(c: CareerState, thisWeekKept: boolean): AvatarGrow
 /* ── 운동 뒤 한 줄 ───────────────────────────────── */
 
 /**
- * 오늘 운동으로 오른 점수와 다음 걸음까지 — "+20점 · 시 대회 Ⅱ까지 30점".
- * before는 오늘 기록을 뺀 점수, after는 넣은 점수.
+ * 오늘 운동으로 오른 점수와 다음 걸음까지 — "+20점 · 다음 단계까지 30점". 처음 하는 사람도 읽히게 쉬운 말로 —
+ * 무대 이름 · 걸음 숫자(Ⅲ · Ⅱ · Ⅰ)는 사다리 창(자세히)에만 둔다. before는 오늘 기록을 뺀 점수, after는 넣은 점수.
  */
-export function seasonFeedbackLine(track: CareerTrack, stage: number, before: SeasonProgress, after: SeasonProgress): string {
+export function seasonFeedbackLine(_track: CareerTrack, _stage: number, before: SeasonProgress, after: SeasonProgress): string {
   const gained = Math.max(0, after.score - before.score);
   const head = gained > 0 ? `+${gained}점` : '이번 주 약속은 이미 채웠습니다';
-  if (after.toNext !== null) {
-    return `${head} · ${stageLabel(track, stage, after.subStep + 1)}까지 ${after.toNext}점`;
-  }
-  return after.daysLeft > 0 ? `${head} · 대회까지 ${after.daysLeft}일` : `${head} · 오늘이 대회 당일입니다`;
+  if (after.toNext !== null) return `${head} · ${nextStepLine(after.toNext)}`;
+  return `${head} · ${seasonEndLine(after.daysLeft)}`;
+}
+
+/** "다음 단계까지 110점" — 내 선수 카드 · 운동 끝 한 줄 */
+export function nextStepLine(points: number): string {
+  return `다음 단계까지 ${Math.max(0, Math.round(points))}점`;
+}
+
+/** "시즌 끝까지 48일" · 마지막 날이면 "오늘이 시즌 마지막 날입니다" — 내 선수 카드 · 운동 끝 한 줄 */
+export function seasonEndLine(daysLeft: number): string {
+  return daysLeft > 0 ? `시즌 끝까지 ${daysLeft}일` : '오늘이 시즌 마지막 날입니다';
 }
 
 /* ── 코치 한마디 ─────────────────────────────────── */

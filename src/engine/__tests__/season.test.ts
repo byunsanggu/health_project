@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import {
   CAREER_LADDERS, MAX_MULTIPLIER, PROMOTE_AT, STAGE_COUNT, advanceCareer, avatarGrowth, cosmeticsFor, emptyCareer,
-  markShortDate, normalizeCareer, outcomeFor, outcomeLine, seasonDayLine, seasonFeedbackLine, seasonProgress,
+  markShortDate, nextStepLine, normalizeCareer, outcomeFor, outcomeLine, seasonDayLine, seasonEndLine, seasonFeedbackLine, seasonProgress,
   seasonStrengthHighlight, seasonWindow, stageLabel, trackForGoals, GROWTH_PARTS,
   type CareerInput, type CareerState, type SeasonBlock,
 } from '../season.ts';
@@ -188,7 +188,8 @@ describe('무대 — 목표마다', () => {
   });
 
   it('무대마다 여섯 칸, 지어낸 일반 이름만 쓴다', () => {
-    const banned = /olympia|ifbb|npc|올림피아|챌린저|다이아|플래티넘|골드|실버|브론즈|마스터즈/i;
+    // 실제 대회 이름 · 게임 등급 이름(마스터 · 그랜드마스터 · 챔피언스 …)처럼 읽히는 것은 쓰지 않는다
+    const banned = /olympia|ifbb|npc|올림피아|챌린저|다이아|플래티넘|골드|실버|브론즈|마스터|그랜드|챔피언스/i;
     for (const ladder of Object.values(CAREER_LADDERS)) {
       assert.equal(ladder.length, STAGE_COUNT);
       for (const name of ladder) assert.ok(!banned.test(name), name);
@@ -365,10 +366,15 @@ describe('몸이 자란다', () => {
 });
 
 describe('한 줄 · 코치 말', () => {
-  it('운동 뒤 한 줄 — 오른 점수와 다음 걸음까지', () => {
+  it('운동 뒤 한 줄 — 오른 점수와 다음 단계까지(쉬운 말, 걸음 숫자 없이)', () => {
     const before = seasonProgress({ sessions: week(MONDAYS[0]!, 2), window: WINDOW, target: 3, today: addDays(MONDAYS[0]!, 2) });
     const after = seasonProgress({ sessions: week(MONDAYS[0]!, 3), window: WINDOW, target: 3, today: addDays(MONDAYS[0]!, 2) });
-    assert.equal(seasonFeedbackLine('physique', 0, before, after), '+30점 · 동네 헬스장 데뷔 Ⅱ까지 50점');
+    const line = seasonFeedbackLine('physique', 0, before, after);
+    assert.equal(line, '+30점 · 다음 단계까지 50점');
+    assert.doesNotMatch(line, /[ⅠⅡⅢ]|대회/);
+    assert.equal(nextStepLine(110), '다음 단계까지 110점');
+    assert.equal(seasonEndLine(48), '시즌 끝까지 48일');
+    assert.equal(seasonEndLine(0), '오늘이 시즌 마지막 날입니다');
   });
 
   it('대회 당일 코치 말은 네 말투 모두 있다', () => {

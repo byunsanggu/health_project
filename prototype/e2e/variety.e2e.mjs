@@ -101,8 +101,12 @@ export default async function ({ page, url, shot }) {
   const pairs = [];
   for (const slot of [accessory, isolation]) pairs.push({ main: await nameOf(page, slot.exerciseId), other: await nameOf(page, slot.alternate.exerciseId) });
 
-  // 1) 1주차(홀수) — 원래 종목, 한 줄은 "다음 주 상체 ①은 같은 부위를 다른 종목으로 합니다 · 메인은 그대로"
+  // 1) 1주차(홀수) — 원래 종목, 한 줄은 "다음 주 상체 ①은 같은 부위를 다른 종목으로 합니다 · 메인은 그대로".
+  //    첫 운동을 마치기 전에는 없다(첫날에 다음 주 이야기는 아직이다) — 지난 금요일에 한 번 한 것으로 두고 다시 연다
   const line = page.locator('.variety-line');
+  check(await line.count() === 0, '첫 운동 전인데 다음 주 이야기 한 줄이 있습니다');
+  await addSession(page, '2026-11-27', program.templates[3].slots.map((slot) => slot.exerciseId));
+  await reloadToday(page);
   check(await line.count() === 1, '다음 주 이야기 한 줄이 없습니다');
   const hint = (await line.textContent()).trim();
   check(hint === '다음 주 상체 ①은 같은 부위를 다른 종목으로 합니다 · ' + staysText, '1주차 한 줄: ' + hint);

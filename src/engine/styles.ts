@@ -1,4 +1,3 @@
-import { withParticle } from './korean.ts';
 import type { TrainingLevel } from './types.ts';
 
 /**
@@ -84,7 +83,8 @@ export const STYLE_PROFILES: Record<TrainingStyle, StyleProfile> = {
   },
   density: {
     style: 'density',
-    label: '고밀도 (빡세게)',
+    // 처음 하는 사람도 알아듣게 하는 일로 부른다(전에는 '고밀도 (빡세게)') — 안쪽 id는 그대로
+    label: '짧게 쉬며 몰아 하기',
     description: '쉬는 시간을 줄이고 세트를 늘려 한 번에 몰아서 합니다',
     repRanges: {
       primary: { min: 8, max: 12 },
@@ -104,7 +104,7 @@ export const STYLE_PROFILES: Record<TrainingStyle, StyleProfile> = {
   },
   peak: {
     style: 'peak',
-    label: '한계 돌파',
+    label: '최고 무게 확인',
     description: '세트는 줄이고 무게를 올려 한계를 확인합니다. 마지막 주에 가장 무거운 무게를 시도합니다',
     repRanges: {
       primary: { min: 1, max: 3 },
@@ -123,7 +123,7 @@ export const STYLE_PROFILES: Record<TrainingStyle, StyleProfile> = {
   },
   conditioning: {
     style: 'conditioning',
-    label: '컨디셔닝',
+    label: '체력 위주',
     description: '서킷 · 인터벌 위주. 심폐와 체력을 올립니다',
     repRanges: {
       primary: { min: 8, max: 15 },
@@ -199,7 +199,7 @@ export function availableStyles(context: StyleContext): StyleAvailability[] {
 
     if (profile.minLevel && LEVEL_ORDER[context.level] < LEVEL_ORDER[profile.minLevel]) {
       const levelLabel = profile.minLevel === 'intermediate' ? '중급' : '고급';
-      return deny(`${withParticle(profile.label, '은/는')} ${levelLabel} 이상에 권합니다. ${profile.caution ?? ''}`.trim());
+      return deny(`${profile.label} 과정은 ${levelLabel} 이상에 권합니다. ${profile.caution ?? ''}`.trim());
     }
 
     if (context.painPresent && (style === 'peak' || style === 'density')) {
@@ -207,7 +207,7 @@ export function availableStyles(context: StyleContext): StyleAvailability[] {
     }
 
     if (style === 'peak' && !context.justDeloaded) {
-      return deny('한계 돌파는 가볍게 하는 주로 피로를 뺀 다음 주에 들어갑니다. 지금 시도하면 기록이 아니라 컨디션을 재는 셈입니다.');
+      return deny('최고 무게 확인은 가볍게 하는 주로 피로를 뺀 다음 주에 합니다. 지금 하면 기록이 아니라 컨디션을 재는 셈입니다.');
     }
 
     const streak = countTrailing(recent, style);
@@ -216,7 +216,7 @@ export function availableStyles(context: StyleContext): StyleAvailability[] {
     }
 
     if (style === 'density' && last === 'density') {
-      return deny('고밀도 과정은 연달아 하지 않습니다. 회복이 따라오지 못합니다.');
+      return deny(`${profile.label} 과정은 연달아 하지 않습니다. 회복이 따라오지 못합니다.`);
     }
 
     return { style, profile, allowed: true };

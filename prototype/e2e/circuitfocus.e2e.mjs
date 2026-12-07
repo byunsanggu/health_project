@@ -4,7 +4,7 @@
 //   · 상체 날(주 4회 첫날): "가슴 · 등" — 근력 파트에 미는 동작 하나 · 당기는 동작 하나
 //   · 내 루틴의 가슴 날: "가슴 위주" — 근력 파트가 가슴 미는 동작 둘(다른 각도)
 //   360×640 · 390×844에서 가로로 밀리지 않는다.
-import { check, onboard, tab } from './lib.mjs';
+import { check, onboard, openCircuitChoices, tab } from './lib.mjs';
 
 const START = Date.parse('2026-11-24T18:00:00+09:00'); // 화요일
 
@@ -67,6 +67,7 @@ export default async function ({ page, url, shot }) {
   // 1) 상체 날을 서킷으로 — 45분: "오늘 부위 · 가슴 · 등", 근력 파트는 밀기 하나 · 당기기 하나
   await page.locator('.circuit-swap-link').click();
   await page.locator('.circuit-card').waitFor();
+  await openCircuitChoices(page);
   await page.locator('.circuit-length button', { hasText: '45분' }).click();
   await page.locator('.circuit-card .circuit-focus').waitFor();
   const upperLabel = await text(page, '.circuit-focus .circuit-focus-text');
@@ -102,6 +103,7 @@ export default async function ({ page, url, shot }) {
   // 3) 가슴 날을 서킷으로 — "오늘 부위 · 가슴 위주", 근력 파트는 가슴 미는 동작 둘
   await page.locator('.circuit-swap-link').click();
   await page.locator('.circuit-card').waitFor();
+  await openCircuitChoices(page);
   if (await page.locator('.circuit-length button[aria-pressed="true"]', { hasText: '45분' }).count() === 0) {
     await page.locator('.circuit-length button', { hasText: '45분' }).click();
   }

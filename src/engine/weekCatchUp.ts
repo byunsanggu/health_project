@@ -19,8 +19,10 @@ import type { Exercise, MuscleGroup, SessionLog, TrainingLevel } from './types.t
  *     고른다 — 이번 주에 덜 한 부위(이번 주 몫 대비 한 세트가 적은 부위)를 먼저 채우는 날들, 원래 차례대로 하는 것과 비슷하면
  *     (10% 안) 원래 차례대로.
  *
- * 약속 횟수(streak.ts)는 프로그램의 주 횟수 하나로 모든 주를 센다 — 한 주만 줄이는 길이 없고, 줄이면 안 한 주를
- * 지킨 주로 세게 된다. 그래서 횟수는 그대로 두고, 한 만큼 센다고 말한다(시즌 점수도 한 번마다 오른다).
+ * 받아들이면 이번 주 약속을 할 수 있는 만큼으로 맞춘다(catchUpTarget) — 이미 한 만큼 + 고른 날 수, 평소 약속의 절반(올림)
+ * 아래로는 내리지 않는다. 그래야 연속 카드("2번 중 1번")와 이 카드가 같은 말을 한다. 맞춘 횟수는 그 주에만 쓴다(streak.ts
+ * weekTargets — 시즌 점수도 같은 셈). 자주 줄이면 약속이 약속이 아니게 되니 4주에 한 번만(catchUpAllowed) — 그 밖의 주는
+ * 고른 날만 알려 주고 약속 횟수는 그대로 두고 한 만큼 센다고 말한다.
  * 가볍게 하는 주 · 시작한 주는 받은 target(이미 줄어든 횟수)을 그대로 쓴다. 내 루틴의 날도 고치지 않고 고르기만 한다.
  */
 
@@ -43,6 +45,10 @@ export interface CatchUpInput {
   plannedWeekdays: readonly number[];
   /** 운동 단계 — 지금은 셈을 바꾸지 않는다(하루 두 번은 누구에게도 권하지 않고, 붙여 하는 한도는 프로그램을 따른다) */
   level?: TrainingLevel;
+  /** 평소 약속 횟수(프로그램의 주 횟수) — 맞춘 약속이 이것의 절반(올림) 아래로 내려가지 않는다. 없으면 target */
+  normal?: number;
+  /** 이번 주 약속을 줄여도 되는가(catchUpAllowed — 4주에 한 번). 없으면 줄이지 않고 한 만큼 센다고만 말한다 */
+  lowerable?: boolean;
 }
 
 export interface CatchUpPlan {
@@ -62,6 +68,39 @@ export interface CatchUpPlan {
   daysLine: string;
   /** 왜 이 날인지 · 약속은 어떻게 되는지 */
   note: string;
+  /** 받아들이면 이번 주 약속 횟수 — 줄이지 않으면 받은 target 그대로 */
+  target: number;
+  /** 받아들이면 이번 주 약속을 줄이는가 */
+  lowered: boolean;
+  /** 4주 안에 이미 줄인 적이 있어 이번에는 줄이지 않는가 */
+  limited: boolean;
+}
+
+/** 이번 주 약속을 줄여 줄 수 있는 간격 — 4주에 한 번 */
+export const CATCH_UP_EVERY_WEEKS = 4;
+
+/**
+ * 받아들였을 때 이번 주 약속 — 이미 한 만큼 + 고른 날 수. 평소 약속의 절반(올림) 아래로는 내리지 않고, 원래 이번 주 약속보다
+ * 올리지도 않는다(가볍게 하는 주 · 시작한 주는 이미 줄어든 target이 위 끝이다).
+ */
+export function catchUpTarget(input: { target: number; normal?: number; done: number; chosen: number }): number {
+  const target = Math.max(0, Math.round(input.target));
+  const floor = Math.ceil(Math.max(1, Math.round(input.normal ?? input.target)) / 2);
+  const realistic = Math.max(0, Math.round(input.done)) + Math.max(0, Math.round(input.chosen));
+  return Math.min(target, Math.max(floor, realistic));
+}
+
+/**
+ * 이번 주 약속을 줄여도 되는가 — 이번 주를 넣은 4주 안(지난 3주)에 줄인 주가 없을 때만. adjusted는 약속을 줄인 주의 월요일들.
+ */
+export function catchUpAllowed(monday: string, adjusted: readonly string[]): boolean {
+  const from = addDays(monday, -7 * (CATCH_UP_EVERY_WEEKS - 1));
+  return !adjusted.some((week) => week >= from && week < monday);
+}
+
+/** 받아들인 뒤 한 번 조용히 — "이번 주는 2번으로 맞췄습니다" */
+export function catchUpDoneLine(target: number): string {
+  return `이번 주는 ${Math.max(0, Math.round(target))}번으로 맞췄습니다`;
 }
 
 /** 붙여 하는 날의 기본 한도 — 원래 하루씩 띄우는 프로그램(주 2 · 3회)도 이틀까지는 붙여 해도 된다. */
@@ -251,17 +290,29 @@ export function weekCatchUp(input: CatchUpInput): CatchUpPlan | null {
     const pick = natural && natural.score >= top.score * (1 - NEAR_SCORE) - 1e-9 ? natural : top;
     const days = pick.order.map(templateAt);
     const names = days.map((day) => dayShortName(templates[day]!.name));
+    const target = Math.round(input.target);
+    const fitted = catchUpTarget({ target, normal: input.normal, done, chosen: size });
+    const lowered = input.lowerable === true && fitted < target;
+    const limited = input.lowerable === false && fitted < target;
+    // "N번만 해도 됩니다"는 고른 날을 다 하면 이번 주 약속을 지키는 때만 — 아니면 할 수 있는 만큼이라고만
+    const enough = lowered && done + size >= fitted;
+    const lead = daysLeft === 1 ? '이번 주는 하루 남았습니다 · ' : `이번 주 남은 ${daysLeft}일에 `;
     return {
       daysLeft,
       sessionsLeft,
       days,
       dates: pick.at.map((day) => dates[day]!),
       names,
-      title: daysLeft === 1
-        ? `이번 주는 하루 남았습니다 · ${size}번만 해도 됩니다`
-        : `이번 주 남은 ${daysLeft}일에 ${size}번만 해도 됩니다`,
+      title: lead + (enough ? `${size}번만 해도 됩니다` : `${size}번 할 수 있습니다`),
       daysLine: names.join(' · '),
-      note: '이번 주에 덜 한 부위부터 골랐습니다. 약속 횟수는 그대로 두고 한 만큼 셉니다. 다음 주는 평소 순서대로 합니다.',
+      note: lowered
+        ? `이번 주에 덜 한 부위부터 골랐습니다. 이렇게 하면 이번 주 약속을 ${fitted}번으로 맞춥니다(4주에 한 번). 다음 주는 평소대로 합니다.`
+        : limited
+          ? `이번 주에 덜 한 부위부터 골랐습니다. 약속을 줄이는 것은 4주에 한 번이라, 이번 주 약속 ${target}번은 그대로 두고 한 만큼 셉니다.`
+          : '이번 주에 덜 한 부위부터 골랐습니다. 약속 횟수는 그대로 두고 한 만큼 셉니다. 다음 주는 평소 순서대로 합니다.',
+      target: lowered ? fitted : target,
+      lowered,
+      limited,
     };
   }
   return null;

@@ -143,12 +143,23 @@ export default async function ({ page, url, shot }) {
   check((await page.locator('dialog[open] .summary-hero-title').textContent()).includes('서킷'), '결과 화면 제목이 없습니다');
   await shot('5b-result');
   await page.locator('dialog[open] .circuit-result-close').click();
-  check((await page.locator('.circuit-start').textContent()).includes('오늘 서킷 완료'), '오늘 화면이 완료로 바뀌지 않았습니다');
+  // 근력 날과 같은 끝 카드 — "오늘 운동을 마쳤습니다" · 서킷 한 줄(방식 · 결과). 오늘 서킷 계획 전체를 다시 늘어놓지 않는다
+  const doneCard = async (where) => {
+    await page.locator('.done-card').waitFor();
+    check((await page.locator('.done-card .done-title').textContent()).trim() === '오늘 운동을 마쳤습니다.', where + ': 끝 카드 제목이 다릅니다');
+    check((await page.locator('.done-card .circuit-done-line').textContent()).includes('2바퀴 + 2개'), where + ': 서킷 한 줄이 없습니다');
+    check(await page.locator('.circuit-card, .circuit-start').count() === 0, where + ': 마친 뒤에도 서킷 계획 · 시작 버튼이 남았습니다');
+  };
+  await doneCard('결과를 닫은 뒤');
+  await shot('5c-done-card');
+  // 결과 다시 보기 — 같은 결과 창
+  await page.locator('.done-card .circuit-result-again').click();
+  await page.waitForSelector('dialog[open] .circuit-result-score');
+  await page.locator('dialog[open] .circuit-result-close').click();
 
   // 저장됐는가 — 다시 열어도 남는다
   await page.reload();
-  await page.locator('.circuit-start').waitFor();
-  check((await page.locator('.circuit-start').textContent()).includes('오늘 서킷 완료'), '다시 열었더니 오늘 서킷이 사라졌습니다');
+  await doneCard('다시 연 뒤');
   const stored = await page.evaluate(() => {
     const saved = JSON.parse(localStorage.getItem('volume-coach.proto.state'));
     const today = saved.sessions.filter((item) => item.date === '2026-11-24')[0];

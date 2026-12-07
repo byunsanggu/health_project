@@ -122,8 +122,9 @@ export default async function ({ page, url, shot }) {
   const foot2 = (await page.locator('dialog .summary-foot button').allTextContents()).map((t) => t.trim());
   check(foot2[0] === '계속 운동' && foot2[1] === '오늘 마치기', '다 한 날 아래 버튼 순서: ' + foot2.join(', '));
   await page.locator('dialog .summary-foot button', { hasText: '오늘 마치기' }).click();
-  // 끝난 화면 — 카드 한 장: 다음 운동 한 줄, 요약 다시 보기 · 운동 더 하기 · 이어서 하기는 글자 링크
-  check(await page.locator('.closed-link').count() === 3, '끝난 화면의 세 링크가 글자 링크가 아닙니다');
+  // 끝난 화면 — 카드 한 장: 다음 운동 한 줄, 요약 다시 보기 · 이어서 하기는 글자 링크(운동 더 하기는 "오늘 한 번 더 운동하기" 창 안에)
+  check(await page.locator('.closed-link').count() === 2, '끝난 화면의 두 링크가 글자 링크가 아닙니다');
+  check(await page.locator('.done-card .second-open').count() === 1, '끝난 화면에 오늘 한 번 더 운동하기가 없습니다');
   check(/^다음 운동은 .요일 .+입니다\.$/.test((await page.locator('.done-next').textContent()).trim()), '다음 운동 한 줄: ' + await page.locator('.done-next').textContent());
   // 헬스장 주소 등록 안내는 끝난 카드에 섞지 않는다(오늘 › 자세히 안에)
   check(await page.locator('.gym-link-nudge').count() === 0, '끝난 화면에 헬스장 등록 안내가 섞였습니다');

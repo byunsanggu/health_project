@@ -1,4 +1,4 @@
-// 시즌 · 내 선수 — 기록 탭의 카드(무대 이름 · 걸음 · 대회까지 며칠), 누르면 사다리 한 장. 운동 끝 창에는 같은 카드가
+// 시즌 · 내 선수 — 기록 탭의 카드(무대 이름 · 다음 단계까지 · 시즌 끝까지 며칠), 누르면 사다리 한 장(걸음 숫자 · 대회 당일). 운동 끝 창에는 같은 카드가
 //   포즈를 잡고 오늘 오른 점수 한 줄과 함께 뜬다.
 //   시즌 끝(대회 당일 다음 날)을 기록으로 꾸며 다시 열면 대회 당일 화면이 한 번 뜨고, "다음 시즌 시작"을 누르면
 //   다음 무대 · 새 시즌. 이 기능은 아무것도 서버로 보내지 않는다(요청을 지켜본다).
@@ -30,10 +30,12 @@ export default async function ({ page, url, shot }) {
   await tab(page, '기록');
   const card = page.locator('.season-card');
   await card.waitFor();
+  // 카드는 쉬운 말 — 무대 이름만(걸음 숫자 없이) · "다음 단계까지 N점 · 시즌 끝까지 N일". 걸음 숫자는 사다리 창에만
   const stage = (await card.locator('.season-stage').textContent()).trim();
-  check(/ Ⅲ$/.test(stage), '첫 시즌은 Ⅲ에서 시작해야 합니다: ' + stage);
-  check(/^대회까지 \d+일$/.test((await card.locator('.season-days').textContent()).trim()), '대회까지 며칠이 없습니다');
-  check(/Ⅱ까지 \d+점/.test(await card.locator('.season-meta').textContent()), '다음 걸음까지가 없습니다');
+  check(stage.length > 0 && !/[ⅠⅡⅢ]/.test(stage), '카드 무대 이름에 걸음 숫자가 있습니다: ' + stage);
+  check(!/[ⅠⅡⅢ]|대회/.test(await card.textContent()), '카드에 걸음 숫자 · 대회가 있습니다: ' + await card.textContent());
+  check(/^시즌 끝까지 \d+일$/.test((await card.locator('.season-days').textContent()).trim()), '시즌 끝까지 며칠이 없습니다');
+  check(/^다음 단계까지 \d+점$/.test((await card.locator('.season-next').textContent()).trim()), '다음 단계까지가 없습니다');
   check(await card.locator('canvas').count() === 1, '카드에 선수 그림이 없습니다');
   await reveal(page);
   await shot('1-card-390');
@@ -45,6 +47,8 @@ export default async function ({ page, url, shot }) {
   check(await page.locator('dialog[open] .ladder-rung.is-now').count() === 1, '지금 칸이 하나가 아닙니다');
   check(await page.locator('dialog[open] .season-rules li').count() === 3, '점수 설명이 세 줄이 아닙니다');
   check(await page.locator('dialog[open] .unlock').count() === 5, '꾸밈 목록이 없습니다');
+  // 자세히(사다리 창)에는 걸음 숫자 그대로 — 첫 시즌은 Ⅲ에서 시작한다
+  check(/ Ⅲ$/.test((await page.locator('dialog[open] .season-sheet-now .season-stage').textContent()).trim()), '첫 시즌은 Ⅲ에서 시작해야 합니다');
   const sheetText = await page.locator('dialog[open]').innerText();
   check(!/RIR|1RM|디로드|볼륨|\d{4}-\d{2}-\d{2}/.test(sheetText), '사다리 창에 현장 용어 · 날짜가 있습니다');
   await page.waitForTimeout(300);
@@ -57,7 +61,7 @@ export default async function ({ page, url, shot }) {
   await shot('1-card-360');
   await page.setViewportSize({ width: 390, height: 844 });
 
-  // 2-1) 운동 한 세트 → 운동 끝 창의 내 선수 카드에 한 줄 "+10점 · … Ⅱ까지 90점"
+  // 2-1) 운동 한 세트 → 운동 끝 창의 내 선수 카드에 한 줄 "+10점 · 다음 단계까지 90점"
   await tab(page, '오늘');
   await begin(page);
   if (await page.locator('.warm-skip').count()) await page.locator('.warm-skip').click();
@@ -66,7 +70,7 @@ export default async function ({ page, url, shot }) {
   await page.waitForSelector('.start-cta');
   await page.locator('#screen button', { hasText: /세트 요약$/ }).click();
   const line = (await page.locator('dialog[open] .season-feedback').textContent()).trim();
-  check(/^\+10점 · .+ Ⅱ까지 90점$/.test(line), '요약 창 시즌 한 줄: ' + line);
+  check(line === '+10점 · 다음 단계까지 90점', '요약 창 시즌 한 줄: ' + line);
   check(await page.locator('dialog[open] .season-card.is-finish .season-feedback').count() === 1, '운동 끝 창에 내 선수 카드가 없습니다');
   await shot('2b-summary-line');
   await page.locator('dialog[open] button', { hasText: '오늘 마치기' }).click();
@@ -141,7 +145,7 @@ export default async function ({ page, url, shot }) {
   const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).settings.season, KEY);
   check(saved.stage === 1 && saved.pending === null && saved.current && saved.current.number === 2, '다음 시즌 상태: ' + JSON.stringify({ stage: saved.stage, pending: saved.pending, current: saved.current }));
   const after = (await page.locator('.season-card .season-stage').textContent()).trim();
-  check(after !== stage && / Ⅲ$/.test(after), '다음 무대로 안 바뀌었습니다: ' + stage + ' → ' + after);
+  check(after !== stage && !/[ⅠⅡⅢ]/.test(after), '다음 무대로 안 바뀌었습니다: ' + stage + ' → ' + after);
   await reveal(page);
   await shot('5-card-next');
 

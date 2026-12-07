@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { plannedRestDay, weekCatchUp, type CatchUpInput } from '../weekCatchUp.ts';
+import { catchUpAllowed, catchUpDoneLine, catchUpTarget, plannedRestDay, weekCatchUp, type CatchUpInput } from '../weekCatchUp.ts';
+import { buildStreak } from '../streak.ts';
+import { seasonProgress, seasonWindow } from '../season.ts';
 import { addDays } from '../volume.ts';
 import type { SessionTemplate } from '../session.ts';
 import type { SessionLog } from '../types.ts';
@@ -42,7 +44,7 @@ function did(date: string, template: SessionTemplate): SessionLog {
 
 function input(over: Partial<CatchUpInput>): CatchUpInput {
   return {
-    templates: UPPER_LOWER, index, monday: MONDAY, today: day(4), done: 0, target: 4,
+    templates: UPPER_LOWER, index, monday: MONDAY, today: day(4), done: 0, target: 4, normal: 4, lowerable: true,
     history: [], plannedWeekdays: FOUR_DAYS, level: 'intermediate', ...over,
   };
 }
@@ -59,7 +61,10 @@ describe('이번 주가 밀렸을 때 — 고르기', () => {
     assert.equal(plan.daysLine, '하체 ① · 상체 ②');
     // 하루에 하나씩 — 금 · 토
     assert.deepEqual(plan.dates, [day(4), day(5)]);
-    assert.match(plan.note, /약속 횟수는 그대로/);
+    // 받아들이면 이번 주 약속을 한 만큼(1) + 고른 날(2) = 3번으로 — 카드와 연속 카드가 같은 말을 한다
+    assert.equal(plan.target, 3);
+    assert.equal(plan.lowered, true);
+    assert.match(plan.note, /이번 주 약속을 3번으로 맞춥니다/);
     assert.doesNotMatch(plan.title + plan.note, /디로드|볼륨|RIR/);
   });
 
@@ -160,5 +165,89 @@ describe('이번 주가 밀렸을 때 — 계획상 쉬는 날', () => {
     assert.equal(plannedRestDay({ ...base, today: day(5), done: 2, target: 3, plannedDates }), true);
     assert.equal(plannedRestDay({ ...base, today: day(6), done: 2, target: 3, plannedDates }), false);
     assert.equal(plannedRestDay({ ...base, today: day(6), done: 3, target: 3, plannedDates }), true);
+  });
+});
+
+describe('이번 주가 밀렸을 때 — 약속을 할 수 있는 만큼으로', () => {
+  it('한 만큼 + 고른 날, 평소 약속의 절반(올림) 아래로는 내리지 않고 원래 약속보다 올리지 않는다', () => {
+    assert.equal(catchUpTarget({ target: 4, normal: 4, done: 1, chosen: 2 }), 3);
+    assert.equal(catchUpTarget({ target: 4, normal: 4, done: 0, chosen: 1 }), 2);
+    assert.equal(catchUpTarget({ target: 5, normal: 5, done: 0, chosen: 1 }), 3);
+    assert.equal(catchUpTarget({ target: 3, normal: 3, done: 0, chosen: 1 }), 2);
+    // 가볍게 하는 주(이미 2번) — 위 끝은 줄어든 약속
+    assert.equal(catchUpTarget({ target: 2, normal: 4, done: 0, chosen: 1 }), 2);
+    assert.equal(catchUpTarget({ target: 4, normal: 4, done: 3, chosen: 2 }), 4);
+  });
+
+  it('4주에 한 번만 — 지난 3주 안에 줄인 주가 있으면 줄이지 않는다', () => {
+    assert.equal(catchUpAllowed(MONDAY, []), true);
+    assert.equal(catchUpAllowed(MONDAY, [addDays(MONDAY, -7)]), false);
+    assert.equal(catchUpAllowed(MONDAY, [addDays(MONDAY, -21)]), false);
+    assert.equal(catchUpAllowed(MONDAY, [addDays(MONDAY, -28)]), true);
+    // 앞으로의 주는 보지 않는다(이번 주 것 · 잘못 든 날짜)
+    assert.equal(catchUpAllowed(MONDAY, [MONDAY, addDays(MONDAY, 7)]), true);
+  });
+
+  it('줄일 수 없는 주는 고른 날만 알리고 약속은 그대로 — "N번만 해도 됩니다"라고 하지 않는다', () => {
+    const plan = weekCatchUp(input({ today: day(4), done: 1, lowerable: false, history: [did(day(0), UPPER_LOWER[0]!)] }));
+    assert.ok(plan);
+    assert.deepEqual(plan.names, ['하체 ①', '상체 ②']);
+    assert.equal(plan.lowered, false);
+    assert.equal(plan.limited, true);
+    assert.equal(plan.target, 4);
+    assert.equal(plan.title, '이번 주 남은 3일에 2번 할 수 있습니다');
+    assert.match(plan.note, /4주에 한 번/);
+    assert.match(plan.note, /약속 4번은 그대로/);
+  });
+
+  it('줄여도 고른 날로 다 채울 수 없으면(절반 아래) "할 수 있습니다"라고만 한다', () => {
+    // 일요일 0번 · 주 4회 — 하루에 1번, 약속은 절반(2번) 아래로 내려가지 않는다
+    const plan = weekCatchUp(input({ today: day(6), done: 0 }));
+    assert.ok(plan);
+    assert.equal(plan.target, 2);
+    assert.equal(plan.lowered, true);
+    assert.equal(plan.title, '이번 주는 하루 남았습니다 · 1번 할 수 있습니다');
+  });
+
+  it('줄여 줄 것을 묻지 않으면(lowerable 없음) 예전처럼 한 만큼 센다고만 한다', () => {
+    const plan = weekCatchUp(input({ today: day(4), done: 1, lowerable: undefined, history: [did(day(0), UPPER_LOWER[0]!)] }));
+    assert.ok(plan);
+    assert.equal(plan.lowered, false);
+    assert.equal(plan.limited, false);
+    assert.match(plan.note, /약속 횟수는 그대로/);
+  });
+
+  it('받아들인 뒤 한 줄', () => {
+    assert.equal(catchUpDoneLine(3), '이번 주는 3번으로 맞췄습니다');
+  });
+
+  it('맞춘 약속은 그 주에만 — 연속 · 시즌이 그 주만 그 횟수로 센다', () => {
+    const lastMonday = addDays(MONDAY, -7);
+    // 지난주 월 · 금 두 번(주 4회), 이번 주 월 · 화 · 목 · 금 네 번
+    const sessions = [day(-7), day(-3), day(0), day(1), day(3), day(4)].map((date) => did(date, UPPER_LOWER[0]!));
+    const plain = buildStreak({ sessions, thisMonday: MONDAY, target: 4, today: day(6) });
+    assert.equal(plain.weeks[1]!.kept, false);
+    assert.equal(plain.current, 1);
+    const fitted = buildStreak({ sessions, thisMonday: MONDAY, target: 4, today: day(6), weekTargets: { [lastMonday]: 2 } });
+    assert.equal(fitted.weeks[1]!.target, 2);
+    assert.equal(fitted.weeks[1]!.kept, true);
+    // 이번 주는 평소 약속(4번) 그대로
+    assert.equal(fitted.weeks[0]!.target, 4);
+    assert.equal(fitted.current, 2);
+    // 그 주 약속보다 올리지 않는다
+    const higher = buildStreak({ sessions, thisMonday: MONDAY, target: 4, today: day(6), weekTargets: { [MONDAY]: 9 } });
+    assert.equal(higher.weeks[0]!.target, 4);
+
+    // 시즌 — 그 주 점수는 맞춘 약속으로(두 번이면 다 지킨 주), 다른 주는 그대로
+    const window = seasonWindow({ startedOn: lastMonday, level: 'intermediate' });
+    const base = { sessions, window, target: 4, today: day(6) };
+    const before = seasonProgress(base);
+    const after = seasonProgress({ ...base, weekTargets: { [lastMonday]: 2 } });
+    const weekOf = (progress: typeof before, monday: string) => progress.weeks.find((week) => week.weekStart === monday)!;
+    assert.equal(weekOf(before, lastMonday).kept, false);
+    assert.equal(weekOf(after, lastMonday).kept, true);
+    assert.equal(weekOf(after, lastMonday).target, 2);
+    assert.equal(weekOf(after, MONDAY).target, 4);
+    assert.ok(after.score > before.score);
   });
 });

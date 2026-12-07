@@ -5,7 +5,7 @@
 //   기구를 쓰는 동작이면 "이 기구가 없어요"도. 끝나면 결과에 빡세게 딱지와 "오늘 강도는 어땠나요?" —
 //   쉬웠어요를 고르면 다음 날 카드에 "조금 더 세게" 한 줄(강도 되돌리기로 지운다). 기록에 빡세게.
 //   초보: 75분 칸이 없고, 빡세게는 흐리게 + 까닭 한 줄. 360×640 · 390×844에서 가로로 밀리지 않는다.
-import { check, freshStorage, onboard, pickCircuitFormat, tab } from './lib.mjs';
+import { check, freshStorage, onboard, openCircuitChoices, pickCircuitFormat, tab } from './lib.mjs';
 
 const DAY = 24 * 3600 * 1000;
 const START = Date.parse('2026-11-24T18:00:00+09:00'); // 화요일
@@ -47,6 +47,13 @@ export default async function ({ page, url, shot }) {
   // 1) 중급 — 길이 넷(75분까지) · 강도 기본 · 빡세게(고를 수 있다)
   await page.locator('.circuit-swap-link').click();
   await page.locator('.circuit-card').waitFor();
+  // 길이 · 강도는 처음엔 한 줄 — "45분 · 강도 기본 · 바꾸기 ›", 누르면 원래 버튼
+  check(await page.locator('.circuit-length, .circuit-mode').count() === 0, '길이 · 강도 버튼이 처음부터 펼쳐져 있습니다');
+  check(/^\d+분 · 강도 기본$/.test(await text(page, '.circuit-choices-now')) && (await text(page, '.circuit-choices-go')) === '바꾸기 ›',
+    '길이 · 강도 한 줄: ' + await text(page, '.circuit-choices-toggle'));
+  await page.evaluate(() => document.querySelector('.circuit-choices').scrollIntoView({ block: 'start' }));
+  await bothSizes(page, '길이 · 강도 한 줄', shot, '0-card-choices-closed', '.circuit-choices');
+  await openCircuitChoices(page);
   check((await page.locator('.circuit-length button').allTextContents()).join(',') === '30분,45분,60분,75분', '중급인데 75분이 없습니다');
   check((await page.locator('.circuit-mode button').allTextContents()).join(',') === '강도 기본,빡세게', '강도 칸이 다릅니다');
   check(await page.locator('.circuit-mode button', { hasText: '빡세게' }).isEnabled(), '중급인데 빡세게를 못 고릅니다');
@@ -55,6 +62,7 @@ export default async function ({ page, url, shot }) {
   // 2) 75분 — 흐름 줄: 근력 파트 → 동작 연습 → 본 운동 20분 이하 → 두 번째 블록 → 몸통 마무리 → 스트레칭, 전체 70~75분
   await page.locator('.circuit-length button', { hasText: '75분' }).click();
   check(await text(page, '.circuit-length button[aria-pressed="true"]') === '75분', '75분이 눌리지 않았습니다');
+  check((await text(page, '.circuit-choices-now')) === '75분 · 강도 기본', '고른 길이가 한 줄에 없습니다: ' + await text(page, '.circuit-choices-now'));
   const flow75 = await text(page, '.circuit-flow');
   check(/근력 파트 \d+분 → 동작 연습 [2-4]분 → 본 운동 (1\d|20)분 → (꾸준한 유산소|두 번째 짧은 서킷) \d+분 → 몸통 마무리 \d분 → 스트레칭 \d분$/.test(flow75), '75분 흐름 줄이 다릅니다: ' + flow75);
   const total75 = Number((await text(page, '.today-sub')).match(/(\d+)분/)[1]);
@@ -89,6 +97,9 @@ export default async function ({ page, url, shot }) {
   check(await text(page, '.circuit-mode button[aria-pressed="true"]') === '빡세게', '다시 고른 빡세게가 눌리지 않았습니다');
   await page.reload();
   await page.locator('.circuit-card').waitFor();
+  // 다시 열면 한 줄로 접혀 있고, 한 줄에 고른 강도
+  check(/^\d+분 · 빡세게$/.test(await text(page, '.circuit-choices-now')), '고른 강도가 한 줄에 없습니다: ' + await text(page, '.circuit-choices-now'));
+  await openCircuitChoices(page);
   check(await text(page, '.circuit-mode button[aria-pressed="true"]') === '빡세게', '고른 강도를 기억하지 못합니다');
 
   // 4) 시작 → 몸 풀기 · 근력 파트 건너뛰기 → 자리 만들기(준비물 · 다 모았어요) → 동작 연습 건너뛰기 → 준비 5초
@@ -243,6 +254,8 @@ export default async function ({ page, url, shot }) {
   await onboard(page, { days: 3, level: '초보' });
   await page.locator('.circuit-swap-link').click();
   await page.locator('.circuit-card').waitFor();
+  check(/^\d+분 · 강도 기본$/.test(await text(page, '.circuit-choices-now')), '초보 길이 · 강도 한 줄: ' + await text(page, '.circuit-choices-now'));
+  await openCircuitChoices(page);
   check((await page.locator('.circuit-length button').allTextContents()).join(',') === '30분,45분,60분', '초보에게 75분이 보입니다');
   check(!(await page.locator('.circuit-mode button', { hasText: '빡세게' }).isEnabled()), '초보인데 빡세게를 고를 수 있습니다');
   check((await text(page, '.circuit-mode-why')) === '서킷을 6번 마치면 고를 수 있습니다 (지금 0번)', '못 고르는 까닭이 다릅니다: ' + await text(page, '.circuit-mode-why'));
