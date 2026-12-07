@@ -3255,9 +3255,22 @@
     return hours > 0 ? hours + ':' + body.padStart(5, '0') : body;
   }
 
+  /** 위 막대 가운데 "운동 12:34" — 운동 중에 몇 분 했는지 늘 보인다(1초마다 tickElapsed가 숫자만 바꾼다). */
+  function elapsedChip() {
+    return el('span', { class: 'progress-elapsed', 'aria-label': '운동한 시간' }, [
+      el('span', { text: '운동 ' }),
+      el('b', { 'data-elapsed': '', text: elapsedText() }),
+    ]);
+  }
+
   function tickElapsed() {
     var node = document.getElementById('session-elapsed');
     if (node) node.textContent = elapsedText();
+    var chips = document.querySelectorAll('[data-elapsed]');
+    if (chips.length) {
+      var shown = elapsedText();
+      for (var c = 0; c < chips.length; c += 1) chips[c].textContent = shown;
+    }
     // PT 스트레칭 · 워밍업 휴식의 남은 초도 여기서 같이 센다.
     var cool = state.ptRun && state.ptRun.cool;
     var coolNode = document.getElementById('pt-cool-left');
@@ -12563,6 +12576,7 @@
         el('span', { class: 'progress-bar' }, [
           el('i', { style: 'width:' + Math.round(((slot.at + 1) / Math.max(1, slot.total)) * 100) + '%' }),
         ]),
+        elapsedChip(),
       ]),
       el('button', {
         type: 'button', class: 'demo-open lift-more stage-more', text: '⋯',
@@ -14804,7 +14818,7 @@
       view.go = resume;
     }
 
-    // 1. 위 한 줄 — 목록 · 몇 번째 운동 · ⋯ (운동한 시간은 ⋯ 창 제목 아래에)
+    // 1. 위 한 줄 — 목록 · 몇 번째 운동(그 아래 운동한 시간) · ⋯
     focusHost.appendChild(el('div', { class: 'stage-top focus-top' }, [
       // 혼자 운동 화면의 "‹ 목록"과 같다 — 오늘 화면으로 나간다(PT는 멈춰 두고, "이어서 하기"로 이 화면에 돌아온다)
       el('button', {
@@ -14826,6 +14840,7 @@
         el('span', { class: 'progress-bar' }, [
           el('i', { style: 'width:' + Math.round(((slot.at + 1) / Math.max(1, slot.total)) * 100) + '%' }),
         ]),
+        elapsedChip(),
       ]),
       el('button', {
         type: 'button', class: 'demo-open lift-more stage-more focus-menu', text: '⋯',

@@ -1,4 +1,4 @@
-// 세트마다 지난번 무게 · 횟수 — "전에 들었던 무게 횟수도 있으면 좋겠어. 근력 증진을 위해서는 필요하다고 봄."
+// 세트마다 지난번 무게 · 횟수 · 위 막대의 운동한 시간 — "전에 들었던 무게 횟수도 있으면 좋겠어. 근력 증진을 위해서는 필요하다고 봄."
 //   혼자 운동 화면: 큰 숫자 아래 "지난번 45kg × 8회 · 11월 27일"(같은 번호 세트). PT 집중 화면: 세트 준비 · 쉬는 동안 같은 줄,
 //   자세히에는 그날 세트 전부. 처음 하는 종목에는 줄이 없다.
 import { check, choosePt, focusPhase, onboard, runUntil, startWorkout } from './lib.mjs';
@@ -35,6 +35,12 @@ export default async function ({ page, url, shot }) {
   check(await solo.count() === 1, '혼자 운동 화면에 지난번 줄이 없습니다');
   const soloText = (await solo.textContent()).trim();
   check(/^지난번 45kg × 8회 · 11월 27일$/.test(soloText), '지난번 줄: ' + soloText);
+  // 운동한 시간 — 위 막대 가운데 "운동 0:00"이 늘 보이고 시간이 가면 늘어난다
+  const soloClock = page.locator('#solo-stage .progress-elapsed b');
+  check(await soloClock.count() === 1, '혼자 운동 화면에 운동한 시간이 없습니다');
+  const before = (await soloClock.textContent()).trim();
+  await page.clock.runFor(65000);
+  check((await soloClock.textContent()).trim() !== before, '운동한 시간이 안 늘어납니다: ' + before);
   await shot('1-solo');
 
   // PT — 세트 준비 화면에 같은 줄, 자세히에는 그날 세트 전부
@@ -53,5 +59,6 @@ export default async function ({ page, url, shot }) {
   const last = page.locator('#focus .focus-last');
   check(await last.count() === 1, 'PT 세트 준비 화면에 지난번 줄이 없습니다: ' + await focusPhase(page));
   check(/^지난번 45kg × \d회 · 11월 27일$/.test((await last.textContent()).trim()), 'PT 지난번 줄: ' + await last.textContent());
+  check(await page.locator('#focus .progress-elapsed b').count() === 1, 'PT 화면에 운동한 시간이 없습니다');
   await shot('2-pt');
 }
