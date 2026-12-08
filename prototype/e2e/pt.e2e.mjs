@@ -1,6 +1,6 @@
 // PT 한 바퀴 — 몸 풀기(목록에 다녀와도 이어진다) → 세기("운동 끝내기 → 계속 운동"는 바로 잇는다)
 //   → 다 세면 묻지 않고 바로 기록 → 휴식(화면을 껐다 켜면 저절로 잇는다) → 다음 세트
-import { begin, check, choosePt, focusPhase, onboard, runUntil, setVisible, skipPrep, skipWarm, ptMenu } from './lib.mjs';
+import { begin, check, choosePt, focusPhase, leaveFocus, onboard, runUntil, setVisible, skipPrep, skipWarm, ptMenu } from './lib.mjs';
 
 async function untilRep(page) {
   for (let i = 0; i < 90; i += 1) {
@@ -19,9 +19,13 @@ export default async function ({ page, url, shot }) {
   await runUntil(page, 'prep');
   await shot('1-prep');
 
-  // 몸 풀기 중에 목록에 다녀오면 멈춘 자리에서 잇는다 (전에는 그대로 멈춰 섰다). "‹ 목록"은 혼자 모드와 같이 바로 오늘 화면
-  await page.getByRole('button', { name: '오늘 할 것 목록으로' }).click();
-  check(await focusPhase(page) === null, '목록인데 집중 화면이 떠 있습니다');
+  // 몸 풀기 중에 오늘 화면에 다녀오면 멈춘 자리에서 잇는다 (전에는 그대로 멈춰 섰다). "‹ 목록"은 운동 안의 목록 창 —
+  // 오늘 화면으로 나가는 길은 그 창의 "오늘 화면으로 나가기"
+  await page.locator('#focus .focus-back').click();
+  check(await page.locator('dialog[open] .focus-list').count() === 1, '"‹ 목록"이 운동 안의 목록 창을 안 엽니다');
+  check(await focusPhase(page) === 'prep', '"‹ 목록"을 눌렀는데 운동 화면을 떠났습니다');
+  await page.locator('dialog[open] .focus-list-leave').click();
+  check(await focusPhase(page) === null, '나가기를 눌렀는데 집중 화면이 떠 있습니다');
   await begin(page);
   await page.clock.runFor(500);
   check(await focusPhase(page) === 'prep', '목록에서 돌아왔는데 ' + await focusPhase(page));

@@ -25,8 +25,8 @@ export default async function ({ page, url }) {
   check(await page.locator('.tabbar [aria-selected="true"]').textContent() === '오늘', '다른 탭에서 뒤로가기가 오늘로 안 갔습니다');
   check(page.url() === home, '앱을 나갔습니다');
 
-  // 창 → 닫힘 (화면은 그대로) — 운동 시작을 누르면 뜨는 "오늘 몸 어때요?"
-  await page.locator('.start-cta').click();
+  // 창 → 닫힘 (화면은 그대로) — 제목 아래 "약 N분 · 혼자 · 바꾸기 ›"가 여는 오늘 조정
+  await page.locator('button.today-plan').click();
   await page.locator('dialog[open]').waitFor();
   await back(page);
   check(await page.locator('dialog[open]').count() === 0, '창이 안 닫혔습니다');

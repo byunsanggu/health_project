@@ -288,50 +288,34 @@ export async function todayDetail(page) {
 }
 
 /**
- * 오늘 조정(몸 상태 · 아픈 데 · 시간 · 혼자/PT 넷)을 연다 — 바꾼 게 있으면 오늘 화면의 그 줄("오늘 … 바꾸기"),
- * 없으면 운동 시작 → "오늘 몸 어때요?" 창의 "시간 · 코치 바꾸기".
+ * 오늘 조정(몸 상태 · 아픈 데 · 시간 · 혼자/PT 넷)을 연다 — 오늘 제목 아래 "약 52분 · 혼자 · 바꾸기 ›"(바꾼 게 있으면 시작 버튼 위
+ * "오늘 … 바꾸기" 줄도 같은 창). 고르기만 하는 창이다 — 닫으려면 .start-go(확인) 또는 .modal-close.
  */
 export async function adjustToday(page) {
   const line = page.locator('.start-dock .today-adjust');
   if (await line.count()) await line.first().click();
-  else {
-    await page.locator('.start-cta').click();
-    await page.locator('dialog[open] .start-more').click();
-  }
+  else await page.locator('button.today-plan').click();
   await page.waitForSelector('dialog[open] .start-go');
 }
 
 /**
- * 시작 창 "오늘 몸 어때요?"에서 누른다 — feel을 안 주면 지금 몸 상태(눌려 있는 것, 처음엔 좋아요)를 눌러
- * 그대로 시작한다. 별로예요면 "아픈 데가 있나요?" — 적어 둔 통증이 없으면 없어요, 있으면 그대로 두고 시작.
- * 창이 없으면(이어서 하기) 아무것도 안 한다.
+ * 오늘 몸 상태를 고른다(오늘 조정 창) — 'good' 좋아요 · 'ok' 보통 · 'low' 별로예요. 고르고 창을 닫는다.
  */
-export async function startSheetGo(page, feel) {
-  const picks = page.locator('dialog[open] .feel-pick[data-feel]');
-  if (!(await picks.count())) {
-    const go = page.locator('dialog[open] .start-go');
-    if (await go.count() && await go.isVisible()) await go.click();
-    return;
-  }
-  const pick = feel ? page.locator(`dialog[open] .feel-pick[data-feel="${feel}"]`) : page.locator('dialog[open] .feel-pick[data-feel][aria-pressed="true"]');
-  await pick.first().click();
-  if (await page.locator('dialog[open] .pain-no').count()) {
-    if (await page.locator('dialog[open] .pain-yes[aria-pressed="true"]').count()) {
-      await page.locator('dialog[open] .pain-yes').click();
-      await page.locator('dialog[open] .pain-start, dialog[open] .pain-start-skip').first().click();
-    } else {
-      await page.locator('dialog[open] .pain-no').click();
-    }
-  }
+export async function setFeel(page, feel) {
+  const label = { good: '좋아요', ok: '보통', low: '별로예요' }[feel];
+  if (!label) throw new Error('몸 상태가 이상합니다: ' + feel);
+  await adjustToday(page);
+  await page.locator('dialog[open] .segmented button', { hasText: label }).first().click();
+  await page.locator('dialog[open] .start-go').click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
 }
 
 /**
- * 운동 시작 — "오늘 몸 어때요?" 한 장이 뜨고, 지금 몸 상태를 누르면 바로 시작한다(startSheetGo).
- * 이어서 하기는 창 없이 바로 잇는다.
+ * 운동 시작 — 누르면 바로 시작한다(묻는 창이 없다). feel을 주면 그 몸 상태를 먼저 고른다(setFeel). 이어서 하기도 같은 버튼.
  */
 export async function begin(page, feel) {
+  if (feel) await setFeel(page, feel);
   await page.locator('.start-cta').click();
-  await startSheetGo(page, feel);
 }
 
 /**
@@ -513,4 +497,43 @@ export async function openCircuitChoices(page) {
   const row = page.locator('.circuit-card .circuit-choices-toggle');
   if (await row.count() && await row.getAttribute('aria-expanded') !== 'true') await row.click();
   await page.locator('.circuit-card .circuit-length').waitFor();
+}
+
+/**
+ * 고정폭 글꼴로 그린 한글 라벨 — 보이는 것 중 글꼴이 고정폭인데, 숫자 · 단위(kg · 세트 · 회 · 분 …)를 빼도 한글 낱말이 남는 것.
+ * 고정폭은 숫자 · 시계 · 무게에만 쓴다(한글 라벨은 본문 글꼴). 원판 계산 줄(.plates, "20kg + 한쪽 10")은 무게라 뺀다.
+ * 찾은 것을 "태그.클래스: 글" 목록으로 돌려준다(없으면 빈 목록).
+ */
+export async function monoKorean(page) {
+  return page.evaluate(() => {
+    const out = [];
+    for (const node of document.querySelectorAll('body *')) {
+      if (node.closest('script, style, svg, canvas, .plates')) continue;
+      const cs = getComputedStyle(node);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const box = node.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) continue;
+      if (!/mono/i.test(cs.fontFamily.split(',')[0])) continue;
+      let own = '';
+      for (const child of node.childNodes) if (child.nodeType === 3) own += child.textContent;
+      own = own.replace(/\s+/g, ' ').trim();
+      if (!own) continue;
+      const words = own.replace(/kg|lb|kcal|cm/gi, '').replace(/세트|회|분|초|번|개|주차|주|일|바퀴|점|칸|명|톤|년|월|시간|시/g, '')
+        .replace(/[0-9.,:×x/~+\-–%()·\s→←›‹✓]/g, '');
+      if (!/[가-힣]/.test(words)) continue;
+      const cls = typeof node.className === 'string' && node.className.trim() ? '.' + node.className.trim().split(/\s+/).join('.') : '';
+      out.push(node.tagName.toLowerCase() + cls + ': ' + own.slice(0, 40));
+    }
+    return [...new Set(out)];
+  });
+}
+
+/**
+ * PT 화면에서 오늘 화면으로 나간다 — "‹ 목록"은 운동 안의 목록 창을 띄우고, 나가는 길은 그 창 맨 아래 "오늘 화면으로 나가기".
+ * PT는 멈춰 두고 나간다(막 시작하고 아무것도 안 했으면 시작을 없던 일로).
+ */
+export async function leaveFocus(page) {
+  await page.locator('#focus .focus-back').click();
+  await page.locator('dialog[open] .focus-list-leave').click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
 }

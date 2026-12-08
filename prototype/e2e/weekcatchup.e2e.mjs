@@ -1,6 +1,7 @@
 // 이번 주가 밀렸을 때 · 쉬는 날 한 줄 · 격주 종목이 늘지 않을 때.
 //   금요일, 주 4회 중 월요일 하나만 했다 → 오늘 화면에 조용한 카드 하나("이번 주 남은 3일에 2번만 해도 됩니다 · 하체 ① · 상체 ②")
-//   → "이렇게 하기" 한 번이면 이번 주 남은 차례가 그 날들로(오늘 · 내일 · 이번 주 칸) — 약속 횟수(4번)는 그대로.
+//   → "이렇게 하기" 한 번이면 이번 주 남은 차례가 그 날들로(오늘 · 내일 · 이번 주 칸), 이번 주 약속은 한 만큼 + 고른 날(3번)로
+//   맞춘다("이번 주는 3번으로 맞췄습니다" 한 번). 연속 카드도 "3번 중 1번" — 그 주에만, 4주에 한 번만(그 안의 밀린 주는 알리기만).
 //   격주로 하는 보조 종목이 3번 연속 그대로면 오늘 › 자세히에 "3번 연속" 처방.
 //   고른 날을 다 한 일요일 · 계획상 쉬는 수요일에는 "쉬는 날 · 10분 걷기 · 스트레칭" — 누르면 유산소 기록 · 따라 하는 스트레칭이고,
 //   운동한 날로 세지 않는다(약속 칸 숫자 그대로).
@@ -83,20 +84,27 @@ export default async function ({ page, url, shot }) {
   check(names.length === 2 && names.every((name) => /^(상체|하체) [①②]$/.test(name)), '고른 날: ' + names.join(' · '));
   // 덜 한 부위부터 — 이번 주에 하체를 안 했으니 하체 날이 든다
   check(names.some((name) => name.startsWith('하체')), '하체를 안 한 주인데 하체 날을 고르지 않았습니다: ' + names.join(' · '));
-  check((await card.textContent()).includes('약속 횟수는 그대로'), '약속이 어떻게 되는지 말하지 않습니다');
+  check((await card.textContent()).includes('이번 주 약속을 3번으로 맞춥니다'), '약속이 어떻게 되는지 말하지 않습니다: ' + await card.textContent());
   check(!/디로드|볼륨|RIR/.test(await card.textContent()), '어려운 말이 있습니다');
   check(await page.locator('.rest-line').count() === 0, '밀린 주에 쉬는 날 줄이 같이 뜹니다');
   const before = await streakCount(page);
   check(before === '4번 중 1번', '약속 칸: ' + before);
   await shotBoth(page, shot, card, '1-catchup');
 
-  // 2) 이렇게 하기 — 오늘이 고른 첫 날, 카드는 사라지고 저장된다. 약속 칸은 그대로 4번
+  // 2) 이렇게 하기 — 오늘이 고른 첫 날, 카드는 사라지고 저장된다. 이번 주 약속은 3번(한 만큼 1 + 고른 날 2)으로, 한 번 조용히 알린다
   await card.locator('.catchup-yes').click();
   check(await page.locator('.catchup-card').count() === 0, '적용했는데 카드가 그대로입니다');
+  check((await page.locator('#pt-toast').textContent()).trim() === '이번 주는 3번으로 맞췄습니다', '맞췄다는 한 줄: ' + await page.locator('#pt-toast').textContent().catch(() => '없음'));
+  await shot('1a-catchup-accepted-390');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await shot('1a-catchup-accepted-390-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  const targets = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).settings.weekTargets, KEY);
+  check(targets && targets['2026-11-30'] === 3, '이번 주 약속이 저장되지 않았습니다: ' + JSON.stringify(targets));
   check((await page.locator('.today-day').textContent()).trim() === '오늘은 ' + names[0], '오늘 할 날: ' + await page.locator('.today-day').textContent());
   const plan = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).settings.weekPlan, KEY);
   check(plan && plan.monday === '2026-11-30' && plan.from === 1 && plan.days.length === 2, '이번 주 계획이 저장되지 않았습니다: ' + JSON.stringify(plan));
-  check(await streakCount(page) === '4번 중 1번', '약속 횟수가 바뀌었습니다');
+  check(await streakCount(page) === '3번 중 1번', '연속 카드가 맞춘 약속(3번)을 말하지 않습니다: ' + await streakCount(page));
   // 이번 주 칸 — 오늘(금) 첫 날, 토 둘째 날, 일 쉬는 날
   await tab(page, '기록');
   const cells = await page.locator('.week-strip .day').evaluateAll((nodes) => nodes.map((node) => node.className + '|' + node.querySelector('.day-name').textContent));
@@ -104,7 +112,7 @@ export default async function ({ page, url, shot }) {
   check(/planned/.test(cells[5]) && cells[5].endsWith('|' + names[1]), '토요일 칸: ' + cells[5]);
   check(/rest/.test(cells[6]), '일요일 칸: ' + cells[6]);
   const msg = (await page.locator('.streak-msg').first().textContent()).trim();
-  check(msg.includes('마무리합니다') && msg.includes('한 만큼 셉니다'), '연속 카드 한 줄: ' + msg);
+  check(msg.includes('마무리합니다') && !msg.includes('한 만큼 셉니다'), '연속 카드 한 줄: ' + msg);
   await page.locator('.streak-card').first().scrollIntoViewIfNeeded();
   await shot('1b-week');
   await tab(page, '오늘');
@@ -150,18 +158,22 @@ export default async function ({ page, url, shot }) {
   check((await page.locator('.today-day').textContent()).trim() === '오늘은 ' + names[1], '토요일에 할 날: ' + await page.locator('.today-day').textContent());
   check(await page.locator('.catchup-card').count() === 0, '정한 주에 카드가 또 뜹니다');
 
-  // 5) 일요일 — 토요일에 둘째 날도 했다 → 고른 날을 다 했으니 쉬는 날 한 줄(목록은 그대로 둔다)
+  // 5) 일요일 — 토요일에 둘째 날도 했다 → 맞춘 약속(3번)을 다 했으니 쉬는 날(목록은 그대로 둔다). 연속 카드도 지킨 주
   await addSessions(page, [{ date: '2026-12-05', template: plan.days[1], weight: 32.5 }]);
   await nextDay(page);
   const rest = page.locator('.rest-line');
   check(await rest.count() === 1, '고른 날을 다 한 일요일에 쉬는 날 줄이 없습니다');
   check((await rest.textContent()).replace(/\s+/g, ' ').trim() === '10분 걷기스트레칭', '쉬는 날 줄: ' + await rest.textContent());
-  // 약속(4번)은 아직이지만 이번 주에 하기로 고른 날은 다 했다 — 계획상 쉬는 날
-  check((await page.locator('.today-title').textContent()).trim() === '오늘은 쉬는 요일입니다', '고른 날을 다 한 날 제목: ' + await page.locator('.today-title').textContent());
-  check((await page.locator('.rest-day-next').textContent()).startsWith('하고 싶으면 '), '하고 싶으면 줄이 없습니다');
+  check((await page.locator('.today-title').textContent()).trim() === '오늘은 쉬는 날입니다', '고른 날을 다 한 날 제목: ' + await page.locator('.today-title').textContent());
+  check((await page.locator('.today-sub').textContent()).startsWith('이번 주 3번을 다 했습니다'), '쉬는 날 한 줄이 맞춘 약속을 말하지 않습니다: ' + await page.locator('.today-sub').textContent());
   check(await page.locator('.start-cta').count() === 1, '쉬는 날이어도 운동은 할 수 있어야 합니다');
+  // 쉬는 날의 운동 시작은 테두리 버튼(채운 버튼이 아니다)
+  check(await page.locator('.start-cta.start-soft').count() === 1, '쉬는 날인데 운동 시작이 채운 버튼입니다');
   const sunday = await streakCount(page);
-  check(sunday === '4번 중 3번', '일요일 약속 칸: ' + sunday);
+  check(sunday === '3번 중 3번', '일요일 약속 칸: ' + sunday);
+  await tab(page, '기록');
+  check((await page.locator('.streak-msg').first().textContent()).includes('약속을 지켰습니다'), '맞춘 약속을 다 했는데 지켰다고 하지 않습니다: ' + await page.locator('.streak-msg').first().textContent());
+  await tab(page, '오늘');
   await shotBoth(page, shot, rest, '3-rest-sunday');
 
   // 10분 걷기 → 오늘 › 자세히의 유산소 기록(빠르게 걷기 10분이 골라져 있다) → 기록하기 — 운동한 날로 세지 않는다
@@ -172,7 +184,7 @@ export default async function ({ page, url, shot }) {
   check((await cardio.locator('.pick[aria-pressed="true"]').first().textContent()).trim() === '10분', '10분이 골라져 있지 않습니다');
   await shot('3b-walk');
   await cardio.locator('button.finish', { hasText: '기록하기' }).click();
-  check(await streakCount(page) === '4번 중 3번', '걷기를 운동한 날로 셌습니다');
+  check(await streakCount(page) === '3번 중 3번', '걷기를 운동한 날로 셌습니다');
   if ((await page.locator('.today-more').getAttribute('aria-expanded')) === 'true') await page.locator('.today-more').click();
   check((await page.locator('.rest-line .rest-walk').textContent()).includes('✓'), '걷기를 했는데 표시가 없습니다');
 
@@ -183,12 +195,13 @@ export default async function ({ page, url, shot }) {
   await shot('4-stretch');
   await page.locator('.cool-done').click();
   check((await page.locator('.rest-line .rest-stretch').textContent()).includes('✓'), '스트레칭을 했는데 표시가 없습니다');
-  check(await streakCount(page) === '4번 중 3번', '스트레칭을 운동한 날로 셌습니다');
+  check(await streakCount(page) === '3번 중 3번', '스트레칭을 운동한 날로 셌습니다');
 
-  // 6) 다음 주 수요일 — 월 · 화를 제때 했으면 오늘은 계획상 쉬는 날: 한 줄만(목록 · 운동 시작은 그대로)
+  // 6) 다음 주 수요일 — 월 · 화를 제때 했으면 오늘은 계획상 쉬는 날: 한 줄만(목록 · 운동 시작은 그대로). 약속은 평소(4번)로 돌아온다
   await addSessions(page, [{ date: '2026-12-07', template: 0, weight: 35 }, { date: '2026-12-08', template: 1, weight: 35 }]);
   await nextDay(page, 3);
   check(await page.locator('.catchup-card').count() === 0, '제때 하는 주에 밀린 주 카드가 뜹니다');
+  check(await streakCount(page) === '4번 중 2번', '다음 주 약속이 평소로 돌아오지 않았습니다: ' + await streakCount(page));
   const wed = page.locator('.rest-line');
   check(await wed.count() === 1, '계획상 쉬는 수요일에 걷기 · 스트레칭 줄이 없습니다');
   check((await page.locator('.today-title').textContent()).trim() === '오늘은 쉬는 요일입니다', '쉬는 요일 제목: ' + await page.locator('.today-title').textContent());
@@ -205,4 +218,21 @@ export default async function ({ page, url, shot }) {
   // 목요일(운동하러 가는 요일)에는 없다
   await nextDay(page);
   check(await page.locator('.rest-line').count() === 0, '운동하는 요일에 쉬는 날 줄이 뜹니다');
+
+  // 7) 그다음 주 일요일 — 월요일 하나만 했다(밀린 주). 4주 안에 이미 약속을 맞춘 적이 있으니 이번에는 알리기만 —
+  //    "N번만 해도 됩니다"라고 하지 않고, 받아들여도 약속은 4번 그대로
+  await addSessions(page, [{ date: '2026-12-14', template: 0, weight: 37.5 }]);
+  await page.clock.setSystemTime(new Date('2026-12-20T18:00:00+09:00'));
+  await page.reload();
+  await page.waitForSelector('.tabbar [role="tab"]');
+  const limited = page.locator('.catchup-card');
+  check(await limited.count() === 1, '밀린 주인데 카드가 없습니다');
+  check(/할 수 있습니다$/.test((await limited.locator('.catchup-title').textContent()).trim()), '4주 안인데 "만 해도 됩니다"라고 합니다: ' + await limited.locator('.catchup-title').textContent());
+  check((await limited.textContent()).includes('4주에 한 번'), '왜 약속을 안 줄이는지 말하지 않습니다');
+  check((await limited.locator('.catchup-yes').textContent()).trim() === '이 순서로 하기', '알리기만 하는 카드의 버튼: ' + await limited.locator('.catchup-yes').textContent());
+  await shotBoth(page, shot, limited, '6-catchup-limited');
+  await limited.locator('.catchup-yes').click();
+  check(await streakCount(page) === '4번 중 1번', '4주 안에 약속을 또 줄였습니다: ' + await streakCount(page));
+  const after = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).settings.weekTargets, KEY);
+  check(after && !after['2026-12-14'], '4주 안인데 그 주 약속이 저장됐습니다: ' + JSON.stringify(after));
 }

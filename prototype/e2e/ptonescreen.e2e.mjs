@@ -2,12 +2,11 @@
 //   몸 풀기 · 운동 중에 PT 켜기(내 정보 · ⋯) · 워밍업 · 세트 준비 · 세는 중 · 휴식 · 멈춤 · 다시 열기 · 바꾸기 · 아파서 멈춤 ·
 //   마지막 세트 · 마무리 스트레칭(그 화면이 따로 있다) · 다 끝냄.
 //   · "‹ 목록"은 혼자 모드와 같이 오늘 화면으로(PT는 멈춤) → 이어서 하기로 집중 화면에 돌아온다. 휴대폰 뒤로가기도 같다.
-//   · 처음 하는 종목의 첫 세트 전 — 간단히에 한 줄, 자세히에 자리 잡기 순서와 기계 세팅 칸.
+//   · 처음 하는 종목의 첫 세트 전 — 간단히에 한 줄, 자세히에 자리 잡기 순서(기계 세팅 적는 칸은 없다).
 //   · + 워밍업은 "워밍업 1/2"(세트 고치기)에서.
 //   · 세트를 건너뛰면 화면 · 코치 말 · 세트 고치기 칸의 번호가 같다("3세트"). 예전 목록 화면은 "1세트"였다.
-import { begin, check, choosePt, focusPhase, focusText, onboard, ptGo, ptMenu, ptPause, restGuideOff, runUntil, startWorkout, tab } from './lib.mjs';
+import { leaveFocus, begin, check, choosePt, focusPhase, focusText, onboard, ptGo, ptMenu, ptPause, restGuideOff, runUntil, startWorkout, tab } from './lib.mjs';
 
-const KEY = 'volume-coach.proto.state';
 // 예전 목록 화면(PT의 "자세히")에만 있던 것들
 const CLASSIC = ['.progress-head', '.pt-toggle', '.set-track', '.set-strip', '.set-box', '.pt-panel', '.pt-go', '.pt-focus-back',
   '.warmup-add', '.now-done', '.end-workout', '#solo-stage', '#coach-say', '#screen .setup-box', '#screen .setting-input'];
@@ -58,12 +57,12 @@ export default async function ({ page, url, shot }) {
   await restGuideOff(page);
   await choosePt(page);
 
-  // 1) 몸 풀기 — 집중 화면 하나. 막 시작하고 "‹ 목록"이면 혼자 모드와 같이 시작을 없던 일로
+  // 1) 몸 풀기 — 집중 화면 하나. 막 시작하고 오늘 화면으로 나가면(‹ 목록 › 오늘 화면으로 나가기) 혼자 모드와 같이 시작을 없던 일로
   await begin(page);
   await runUntil(page, 'prep');
   await noClassic(page, '몸 풀기');
-  await page.locator('#focus .focus-back').click();
-  check(await focusPhase(page) === null, '"‹ 목록"을 눌렀는데 PT 화면이 남았습니다');
+  await leaveFocus(page);
+  check(await focusPhase(page) === null, '나가기를 눌렀는데 PT 화면이 남았습니다');
   check((await page.locator('.start-cta').textContent()) === '운동 시작', '막 시작하고 나왔는데 버튼이: ' + await page.locator('.start-cta').textContent());
 
   // 2) 운동 중에 PT 켜기(내 정보) — 혼자로 시작한 운동에서 PT를 고르면 오늘 화면이 곧바로 지금 세트의 집중 화면
@@ -78,21 +77,17 @@ export default async function ({ page, url, shot }) {
   const firstPhase = await runUntil(page, ['warm', 'count']);
   const first = (await focusText(page, '.focus-name-text')).trim();
 
-  // 3) 처음 하는 종목의 첫 세트 전 — 간단히에 한 줄, 누르면 자세히에 자리 잡기 순서와 기계 세팅 칸
+  // 3) 처음 하는 종목의 첫 세트 전 — 간단히에 한 줄, 누르면 자세히에 자리 잡기 순서. 기계 세팅 적는 칸은 뺐다
   check(await page.locator('#focus .focus-first-hint').count() === 1, '처음 하는 종목인데 간단히에 자리 잡기 한 줄이 없습니다');
   await both(page, shot, '1-prep-hint');
   await page.locator('#focus .focus-first-hint').click();
   check((await focusText(page, '.focus-detail .focus-setup')).includes('자리 잡기'), '자세히에 자리 잡기 순서가 없습니다');
   check(await page.locator('#focus .focus-detail .focus-setup li').count() >= 2, '자리 잡기 순서가 비었습니다');
-  const setting = page.locator('#focus .focus-detail .focus-setting-input');
-  check(await setting.count() === 1, '자세히에 기계 세팅 칸이 없습니다');
-  await setting.fill('랙 9번');
-  await setting.press('Enter');
+  check(await page.locator('#focus .setting-input, #focus .setting-row').count() === 0, '자세히에 기계 세팅 칸이 남아 있습니다');
+  check(!(await focusText(page, '.focus-detail')).includes('기계 세팅'), '자세히에 "기계 세팅"이 남아 있습니다');
   await page.clock.runFor(400);
   check(await page.locator('#focus .focus-first-hint').count() === 0, '자세히를 펼쳤는데 간단히 한 줄이 남았습니다');
   await both(page, shot, '2-detail-setup');
-  const saved = await page.evaluate((key) => JSON.stringify(JSON.parse(localStorage.getItem(key) || '{}')), KEY);
-  check(saved.includes('랙 9번'), '기계 세팅이 저장되지 않았습니다');
   await closeDetail(page);
 
   // 4) + 워밍업 — "워밍업 1/2"(준비 중이면 "1세트 / 3세트")를 누르면 세트 고치기 칸에 + 워밍업 · − 워밍업
@@ -122,9 +117,16 @@ export default async function ({ page, url, shot }) {
   await runUntil(page, 'rest', { maxMs: 60000, stepMs: 500 });
   await noClassic(page, '휴식');
 
-  // 6) "‹ 목록" — 오늘 화면(혼자 모드의 "‹ 목록"과 같다). PT는 멈추고, 이어서 하기로 이 화면에 돌아온다
+  // 6) "‹ 목록" — 운동 안의 목록 창(지금 · 남음 · 완료). 세트 고치기를 열었다 닫고 눌러도 운동 화면 그대로
+  await page.locator('#focus .focus-sets-open').click().catch(() => {});
+  if (await page.locator('#focus .pt-sets .focus-fix').count()) await page.locator('#focus .pt-sets .focus-fix').click();
   await page.locator('#focus .focus-back').click();
-  check(await focusPhase(page) === null, '"‹ 목록"을 눌렀는데 PT 화면이 남았습니다');
+  check(await page.locator('dialog[open] .focus-list').count() === 1, '"‹ 목록"이 목록 창을 안 엽니다');
+  check(await focusPhase(page) === 'rest', '"‹ 목록"을 눌렀는데 운동 화면을 떠났습니다: ' + await focusPhase(page));
+  await both(page, shot, '3a-list-sheet');
+  // 오늘 화면으로 나가기 — PT는 멈추고, 이어서 하기로 이 화면에 돌아온다
+  await page.locator('dialog[open] .focus-list-leave').click();
+  check(await focusPhase(page) === null, '나가기를 눌렀는데 PT 화면이 남았습니다');
   check((await page.locator('.start-cta').textContent()).startsWith('이어서 하기'), '목록의 버튼이: ' + await page.locator('.start-cta').textContent());
   check(await page.locator('#pt-toast').count() === 1, '"PT를 멈췄습니다" 안내가 없습니다');
   await noClassic(page, '오늘 화면', { cool: true });

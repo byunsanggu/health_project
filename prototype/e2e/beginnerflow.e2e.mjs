@@ -1,5 +1,5 @@
 // 처음 온 초보의 길 — 처음 설정 순서(목표 → 경력 · 일수 · 성별 → 동의 → 체중 → 준비됐습니다),
-//   오늘 화면(제목 한 줄 · 첫 운동 큰 카드 · 작은 그림 칸 · 운동 시작), 질문 하나짜리 시작 창("오늘 몸 어때요?"),
+//   오늘 화면(제목 한 줄 · 시간 · 코치 줄 · 첫 운동 큰 카드 · 작은 그림 칸 · 운동 시작 — 누르면 바로 시작),
 //   첫 운동 날 안내 셋(무게 숫자 · 세트 완료 · 쉬는 화면 — 한 번씩, 아무 곳이나 누르면 닫힘, 가리키는 것을 가리지 않음, 기기에 기억).
 //   360×640 · 390×844 둘 다 가로로 밀리지 않는다. 혼자 · PT 둘 다.
 import { begin, check, choosePt, focusPhase, ptGo, runUntil, skipPrep, skipWarm, freshStorage } from './lib.mjs';
@@ -74,13 +74,14 @@ export default async function ({ page, url, shot }) {
   }
   check(order.join(',') === 'goal,me,consent,weight,ready', '처음 설정 순서: ' + order.join(','));
 
-  // 2) 오늘 — 위에서 아래로 하는 순서: 제목 한 줄 → 첫 운동 큰 카드 → 작은 그림 칸 → 운동 시작
+  // 2) 오늘 — 위에서 아래로 하는 순서: 제목 한 줄(그 아래 "약 N분 · 혼자 · 바꾸기 ›") → 첫 운동 큰 카드 → 작은 그림 칸 → 운동 시작
   await page.waitForSelector('.start-cta');
   for (const size of [SMALL, BIG]) {
     await page.setViewportSize(size);
     await page.waitForTimeout(100);
     const title = (await page.locator('.today-title').textContent()).trim();
-    check(/^오늘은 \S.* · \d+개 · 약 \d+분$/.test(title), '오늘 제목: ' + title);
+    check(/^오늘은 \S.* · \d+개$/.test(title), '오늘 제목: ' + title);
+    check(/^약 \d+분 · 혼자$/.test((await page.locator('.today-plan-now').textContent()).trim()), '제목 아래 시간 · 코치 줄이 없습니다');
     const lifts = Number(title.match(/ · (\d+)개/)[1]);
     const card = page.locator('.first-card');
     check(await card.count() === 1, '첫 운동 카드가 없습니다');
@@ -106,35 +107,31 @@ export default async function ({ page, url, shot }) {
   await page.locator('dialog[open] .modal-close').click();
   await page.setViewportSize(SMALL);
 
-  // 3) 시작 창 — 질문 하나, 큰 버튼 셋. 별로예요면 아픈 데를 이어서 묻는다
-  await page.locator('.start-cta').click();
-  check((await page.locator('dialog[open] .modal-head h3').textContent()).trim() === '오늘 몸 어때요?', '시작 창 제목');
-  const faces = (await page.locator('dialog[open] .feel-pick b').allTextContents()).map((t) => t.trim());
-  check(faces.join(',') === '좋아요,보통,별로예요', '시작 창 버튼: ' + faces.join(','));
-  check((await page.locator('dialog[open] .start-more').textContent()).includes('시간 · 코치 바꾸기'), '시간 · 코치 바꾸기 링크가 없습니다');
-  check(await page.locator('dialog[open] .segmented').count() === 0, '시작 창에 예전 질문 넷이 남아 있습니다');
-  const pickBox = await page.locator('dialog[open] .feel-pick').first().boundingBox();
-  check(pickBox.height >= 64, '시작 창 버튼이 작습니다: ' + JSON.stringify(pickBox));
-  await noSideScroll(page, '시작 창');
+  // 3) 시작 전 — 제목 아래 "약 N분 · 혼자 · 바꾸기 ›"에서 몸 상태 · 아픈 데 · 시간 · 코치를 미리 고른다(운동 시작은 바로 시작).
+  //    별로예요를 고르면 바로 아래 아픈 데를 묻는다 — 있어요 → 통증 동의 → 점수
+  const planLine = page.locator('button.today-plan');
+  check(/^약 \d+분 · 혼자바꾸기 ›$/.test((await planLine.textContent()).trim()), '제목 아래 시간 · 코치 줄: ' + await planLine.textContent());
+  await planLine.waitFor();
+  const planHeight = await page.evaluate(() => document.querySelector('button.today-plan').getBoundingClientRect().height);
+  check(planHeight >= 40, '시간 · 코치 줄이 누르기에 작습니다: ' + planHeight);
+  await planLine.click();
+  check((await page.locator('dialog[open] .modal-head h3').textContent()).trim() === '오늘 조정', '시간 · 코치 줄이 오늘 조정을 안 엽니다');
+  const faces = (await page.locator('dialog[open] .segmented').first().locator('button').allTextContents()).map((t) => t.trim());
+  check(faces.join(',') === '좋아요,보통,별로예요', '몸 상태 버튼: ' + faces.join(','));
+  await noSideScroll(page, '오늘 조정');
   await shot('3-start-360');
-  await page.locator('dialog[open] .feel-pick[data-feel="low"]').click();
-  check((await page.locator('dialog[open] .modal-head h3').textContent()).trim() === '아픈 데가 있나요?', '별로예요 뒤에 아픈 데를 안 묻습니다');
-  check(await page.locator('dialog[open] .pain-no').count() === 1 && await page.locator('dialog[open] .pain-yes').count() === 1, '없어요 · 있어요가 없습니다');
-  await shot('3-start-low-360');
-  // 닫으면 시작하지 않고, 고른 몸 상태는 오늘 줄에 남는다
-  await page.locator('dialog[open] .modal-close').click();
-  check(await page.locator('.warm-skip, #solo-stage').count() === 0, '창을 닫았는데 운동이 시작됐습니다');
-  check((await page.locator('.today-adjust').textContent()).includes('별로예요'), '고른 몸 상태가 오늘 줄에 없습니다');
-  // 다시 시작 — 지금 몸 상태(별로예요)가 눌려 있다 → 있어요 → 통증 동의 → 통증 창의 "이대로 시작"
-  await page.locator('.start-cta').click();
-  check(await page.locator('dialog[open] .feel-pick[aria-pressed="true"]').getAttribute('data-feel') === 'low', '지금 몸 상태가 눌려 있지 않습니다');
-  await page.locator('dialog[open] .feel-pick[data-feel="low"]').click();
-  await page.locator('dialog[open] .pain-yes').click();
+  await page.locator('dialog[open] .segmented button', { hasText: '별로예요' }).click();
+  await page.locator('dialog[open] .segmented button', { hasText: '있어요' }).click();
   const agree = page.locator('dialog[open] .finish', { hasText: '통증 기록에 동의하기' });
   if (await agree.count()) await agree.click();
-  check(await page.locator('dialog[open] .pain-start').count() === 1, '통증 창에 "이대로 시작"이 없습니다');
-  await page.locator('dialog[open] .pain-start').click();
-  check(await page.locator('dialog[open]').count() === 0, '이대로 시작 뒤에 창이 남았습니다');
+  await shot('3-start-low-360');
+  // 닫으면 시작하지 않고, 고른 몸 상태는 오늘 줄에 남는다
+  for (let i = 0; i < 3 && await page.locator('dialog[open]').count(); i += 1) await page.locator('dialog[open] .modal-close').first().click();
+  check(await page.locator('.warm-skip, #solo-stage').count() === 0, '창을 닫았는데 운동이 시작됐습니다');
+  check((await page.locator('.today-adjust').textContent()).includes('별로예요'), '고른 몸 상태가 오늘 줄에 없습니다');
+  // 운동 시작 — 바로 시작(창 없이)
+  await page.locator('.start-cta').click();
+  check(await page.locator('dialog[open]').count() === 0, '운동 시작 뒤에 창이 떴습니다');
 
   // 4) 첫 운동 — 안내 셋이 하나씩
   await page.locator('.warm-skip').click();
@@ -188,7 +185,10 @@ export default async function ({ page, url, shot }) {
   await skipPrep(page);
   if (await runUntil(page, ['warm', 'count']) === 'warm') await skipWarm(page);
   await runUntil(page, 'count');
-  await expectTip(page, 'weight', '숫자를 누르면 바로 바꿀 수 있어요', '#focus .pt-weight-input');
+  const ptTip = await expectTip(page, 'weight', '숫자를 누르면 바로 바꿀 수 있어요', '#focus .pt-weight-input');
+  // PT 화면은 이름 바로 아래가 무게 칸이다 — 360에서 안내가 종목 이름을 덮지 않는다(위에 자리가 없으면 아래에)
+  const ptName = await page.locator('#focus .focus-name-text').boundingBox();
+  check(!overlap(ptTip.box, ptName), '첫날 안내가 종목 이름을 가립니다: ' + JSON.stringify({ tip: ptTip.box, name: ptName }));
   await shot('5-pt-tip-weight-360');
   await ptGo(page, '바로 시작');
   for (let i = 0; i < 40 && !(await page.locator('#focus .focus-go.focus-done').count()); i += 1) await page.clock.runFor(500);
