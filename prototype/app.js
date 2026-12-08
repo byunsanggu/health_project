@@ -22796,7 +22796,7 @@
       el('p', { class: 'tier-msg', text:
         tier.tier ? tier.message.replace(tier.tier.name + ' · ', '') : tier.message }),
       /*
-       * 무엇을 기준으로 나누는지는 **처음 몇 주만** 말한다. 실버까지 온
+       * 무엇을 기준으로 나누는지는 **처음 몇 주만** 말한다. 묘목(4주)까지 온
        * 사람은 이미 안다 — 매주 같은 설명이 붙으면 그 자리부터 안 읽는다.
        */
       !tier.tier || tier.tier.id === 'bronze'

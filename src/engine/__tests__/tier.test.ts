@@ -41,7 +41,7 @@ function weeksFrom(kept: readonly boolean[], openLast = true) {
 const all = (n: number, value = true) => Array.from({ length: n }, () => value);
 
 describe('등급 사다리', () => {
-  it('브론즈에서 다이아몬드까지 올라가기만 한다', () => {
+  it('새싹에서 숲까지 올라가기만 한다', () => {
     let last = -1;
     for (const tier of TIERS) {
       assert.ok(tier.weeks > last, tier.id);
@@ -51,7 +51,7 @@ describe('등급 사다리', () => {
     assert.equal(TIERS[TIERS.length - 1]?.id, 'diamond');
   });
 
-  it('일 년을 꾸준히 하면 다이아몬드다', () => {
+  it('일 년을 꾸준히 하면 숲다', () => {
     assert.equal(tierFor(52)?.id, 'diamond');
     assert.equal(tierFor(51)?.id, 'platinum');
   });
@@ -59,7 +59,7 @@ describe('등급 사다리', () => {
   it('한 주도 못 지켰으면 등급이 없다', () => {
     assert.equal(tierFor(0), null);
     assert.equal(tierBadge(0), '');
-    assert.equal(tierBadge(4), '실버');
+    assert.equal(tierBadge(4), '묘목');
   });
 });
 
@@ -79,7 +79,7 @@ describe('점수는 끝난 주에만 움직인다', () => {
 });
 
 describe('무게가 아니라 지킨 주로 나눈다', () => {
-  it('주 3회를 여덟 주 지킨 사람이 실버다 — 드는 무게는 보지 않는다', () => {
+  it('주 3회를 여덟 주 지킨 사람이 묘목다 — 드는 무게는 보지 않는다', () => {
     const state = buildTier({ weeks: weeksFrom(all(8), false) });
     assert.equal(state.tier?.id, 'silver');
     // 입력에 무게가 들어갈 자리가 아예 없다.
@@ -103,13 +103,13 @@ describe('강등', () => {
 
   it('반 년치가 한 번에 날아가지 않는다', () => {
     /*
-     * 플래티넘(26주)이 두 주 비었다고 골드(12주)가 되면 그 사람은
+     * 큰 나무(26주)가 두 주 비었다고 나무(12주)가 되면 그 사람은
      * 돌아오지 않는다. 깎는 것은 등급이 아니라 네 주다.
      */
     const state = buildTier({ weeks: weeksFrom([...all(26), false, false], false) });
     assert.equal(state.score, 22);
     assert.equal(state.tier?.id, 'gold');
-    assert.match(state.message, new RegExp(`${DEMOTE_WEEKS}주 지키면 플래티넘으로 돌아옵니다`));
+    assert.match(state.message, new RegExp(`${DEMOTE_WEEKS}주 지키면 큰 나무로 돌아옵니다`));
   });
 
   it('돌아가는 데 걸리는 주를 정확히 말한다', () => {
@@ -128,7 +128,7 @@ describe('강등', () => {
   it('조사가 어색하지 않다', () => {
     for (const kept of [[...all(26), false, false], [...all(13), false, false], [...all(5), false, false]]) {
       const message = buildTier({ weeks: weeksFrom(kept, false) }).message;
-      assert.doesNotMatch(message, /골드으로|실버으로|브론즈으로|다이아몬드으로/, message);
+      assert.doesNotMatch(message, /나무으로|묘목로|새싹로|숲로/, message);
     }
   });
 });
@@ -181,7 +181,7 @@ describe('말', () => {
   it('다음 등급까지 몇 주인지 말한다', () => {
     const state = buildTier({ weeks: weeksFrom(all(6), false) });
     assert.equal(state.weeksToNext, 6);
-    assert.match(state.message, /골드까지 6주/);
+    assert.match(state.message, /나무까지 6주/);
   });
 
   it('한 주 남았으면 "한 주"라고 말한다', () => {
@@ -205,7 +205,7 @@ describe('말', () => {
   it('처음 온 사람에게 혼내지 않는다', () => {
     const state = buildTier({ weeks: weeksFrom(all(3, false), false) });
     assert.equal(state.tier, null);
-    assert.match(state.message, /지키면 브론즈/);
+    assert.match(state.message, /지키면 새싹/);
   });
 
   it('두 주 연속 미달은 DEMOTE_AFTER와 같다', () => {
