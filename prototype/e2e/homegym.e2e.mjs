@@ -88,7 +88,8 @@ export default async function ({ page, url, shot }) {
   // 운동 횟수 · 목표 바꾸기 — 주 2회로
   const program = page.locator('.sheet', { has: page.locator('h3', { hasText: /^프로그램$/ }) });
   const before = await program.locator('.hint-line').first().textContent();
-  check(/과정 중 1주차/.test(before), '프로그램 줄: ' + before);
+  // "7주 과정(마지막 주는 가볍게) 중 1주차" — 수는 아래 주마다 칸과 같다
+  check(/\d주 과정\(마지막 주는 가볍게\) 중 1주차/.test(before), '프로그램 줄: ' + before);
   await program.getByRole('button', { name: '운동 횟수 · 목표 바꾸기' }).click();
   check(await page.locator('dialog .plan-basics-save').isDisabled(), '안 바꿨는데 다시 짜기가 눌립니다');
   await page.locator('dialog .segmented button', { hasText: /^2일$/ }).click();

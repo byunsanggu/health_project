@@ -120,7 +120,9 @@ export default async function ({ page, url, shot }) {
   check((await what(page)).startsWith(`2세트 / ${total}세트`), '2세트 준비가 아닙니다: ' + await what(page));
   check(((await saved(page)).todaySets || []).length === 0, '건너뛴 세트가 기록됐습니다');
   check((((await saved(page)).todayExtras || {}).sets || {})[Object.keys(((await saved(page)).todayExtras || {}).sets || {})[0]] === -1, '건너뛴 세트가 오늘 계획에서 안 빠졌습니다');
-  check(/건너뛰었습니다/.test(await page.locator('#pt-toast').textContent()), '건너뛰었다는 알림이 없습니다');
+  // 짧게 "1세트 건너뜀 · 되돌리기" — 이름 왼쪽 "‹ 이전"으로도 되살린다(ptback)
+  check((await page.locator('#pt-toast span').first().textContent()).trim() === '1세트 건너뜀', '건너뛰었다는 알림이 없습니다: ' + await page.locator('#pt-toast').textContent());
+  check(await page.locator('#focus .focus-prev').count() === 1, '건너뛴 뒤 "‹ 이전"이 없습니다');
   check(/이번 세트는/.test(await page.evaluate(() => window.__said.join(' '))), '건너뛰었다는 말을 하지 않았습니다');
   await shot('2-skipped-toast');
   await page.locator('#pt-toast .undo-btn', { hasText: '되돌리기' }).click();
@@ -205,7 +207,7 @@ export default async function ({ page, url, shot }) {
   check((await focusText(page, '.focus-pos')).includes('다음 운동') && await name(page) === lifts[2], `${lifts[2]}로 가는 휴식이 아닙니다: ` + await name(page));
   check(await page.locator('#focus .focus-go').textContent() === '다음 운동 시작', '다음 운동 › 뒤 채운 버튼: ' + await page.locator('#focus .focus-go').textContent());
   check(((await saved(page)).todaySets || []).length === loggedBefore, '건너뛴 세트가 기록됐습니다');
-  check(/남은 \d세트를 건너뛰었습니다/.test(await page.locator('#pt-toast').textContent()), '운동을 건너뛰었다는 알림이 없습니다');
+  check(/남은 \d세트 건너뜀$/.test((await page.locator('#pt-toast span').first().textContent()).trim()), '운동을 건너뛰었다는 알림이 없습니다: ' + await page.locator('#pt-toast').textContent());
   check(await page.locator('#pt-toast .undo-btn').count() === 1, '운동 건너뛰기에 되돌리기가 없습니다');
   check(/이 운동은/.test(await page.evaluate(() => window.__said.slice(-3).join(' '))), '운동을 건너뛰었다는 말이 없습니다');
   await shot('4-skip-lift');

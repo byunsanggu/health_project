@@ -122,6 +122,10 @@ export default async function ({ page, url, shot }) {
   check(await toggle.count() === 1 && /^바뀐 보조 종목 \d+개 보기 ›$/.test((await toggle.textContent()).trim()), '보조 종목 접기 줄: ' + await toggle.textContent().catch(() => '없음'));
   check(await card.locator('.news-accessory-list').count() === 0, '보조 종목 목록이 처음부터 펼쳐져 있습니다');
   await shotBoth(page, shot, '2-news', card);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await card.evaluate((node) => node.scrollIntoView({ block: 'start' }));
+  await shot('2-news-390-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
   await toggle.click();
   await page.locator('.block-news .news-accessory-list').waitFor();
   // "바뀐 보조 종목"에는 메인이 없다

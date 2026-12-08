@@ -99,6 +99,10 @@ export default async function ({ page, url, shot }) {
   await page.emulateMedia({ colorScheme: 'dark' });
   await shot('1a-catchup-accepted-390-dark');
   await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await noOverflow(page, '맞춘 뒤');
+  await shot('1a-catchup-accepted-360');
+  await page.setViewportSize({ width: 390, height: 844 });
   const targets = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).settings.weekTargets, KEY);
   check(targets && targets['2026-11-30'] === 3, '이번 주 약속이 저장되지 않았습니다: ' + JSON.stringify(targets));
   check((await page.locator('.today-day').textContent()).trim() === '오늘은 ' + names[0], '오늘 할 날: ' + await page.locator('.today-day').textContent());
