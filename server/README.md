@@ -453,6 +453,112 @@ Gmail을 발송 서버로 쓸 수는 있지만 권하지 않습니다. 하루 �
 도메인이 안 맞아 스팸함으로 잘 가고, 갑자기 늘면 **개인 계정이 정지될 수 있습니다.**
 같은 수고로 Resend 같은 곳을 붙이는 편이 안전합니다(월 몇천 통까지 무료).
 
+### ⑩ 주간 리그 (`schema.league.sql`)
+
+같은 단계 회원 **15명이 한 조**가 되어 한 주 점수로 겨룹니다. 꾸준히 나오게 하려는 경쟁입니다.
+
+| 지난주 조에서 | 다음 주 |
+|---|---|
+| 1~3위 | 금 · 은 · 동메달, **한 단계 오릅니다** |
+| 4~10위 | 그대로 |
+| 11~15위 | **한 단계 내려갑니다** — 다만 그 주 약속을 지켰거나, 가볍게 하는 주 · 아픈 주 · 처음 참여한 주면 그대로 |
+| 조가 5명보다 작을 때 | 1위만 오르고, 아무도 내려가지 않습니다 |
+
+0점인 사람은 1위여도 오르지 않고 메달도 없습니다(아무도 안 나온 조에서 메달이 나오지 않게). 단계는 아래부터
+**동네 대회 → 지역 대회 → 전국 대회 → 아마추어 리그 → 프로 리그 → 프로 챔피언십 → 월드 챔피언십 → 레전드**이고,
+무대마다 브론즈 · 실버 · 골드가 있어 모두 24단계입니다("전국 대회 · 골드"). 처음엔 동네 대회 · 브론즈에서 시작합니다.
+실제 대회 · 단체 이름(상표)은 쓰지 않습니다.
+
+**점수 — 무게가 아니라 노력과 꾸준함** (`src/engine/league.ts`, 폰이 계산합니다)
+
+| | 점수 | 한도 |
+|---|---|---|
+| 약속 | 약속한 운동 한 번에 400 ÷ 약속 횟수(주 3회면 133점) | 한 주 400점 — 약속보다 더 나와도 그대로 |
+| 세트 | 마친 세트 하나에 2점 | 하루 40점 |
+| 늘어난 세트 | 지난번 같은 운동 · 같은 번호 세트보다 나아진 세트 하나에 15점 | 한 주 60점 |
+
+한 주 만점은 740점입니다. 같은 점수면 그 점수에 먼저 닿은 사람이 앞입니다. 100kg을 드는 분과 오늘 시작한 분이 같은
+조에서 겨룰 수 있게 무게는 점수에 넣지 않았습니다.
+
+**1. 표 만들기**
+
+```
+Supabase → SQL Editor → New query
+  server/schema.league.sql 전체 복사 → Run
+```
+
+여러 번 돌려도 안전합니다.
+
+**2. 한 주 마감 걸기 — 매주 월요일 0시 5분(서울)**
+
+순위를 매기고 결과를 적고 다음 주 조를 짜는 일을 `league_rollover()` 함수 하나가 합니다. 이걸 예약해 두셔야 결과가
+나옵니다.
+
+```
+Supabase → Integrations → Cron → Create job
+  이름: league-rollover
+  일정: 5 15 * * 0          (일요일 15시 5분 UTC = 월요일 0시 5분 서울)
+  종류: SQL snippet
+  내용: select public.league_rollover();
+```
+
+Cron을 처음 여시면 pg_cron을 켜는 단추가 먼저 나옵니다. SQL Editor에서 한 줄로 거셔도 같습니다.
+
+```sql
+select cron.schedule('league-rollover', '5 15 * * 0', $$select public.league_rollover()$$);
+```
+
+pg_cron을 못 쓰시면 같은 Cron 화면에서 종류를 **HTTP request**로 골라 `POST {Project URL}/rest/v1/rpc/league_rollover`를
+부르게 하셔도 됩니다(머리글 `apikey`와 `Authorization: Bearer`에 service_role 열쇠, 본문 `{}`). 예약된 Edge Function에서
+같은 주소를 불러도 됩니다. 어느 쪽이든 **service_role 열쇠는 앱에 넣지 마세요.**
+
+- 인자 없이 부르면 **지난주**를 닫습니다. 두 번 불러도 한 번만 합니다.
+- 예약이 한 번 빠졌으면 그 주 월요일을 넣어 직접 부르시면 됩니다: `select public.league_rollover('2026-12-07');`
+- 회원이 부르는 함수가 아닙니다. 앱(anon · authenticated)은 이 함수를 부를 권한이 없습니다.
+- 한 주 동안 점수가 한 번도 안 오른 사람은 다음 주 조에 넣지 않습니다. 회원 자격과 단계는 남아 있고, 앱을 다시 열면
+  그 주 조에 들어갑니다 — 빈자리만 채우는 유령 조가 생기지 않게 하려는 것입니다.
+
+**3. 됐는지 보기**
+
+```sql
+select jobname, schedule from cron.job;                       -- 예약이 걸려 있는지
+select week_start, count(*) from public.league_results
+  group by 1 order by 1 desc;                                  -- 월요일 0시 5분 뒤에 지난주 줄이 생겼는지
+```
+
+앱에서는 기록 탭의 "주간 리그" 카드 → **주간 리그 참여하기**입니다. 로그인과 별명, 리그 동의가 필요합니다. 그만두는 곳은
+내 정보 → 코치 · 알림 → **리그 그만두기**이고, 그만두면 서버의 리그 줄을 전부 지웁니다.
+
+**보이는 것 / 안 보이는 것**
+
+| 같은 조 사람에게 보입니다 | 안 보입니다 |
+|---|---|
+| 별명 | 무게 · 종목 · 세트 · 체중 · 통증 |
+| 이번 주 점수 | 단계 · 메달 수(본인만) |
+| 약속을 지켰는지(✓) | 내려가지 않는 주인지(서버에만 있고 이유는 아예 안 옵니다) |
+
+폰이 올리는 것은 **주 · 점수 · 약속을 지켰는지 · 내려가지 않는 주인지** 넷뿐입니다. 이 스키마는 `records` 표를 쳐다보지
+않습니다 — 서버가 운동 기록을 뒤져 점수를 만들지 않습니다.
+
+**막아 둔 것** — 표는 내 줄만 읽습니다(RLS). 같은 조의 별명 · 점수는 `league_my_week` 함수만 대신 읽어 주고, 순위 ·
+별명 · 점수 · ✓ · 나인지 말고는 내주지 않습니다. 고칠 수 있는 것은 **이번 주 내 줄의 점수 · 약속 · 내려가지 않는 주**
+세 칸뿐이고(지난 주 줄은 못 고칩니다), 점수는 0~740만 받습니다. 단계 · 조 · 메달 · "점수에 닿은 때"는 함수만 바꿉니다.
+별명은 친구 별명과 같은 규칙입니다(운영자 사칭 · 전화번호 · 숫자만 · 낱자는 막습니다).
+
+**알림** — 리그 결과를 푸시로 보내지 않습니다. 결과는 월요일에 앱을 열면 기록 탭에 한 장으로 보입니다. 알림에 점수나
+순위를 싣지 않으려는 것입니다.
+
+**탈퇴** — 회원 탈퇴 함수(`functions/delete-account`)가 리그 줄을 먼저 지우게 바뀌었습니다. **이미 올리셨다면 한 번 더
+올려 주세요**(내용만 바꿔 Deploy). 안 올리셔도 계정을 지울 때 `on delete cascade`로 같이 지워집니다.
+
+**확인한 것** (`server/schema.league.test.sql`, 실제 PostgreSQL 16)
+
+판정 사례 25가지가 앱(엔진)과 같고(엔진 시험이 이 파일의 사례 표를 그대로 읽어 같이 돌립니다), 별명 규칙이 막히고, 같은
+점수는 먼저 닿은 사람이 앞이고, 남의 점수 · 지난 주 점수 · 내 단계 · 조 · 닿은 때는 못 고치고, 740점을 넘지 못하고, 리그 밖
+사람에게는 아무것도 안 보이고, 회원은 한 주 마감을 못 부르고, 마감이 조마다 메달 · 오름 · 그대로 · 내려감 · 약속 지킴 ·
+내려가지 않는 주 · 처음 참여한 주를 맞게 처리하고, 다음 주 조가 단계마다 15명 이하로 고르게 나뉘고, 그만두기와 계정 삭제가
+리그 줄을 다 지웁니다.
+
 ### 로그인이 도는 방식
 
 앱은 SDK 없이 주소만 씁니다.
@@ -765,7 +871,7 @@ Supabase → **Edge Functions** → **Deploy a new function** → **Via Editor**
 않았습니다"가 뜨고, **아무것도 지우지 않습니다**(이 기기 기록도 그대로).
 
 지우는 범위: 계정을 지우면 운동 기록·설정·친구·응원·주간 요약·헬스장 기구 확인·
-알림 예약이 전부 같이 지워집니다(표마다 `on delete cascade`). 헬스장 자체는
+알림 예약·주간 리그가 전부 같이 지워집니다(표마다 `on delete cascade`, 리그 줄은 함수가 먼저 한 번 더 지웁니다). 헬스장 자체는
 남습니다 — 다른 사람들이 쓰고 있고 내 정보가 없습니다. 앱은 성공한 뒤에만 이
 기기의 기록도 지웁니다.
 
@@ -777,6 +883,8 @@ Supabase → **Edge Functions** → **Deploy a new function** → **Via Editor**
 |---|---|
 | `server/schema.sql` | 표 두 개 + RLS 정책 + 올리기 함수 + 탈퇴 함수 |
 | `server/schema.gyms.sql` | 헬스장 공유 — 기구 확인 기록 + 뺀 종목 집계 |
+| `server/schema.league.sql` | 주간 리그 — 조 · 점수 · 결과 표 + 참여 · 그만두기 · 한 주 마감 함수 |
+| `src/engine/league.ts` | 주간 리그 점수 · 순위 · 판정 (서버의 판정과 같은 규칙) |
 | `src/engine/exclusions.ts` | 왜 빼는지를 묻고, 빠진 자리를 채우는 규칙 |
 | `src/engine/crowd.ts` | 집단 신호 — 몇 명부터, 몇 %부터 말할 것인가 |
 | `server/functions/gym-search/` | 헬스장 검색을 서버가 대신 물어보는 함수 |
@@ -812,10 +920,11 @@ initdb -D /tmp/pgcheck -A trust -U postgres
 pg_ctl -D /tmp/pgcheck -o "-k /tmp -p 5433" start
 psql -h /tmp -p 5433 -U postgres -f server/schema.stub.sql   # auth.uid() 흉내
 psql -h /tmp -p 5433 -U postgres -f server/schema.sql
-for f in gyms push friends; do psql -h /tmp -p 5433 -U postgres -f server/schema.$f.sql; done
+for f in gyms push friends league; do psql -h /tmp -p 5433 -U postgres -f server/schema.$f.sql; done
 psql -h /tmp -p 5433 -U postgres -f server/schema.roles.sql  # RLS 우회 안 하는 역할
 psql -h /tmp -p 5433 -U app_user -d postgres -f server/schema.test.sql
 psql -h /tmp -p 5433 -U app_user -d postgres -f server/schema.rest_alarm.test.sql  # 휴식 끝 알림
+psql -h /tmp -p 5433 -U app_user -d postgres -f server/schema.league.test.sql      # 주간 리그 — ✗가 없어야 합니다
 ```
 
 `postgres` 역할은 **BYPASSRLS**라서 그대로 시험하면 정책이 늘 통과합니다 — 그러면 아무것도

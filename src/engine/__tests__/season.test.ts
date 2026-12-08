@@ -8,6 +8,8 @@ import {
   type CareerInput, type CareerState, type SeasonBlock,
 } from '../season.ts';
 import { STAGE_MOTION_IDS, stageMotionFor } from '../motionsStage.ts';
+import { LEAGUE_DIVISIONS, LEAGUE_STAGES } from '../league.ts';
+import { TIERS } from '../tier.ts';
 import { clipFrame } from '../motionKit.ts';
 import { addDays } from '../volume.ts';
 import type { SessionLog } from '../types.ts';
@@ -196,6 +198,17 @@ describe('무대 — 목표마다', () => {
     }
     assert.equal(CAREER_LADDERS.physique[0], '동네 헬스장 데뷔');
     assert.equal(stageLabel('physique', 1, 1), '시 대회 Ⅱ');
+  });
+
+  it('주간 리그 이름도 지어낸 일반 이름 — 실제 대회 · 단체 이름(상표)은 쓰지 않는다', () => {
+    // 브론즈 · 실버 · 골드 같은 일반 말은 된다(주인 결정). 실제 단체 · 대회 이름과 "Mr. ○○"꼴은 안 된다
+    const trademarks = /ifbb|olympia|올림피아|npc|nabba|나바|wnbf|wbff|musclemania|머슬\s*마니아|머슬\s*매니아|arnold|아놀드|universe|유니버스|mr\.?\s|ms\.?\s|미스터|미즈|피트니스\s*스타|맥스\s*큐|max\s*q|classic|클래식/i;
+    const names = [...LEAGUE_STAGES, ...LEAGUE_DIVISIONS];
+    for (const name of names) assert.ok(!trademarks.test(name + ' '), name);
+    // 약속 등급(새싹 · 묘목 · 나무 · 큰 나무 · 숲)과 이름이 겹치지 않는다
+    const tiers = TIERS.map((tier) => tier.name);
+    for (const name of names) for (const tier of tiers) assert.ok(!name.includes(tier), `${name} ⊃ ${tier}`);
+    assert.equal(LEAGUE_STAGES.length * LEAGUE_DIVISIONS.length, 24);
   });
 
   it('판정 — 잘 지키면 오르고, 어중간하면 같은 무대, 절대 내려가지 않는다', () => {

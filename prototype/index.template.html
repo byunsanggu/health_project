@@ -3907,6 +3907,47 @@ button.stage-line { text-decoration: underline dotted var(--line); text-underlin
 .block-news .delta.alt-change { font-size: 11.5px; }
 .news-more { margin: 4px 0 0; font-size: 12px; }
 .refresh-actions { margin-top: 12px; }
+/* ── 주간 리그 — 기록 탭 카드 · 월요일 결과 · 운동 끝 한 줄 · 참여 창 ──────────── */
+.league-card .sheet-head .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+.league-card .sheet-body { gap: 8px; }
+.league-card p { margin: 0; }
+.league-stage { font-size: 17px; font-weight: 600; line-height: 1.3; }
+.league-rank { font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.league-rank .league-total { color: var(--muted); }
+.league-zone { font-size: 13px; color: var(--ink); }
+.league-table { list-style: none; margin: 4px 0 0; padding: 0; border-top: 1px solid var(--line-soft); }
+.league-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto 18px; align-items: center; gap: 8px; min-height: 34px; padding: 0 6px; border-bottom: 1px solid var(--line-soft); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.league-row.is-up { box-shadow: inset 3px 0 0 var(--zone-ok); }
+.league-row.is-down { box-shadow: inset 3px 0 0 var(--zone-low); color: var(--muted); }
+.league-row.is-me { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.league-pos { font-family: var(--mono); font-size: 12px; color: var(--muted); text-align: right; }
+.league-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.league-points { font-family: var(--mono); font-size: 12.5px; }
+.league-kept { color: var(--zone-ok); text-align: center; font-weight: 600; }
+.league-breakdown { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 4px; }
+.league-part { display: grid; gap: 2px; padding: 8px; border-radius: 9px; background: var(--surface-2); min-width: 0; }
+.league-part-name { font-size: 11.5px; color: var(--muted); }
+.league-part-points { font-size: 15px; font-variant-numeric: tabular-nums; }
+.league-part-note { font-size: 10.5px; color: var(--muted); line-height: 1.35; }
+.league-medals { font-size: 12.5px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.league-card.is-empty .sheet-body { gap: 10px; }
+.finish.league-join { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.league-result { border-color: var(--accent); }
+.league-result.is-down { border-color: var(--line); }
+.league-result p { margin: 0; }
+.league-result .sheet-body { gap: 6px; }
+.league-kicker { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.league-medal { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.league-medal.is-gold { background: #d4a72c; }
+.league-medal.is-silver { background: #a5adba; }
+.league-medal.is-bronze { background: #b87543; }
+.league-result-title { font-size: 15.5px; font-weight: 600; line-height: 1.4; }
+.league-result-ok { margin-top: 4px; }
+.done-card .league-done-line { margin: -6px 0 12px; font-size: 14px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.league-done-line.summary-league { margin: 0; padding: 9px 12px; border-radius: 10px; background: var(--accent-soft); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.league-join-sheet { display: grid; gap: 12px; }
+.league-join-sheet .asset-note { margin: 0; }
+.coach-settings .league-leave .hint-line { display: block; }
 </style>
 
 <div class="wrap">

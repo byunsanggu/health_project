@@ -45,7 +45,10 @@ grant select, insert, update, delete on public.rest_alarm to app_user, service_r
 grant usage on schema public, auth to service_role;
 grant execute on function auth.uid() to service_role;
 grant execute on function public.cancel_rest_alarm(uuid) to app_user;
-grant service_role to app_user;
+-- 이어받지는 않는다(with inherit false) — app_user는 set role로 잠깐 될 수만 있다. 이어받으면 service_role에 준 표 권한이
+-- 그대로 app_user(사람) 몫이 되어, 사람이 못 하게 막아 둔 것(리그 단계 고치기 · 한 주 마감 부르기)이 시험에서 뚫려 보인다.
+-- 실제 Supabase에서 사람(authenticated)은 service_role이 아니다.
+grant service_role to app_user with inherit false;
 
 -- 친구 쪽(schema.friends.sql).
 grant select, insert, update, delete on
@@ -62,3 +65,19 @@ grant execute on function
   public.delete_my_friend_data(),
   public.new_friend_code()
   to app_user;
+
+-- 주간 리그(schema.league.sql). 읽기 · 쓰기 권한은 스키마가 authenticated에 직접 준다(실제 Supabase와 같다) —
+-- app_user는 authenticated라 그대로 받는다. 시험 준비(남의 줄 · 지난 주 줄 넣기)와 한 주 마감(league_rollover)은
+-- service_role(관리자 · 예약 호출)로 한다 — 시험에서는 app_user가 잠깐 service_role이 된다(set role).
+-- schema.league.sql을 안 붙인 채로 돌려도 이 파일은 그대로 붙는다(리그 표가 있을 때만 준다).
+grant select, insert, delete on auth.users to service_role;
+do $$
+begin
+  if to_regclass('public.league_members') is not null then
+    grant select, insert, update, delete on
+      public.league_members, public.league_weeks, public.league_results to service_role;
+    grant execute on function public.league_rollover(date), public.league_current_week(),
+      public.league_outcome(integer, integer, integer, integer, boolean, boolean) to service_role;
+  end if;
+end
+$$;

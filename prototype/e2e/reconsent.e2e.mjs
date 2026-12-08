@@ -1,13 +1,18 @@
-// 동의 문구가 바뀐 뒤(2026-11-01 → 2026-11-28) 쓰던 사람이 앱을 열 때
+// 동의 문구가 바뀐 뒤(2026-11-01 → 2026-11-28 → 2026-12-08) 쓰던 사람이 앱을 열 때
 //   · 처음 설정으로 돌려보내지 않는다 — 오늘 화면 위에 바뀐 것만 한 번
 //   · 식단 기록에 동의한 적 없는 사람에게는 묻지 않는다(바뀐 것이 없다)
 //   · 거부해도 식단 기록 · 운동 기록이 그대로이고, 목표는 체중으로, 다시 묻지 않는다
 //   · 내 정보에서 다시 열어 동의하면 키 · 나이 · 활동량을 바로 적고 목표가 바뀐다
 //   · 처음 물을 때 바로 동의하는 길도
+//   · 바로 앞 판(2026-11-28) 사람에게는 아무것도 묻지 않는다 — 2026-12-08 판은 새 선택 항목(주간 리그) 하나라 동의했던 사람이 없다
 import { check, finishWizard, tab, freshStorage } from './lib.mjs';
 
 const KEY = 'volume-coach.proto.state';
 const OLD = '2026-11-01';
+// 지금 판(consent.ts CONSENT_VERSION) — 물었으면 이 판까지 물었다고 남는다
+const CURRENT = '2026-12-08';
+// 바로 앞 판 — 식단 기록 문구는 이 판 그대로다
+const PREVIOUS = '2026-11-28';
 
 // 새로고침이 앱의 서비스 워커 교체와 겹치면 브라우저가 net::ERR_ABORTED로 끊는다 — 한 번 더 연다(catalog와 같다).
 async function reloadSafely(page) {
@@ -84,7 +89,7 @@ export default async function ({ page, url, shot }) {
   check(!(await page.locator('dialog[open]').count()), '거부했는데 창이 남았습니다');
   let store = await saved(page);
   check(store.settings.consent.includes('dietLog'), '거부했더니 식단 기록 동의가 꺼졌습니다');
-  check(store.settings.consentRecord.version === '2026-11-28', '물은 판이 안 남았습니다: ' + store.settings.consentRecord.version);
+  check(store.settings.consentRecord.version === CURRENT, '물은 판이 안 남았습니다: ' + store.settings.consentRecord.version);
   check(store.settings.consentRecord.olderText && store.settings.consentRecord.olderText.dietLog === OLD, '예전 문구 표시: ' + JSON.stringify(store.settings.consentRecord));
   check((store.settings.foodLog || []).length === 1, '거부했더니 식단 기록이 사라졌습니다');
   check(!store.settings.bodyInfo, '거부했는데 키 · 나이 칸이 생겼습니다');
@@ -134,19 +139,42 @@ export default async function ({ page, url, shot }) {
   await shot('2-after-agree');
   await page.locator('dialog .body-later').click();
   store = await saved(page);
-  check(store.settings.consentRecord.version === '2026-11-28' && !store.settings.consentRecord.olderText, '바로 동의한 기록: ' + JSON.stringify(store.settings.consentRecord));
+  check(store.settings.consentRecord.version === CURRENT && !store.settings.consentRecord.olderText, '바로 동의한 기록: ' + JSON.stringify(store.settings.consentRecord));
   check(!store.settings.bodyInfo, '나중에를 눌렀는데 키 · 나이가 저장됐습니다');
 
   await setUp(page, url, { diet: true });
   await sheet.waitFor();
   await page.locator('dialog[open] .modal-close').click();
   // 닫힘 이벤트는 close() 뒤에 늦게 온다 — 기록이 바뀔 때까지 잠깐 기다린다
-  await page.waitForFunction((key) => {
+  await page.waitForFunction(({ key, current }) => {
     const record = JSON.parse(localStorage.getItem(key)).settings.consentRecord;
-    return record.version === '2026-11-28';
-  }, KEY, { timeout: 3000 }).catch(() => {});
+    return record.version === current;
+  }, { key: KEY, current: CURRENT }, { timeout: 3000 }).catch(() => {});
   store = await saved(page);
   check(store.settings.consentRecord.olderText && store.settings.consentRecord.olderText.dietLog === OLD, '× 로 닫은 뒤 기록: ' + JSON.stringify(store.settings.consentRecord));
   await reloadSafely(page);
   check(!(await page.locator('dialog[open] .reconsent-sheet').count()), '× 로 닫았는데 또 물었습니다');
+
+  // ── 바로 앞 판(2026-11-28)에서 식단 기록까지 동의한 사람 — 주간 리그 항목이 새로 생겼어도 묻지 않는다
+  await freshStorage(page, url);
+  await page.goto(url);
+  await finishWizard(page, { goal: 'cut', weight: 70 });
+  await tab(page, '식단');
+  await page.locator('.food-log').getByRole('button', { name: '동의하고 적기 시작' }).click();
+  await tab(page, '오늘');
+  await page.evaluate(({ key, previous }) => {
+    const store = JSON.parse(localStorage.getItem(key));
+    store.settings.consentRecord = { given: store.settings.consent.slice(), version: previous, at: '2026-12-01' };
+    localStorage.setItem(key, JSON.stringify(store));
+  }, { key: KEY, previous: PREVIOUS });
+  await reloadSafely(page);
+  await page.waitForTimeout(400);
+  check(await page.locator('.onboarding-head').count() === 0, '앞 판 동의인데 처음 설정으로 돌아갔습니다');
+  check(!(await page.locator('dialog[open]').count()), '새 선택 항목(주간 리그)만 생겼는데 무엇인가 물었습니다');
+  store = await saved(page);
+  check(store.settings.consentRecord.version === PREVIOUS, '묻지도 않고 동의 기록을 새 판으로 바꿨습니다: ' + store.settings.consentRecord.version);
+  check(!store.settings.consent.includes('league'), '주간 리그 동의가 저절로 켜졌습니다');
+  await tab(page, '내 정보');
+  check(await page.locator('.consent-older').count() === 0, '앞 판 사람에게 "예전 문구" 표시가 붙었습니다');
+  check(await page.locator('.body-info-card .body-input').count() === 2, '앞 판 사람의 키 · 나이 칸이 닫혔습니다(식단 문구는 그대로다)');
 }

@@ -11,8 +11,9 @@
  *   1. 들어온 토큰이 **누구 것인지** 서버에 물어본다. 요청 본문에 적힌
  *      id는 믿지 않는다 — 그걸 믿으면 남의 id를 적어 보내 남의 계정을
  *      지울 수 있다.
- *   2. 그 사람의 계정을 지운다. 운동 기록·설정·친구·헬스장 확인·알림
- *      예약은 전부 계정에 묶여 있어(on delete cascade) 같이 지워진다.
+ *   2. 주간 리그 줄(별명 · 점수 — 같은 조 사람에게 보이던 것)을 먼저 지운다.
+ *   3. 그 사람의 계정을 지운다. 운동 기록·설정·친구·헬스장 확인·알림
+ *      예약·주간 리그는 전부 계정에 묶여 있어(on delete cascade) 같이 지워진다.
  *      헬스장 자체는 남는다 — 다른 사람들이 쓰고 있고 내 정보가 없다.
  *
  * 개인정보보호법 제36조(삭제 요구)와 앱 마켓 정책이 요구하는 것이다.
@@ -51,7 +52,20 @@ Deno.serve(async (req: Request) => {
   // 익명 키(anon)로 부르면 사람이 아니라서 id가 없다.
   if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return json({ failure: 'signedOut' }, 401);
 
-  // 2. 계정을 지운다. 묶인 기록은 데이터베이스가 같이 지운다.
+  /*
+   * 2. 주간 리그 줄을 먼저 지운다. 리그 표는 같은 조 사람에게 별명 · 점수가 보이는 표라, 계정 삭제를 기다리지 않고
+   *    여기서 따로 지운다(회원 줄을 지우면 주 · 결과 줄이 같이 지워진다). 계정을 지울 때 on delete cascade로도
+   *    지워지므로, 리그 표를 아직 안 만든 서버(404)나 잠깐의 실패는 탈퇴를 막지 않는다.
+   */
+  const league = await fetch(`${url}/rest/v1/league_members?user_id=eq.${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${admin}`, apikey: admin },
+  }).catch(() => null);
+  if (league && !league.ok && league.status !== 404) {
+    console.error('delete-account league', league.status, await league.text().catch(() => ''));
+  }
+
+  // 3. 계정을 지운다. 묶인 기록은 데이터베이스가 같이 지운다.
   const gone = await fetch(`${url}/auth/v1/admin/users/${id}`, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${admin}`, apikey: admin },

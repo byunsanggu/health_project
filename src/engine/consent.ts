@@ -22,7 +22,8 @@ export type ConsentId =
   | 'painData'
   | 'dietLog'
   | 'location'
-  | 'marketing';
+  | 'marketing'
+  | 'league';
 
 export interface ConsentItem {
   id: ConsentId;
@@ -44,6 +45,15 @@ export interface ConsentItem {
   ifDeclined: string;
   /** 근거 조항 (제품 화면에는 안 보여도 되지만 검토에 필요하다) */
   basis: string;
+  /**
+   * 누구에게 보이는가 — 다른 사람에게 보이는 항목만 적는다(주간 리그). 없으면 아무에게도 보이지 않는다.
+   */
+  sharedWith?: string;
+  /**
+   * 처음 설정 화면에서는 묻지 않고, 쓰려는 순간에만 묻는다. "전체 동의하기"에도 넣지 않는다 — 모르는 사람에게
+   * 보이는 것에 처음 설정에서 한 번에 동의하게 두지 않는다.
+   */
+  askAtUse?: boolean;
 }
 
 /**
@@ -53,8 +63,11 @@ export interface ConsentItem {
  * 2026-11-28: 식단 기록 동의에 키 · 출생 연도 · 평소 활동량(적는 경우에만)과 "식단 목표 칼로리 계산"을
  * 더했다(주인 결정). 바뀐 것이 선택 항목뿐이라 기존 사용자에게는 그 항목만 한 번 다시 묻고, 거부해도
  * 예전 문구의 동의는 그대로 살아 있다 — 식단 기록은 남고 목표는 예전처럼 체중으로 어림한다.
+ *
+ * 2026-12-08: 선택 항목 "주간 리그"를 새로 만들었다(주인 결정). 새 항목이라 동의했던 사람이 없으므로 기존 사용자에게
+ * 다시 묻지 않는다(reconsentPlan 'none') — 리그에 참여하려는 순간에 지금 문구로 묻는다.
  */
-export const CONSENT_VERSION = '2026-11-28';
+export const CONSENT_VERSION = '2026-12-08';
 
 /**
  * 판마다 바뀐 것. 다시 물을 때 "무엇이 새로 생겼는지"를 이 글 그대로 보여 준다.
@@ -79,6 +92,14 @@ export const CONSENT_CHANGES: readonly ConsentChange[] = [
     lines: [
       '더해진 수집 항목: 키, 출생 연도, 평소 활동량 — 직접 적는 경우에만 받습니다.',
       '더해진 이용 목적: 식단 목표 칼로리 계산 — 이미 받은 체중 · 성별과 함께 씁니다.',
+    ],
+  },
+  {
+    version: '2026-12-08',
+    items: ['league'],
+    title: '주간 리그 동의 항목이 새로 생겼습니다',
+    lines: [
+      '새 선택 항목: 주간 리그 — 참여하려는 분께만 그때 여쭙니다. 지금 쓰시는 기능은 그대로입니다.',
     ],
   },
 ];
@@ -181,6 +202,32 @@ export const CONSENT_ITEMS: readonly ConsentItem[] = [
     retention: '동의 철회 시까지',
     ifDeclined: '안내를 받지 않습니다. 휴식 타이머 같은 기능 알림은 그대로 옵니다.',
     basis: '정보통신망법 제50조',
+  },
+  {
+    /*
+     * 주간 리그(league.ts) — 같은 조 사람(최대 15명)에게 별명 · 주간 점수 · 약속을 지켰는지 표시가 보인다. 남에게 보이는
+     * 유일한 항목이라 "누구에게 보이는가"(sharedWith)를 따로 적고, 처음 설정에서는 묻지 않는다(askAtUse).
+     *
+     * 주간 점수는 운동 기록으로 이 폰에서 계산한 숫자 하나다. 운동 기록(종목 · 무게 · 횟수) · 통증 · 체중은 보내지 않는다.
+     * "내려가지 않는 주" 표시는 서버에만 두고 누구에게도 보이지 않는다 — 그 이유(가볍게 하는 주 · 아픈 주 · 처음 참여한 주)는
+     * 보내지 않는다. 그만두면(또는 탈퇴하면) 리그 기록을 서버에서 지운다.
+     */
+    id: 'league',
+    label: '주간 리그 참여 동의',
+    required: false,
+    sensitive: false,
+    items: [
+      '별명',
+      '주간 점수(운동 기록으로 이 폰에서 계산한 숫자 하나 — 운동 기록 자체는 보내지 않습니다)',
+      '이번 주 약속을 지켰는지 표시',
+      '내려가지 않는 주인지 표시(이유는 보내지 않고, 다른 사람에게 보이지 않습니다)',
+    ],
+    purpose: '같은 조 참가자끼리 주간 점수로 순위를 매기고 다음 주 단계(오르기 · 그대로 · 내려가기)를 정하는 데',
+    sharedWith: '같은 조의 참가자(최대 15명)에게 별명 · 주간 점수 · 약속을 지켰는지 표시만 보입니다.',
+    retention: '리그를 그만두거나 탈퇴할 때까지. 그만두면 리그 기록을 지웁니다.',
+    ifDeclined: '주간 리그에만 참여할 수 없습니다. 나머지 기능은 그대로 쓸 수 있습니다.',
+    basis: '개인정보보호법 제15조 · 제17조(같은 조 참가자에게 보이는 것)',
+    askAtUse: true,
   },
 ];
 
@@ -363,7 +410,7 @@ export function needsReconsent(record: ConsentRecord | null | undefined): boolea
   return reconsentPlan(record).kind !== 'none';
 }
 
-export type GatedFeature = 'painGate' | 'dietLog' | 'nearbyGyms' | 'autoSwitchGym' | 'marketing';
+export type GatedFeature = 'painGate' | 'dietLog' | 'nearbyGyms' | 'autoSwitchGym' | 'marketing' | 'league';
 
 export interface FeatureGate {
   feature: GatedFeature;
@@ -378,6 +425,7 @@ const GATES: readonly FeatureGate[] = [
   { feature: 'nearbyGyms', label: '근처 헬스장 찾기', needs: 'location' },
   { feature: 'autoSwitchGym', label: '도착한 헬스장으로 자동 바꾸기', needs: 'location' },
   { feature: 'marketing', label: '새 기능·이벤트 안내', needs: 'marketing' },
+  { feature: 'league', label: '주간 리그', needs: 'league' },
 ];
 
 export function allows(given: readonly ConsentId[], feature: GatedFeature): boolean {

@@ -1,0 +1,323 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+
+import {
+  LEAGUE_DIVISIONS, LEAGUE_MAX_POINTS, LEAGUE_STAGES, LEAGUE_STEP_COUNT, LEAGUE_TOP_STEP, LEAGUE_START_STEP,
+  addLeagueMedal, beatsLastSet, clampLeagueStep, estimateLeagueRank, leagueDaysLeftLine, leagueDoneLine, leagueLabel,
+  leagueOutcome, leaguePointsBreakdown, leagueRankLine, leagueResultLines, leagueStepOf, leagueStepParts, leagueWeekPoints,
+  leagueZoneLine, rankLeagueGroup,
+  type LeagueHeld, type LeagueMedal, type LeagueWeekInput,
+} from '../league.ts';
+import type { SessionLog, SetLog } from '../types.ts';
+
+/* ── 기록 만들기 ── */
+
+const set = (exerciseId: string, weightKg: number, reps: number, extra: Partial<SetLog> = {}): SetLog =>
+  ({ exerciseId, weightKg, reps, rir: 2, ...extra });
+const sets = (count: number, exerciseId = 'barbell-bench-press', weightKg = 60, reps = 8): SetLog[] =>
+  Array.from({ length: count }, () => set(exerciseId, weightKg, reps));
+const day = (date: string, list: SetLog[], extra: Partial<SessionLog> = {}): SessionLog =>
+  ({ id: date, date, updatedAt: date, sets: list, ...extra }) as SessionLog;
+
+// 2026-12-07(월) ~ 2026-12-13(일)
+const MONDAY = '2026-12-07';
+const SUNDAY = '2026-12-13';
+const points = (sessions: SessionLog[], extra: Partial<LeagueWeekInput> = {}) =>
+  leagueWeekPoints({ sessions, weekStart: MONDAY, target: 3, today: SUNDAY, ...extra });
+
+describe('리그 사다리', () => {
+  it('무대 여덟 × 칸 셋 = 24걸음, 동네 대회 · 브론즈에서 레전드 · 골드까지', () => {
+    assert.deepEqual([...LEAGUE_STAGES], ['동네 대회', '지역 대회', '전국 대회', '아마추어 리그', '프로 리그', '프로 챔피언십', '월드 챔피언십', '레전드']);
+    assert.deepEqual([...LEAGUE_DIVISIONS], ['브론즈', '실버', '골드']);
+    assert.equal(LEAGUE_STEP_COUNT, 24);
+    assert.equal(LEAGUE_TOP_STEP, 23);
+    assert.equal(leagueLabel(LEAGUE_START_STEP), '동네 대회 · 브론즈');
+    assert.equal(leagueLabel(LEAGUE_TOP_STEP), '레전드 · 골드');
+    assert.equal(leagueLabel(8), '전국 대회 · 골드');
+    assert.equal(leagueLabel(8, ' '), '전국 대회 골드');
+  });
+
+  it('한 걸음은 한 칸 — 무대 · 칸을 오가도 같은 걸음, 범위 밖은 끝에 붙는다', () => {
+    for (let step = 0; step < LEAGUE_STEP_COUNT; step += 1) {
+      const { stage, division } = leagueStepParts(step);
+      assert.equal(leagueStepOf(stage, division), step);
+    }
+    assert.deepEqual(leagueStepParts(7), { stage: 2, division: 1 });
+    assert.equal(clampLeagueStep(-3), 0);
+    assert.equal(clampLeagueStep(99), 23);
+    assert.equal(clampLeagueStep(Number.NaN), 0);
+  });
+});
+
+describe('한 주 점수 — 약속', () => {
+  it('운동 한 번에 400 / 약속 횟수, 약속을 넘은 날은 0점', () => {
+    const week = [day('2026-12-07', sets(1)), day('2026-12-09', sets(1)), day('2026-12-11', sets(1)), day('2026-12-12', sets(1))];
+    assert.equal(points(week.slice(0, 1)).promise.points, 133);
+    assert.equal(points(week.slice(0, 2)).promise.points, 267);
+    assert.equal(points(week.slice(0, 3)).promise.points, 400);
+    const extra = points(week);
+    assert.equal(extra.promise.points, 400, '약속보다 더 해도 약속 점수는 그대로');
+    assert.equal(extra.promise.workouts, 4);
+    assert.equal(extra.promise.credited, 3);
+    assert.equal(extra.promiseKept, true);
+  });
+
+  it('주 3회든 주 5회든 약속을 다 지키면 같은 400점', () => {
+    const five = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11'].map((date) => day(date, sets(1)));
+    assert.equal(points(five, { target: 5 }).promise.points, 400);
+    assert.equal(points(five.slice(0, 3), { target: 5 }).promise.points, 240);
+    assert.equal(points(five.slice(0, 3), { target: 5 }).promiseKept, false);
+  });
+
+  it('서킷만 한 날도 약속을 지킨 날이다(세트 점수는 없다)', () => {
+    const circuit = day('2026-12-08', [], { circuit: [{ id: 'c1' }] });
+    const result = points([day('2026-12-07', sets(1)), circuit]);
+    assert.equal(result.promise.workouts, 2);
+    assert.equal(result.promise.points, 267);
+    assert.equal(result.sets.count, 1);
+  });
+
+  it('하루 두 번 운동 — 두 번째가 프로그램 다음 날이면 두 번으로 센다, 보충 운동이면 한 번', () => {
+    const twice = day('2026-12-07', [...sets(2), ...sets(2).map((item) => ({ ...item, part: 2 as const }))], {
+      parts: [{ part: 1, kind: 'strength' }, { part: 2, kind: 'strength' }],
+    });
+    assert.equal(points([twice]).promise.workouts, 2);
+    assert.equal(points([twice]).promise.points, 267);
+    const extra = { ...twice, parts: [{ part: 1 as const, kind: 'strength' as const }, { part: 2 as const, kind: 'strength' as const, extra: true }] };
+    assert.equal(points([extra]).promise.workouts, 1);
+  });
+
+  it('밀린 주를 맞춘 약속(weekTargets) · 덜어내는 주 · 시작한 주는 그 주의 약속 횟수로 나눈다', () => {
+    const two = [day('2026-12-07', sets(1)), day('2026-12-09', sets(1))];
+    const fitted = points(two, { target: 4, weekTargets: { [MONDAY]: 2 } });
+    assert.equal(fitted.promise.target, 2);
+    assert.equal(fitted.promise.points, 400);
+    assert.equal(fitted.promiseKept, true);
+    // 덜어내는 주 — 주 4회면 2회가 약속
+    const deload = points(two, { target: 4, deloadWeeks: [MONDAY] });
+    assert.equal(deload.promise.target, 2);
+    assert.equal(deload.promise.points, 400);
+    // 목요일에 시작 — 주 3회 × 4/7 ≈ 2회
+    const late = points([day('2026-12-10', sets(1)), day('2026-12-11', sets(1))], { startDate: '2026-12-10' });
+    assert.equal(late.promise.target, 2);
+    assert.equal(late.promise.points, 400);
+  });
+});
+
+describe('한 주 점수 — 세트 · 늘어난 세트', () => {
+  it('마친 본세트 하나에 2점, 하루 40점까지 — 워밍업 · 0회는 안 센다', () => {
+    const list = [...sets(25), set('barbell-bench-press', 20, 10, { warmup: true }), set('barbell-bench-press', 60, 0)];
+    const result = points([day('2026-12-07', list), day('2026-12-08', sets(5))]);
+    assert.equal(result.sets.count, 30);
+    assert.equal(result.sets.points, 40 + 10);
+  });
+
+  it('같은 날짜 기록이 둘이면(오늘 것을 붙였을 때) 한 번만 센다', () => {
+    const result = points([day('2026-12-07', sets(3)), day('2026-12-07', sets(5))]);
+    assert.equal(result.sets.count, 5);
+    assert.equal(result.promise.workouts, 1);
+  });
+
+  it('지난번 같은 번호 세트보다 나아진 세트 하나에 15점, 한 주 60점까지', () => {
+    const last = day('2026-12-03', [set('barbell-bench-press', 60, 8), set('barbell-bench-press', 60, 8), set('barbell-bench-press', 60, 6)]);
+    const today = day('2026-12-07', [
+      set('barbell-bench-press', 60, 9), // 같은 무게로 더
+      set('barbell-bench-press', 62.5, 8), // 1회 최대가 오름
+      set('barbell-bench-press', 60, 6), // 같음
+      set('barbell-bench-press', 60, 10), // 지난번 4세트가 없다 — 견주지 않는다
+    ]);
+    const result = points([last, today]);
+    assert.equal(result.progress.count, 2);
+    assert.equal(result.progress.points, 30);
+    // 매번 오르면 — 네 세트(60점)에서 멈춘다
+    const many = [last, today, day('2026-12-09', sets(4, 'barbell-bench-press', 65, 8)), day('2026-12-11', sets(4, 'barbell-bench-press', 70, 8))];
+    assert.equal(points(many).progress.points, 60);
+  });
+
+  it('같은 무게로 더 했으면 남은 힘이 줄었어도 나아진 것, 무게를 내리고 횟수가 그대로면 아니다', () => {
+    assert.equal(beatsLastSet(set('squat', 100, 6, { rir: 0 }), set('squat', 100, 5, { rir: 3 })), true);
+    assert.equal(beatsLastSet(set('squat', 95, 5), set('squat', 100, 5)), false);
+    assert.equal(beatsLastSet(set('squat', 100, 5), set('squat', 100, 5)), false);
+    assert.equal(beatsLastSet(set('squat', 100, 5), null), false);
+    // 맨몸 — 같은 무게(0)로 더 한 것만
+    assert.equal(beatsLastSet(set('push-up', 0, 15), set('push-up', 0, 12)), true);
+    assert.equal(beatsLastSet(set('push-up', 0, 12), set('push-up', 0, 12)), false);
+    // 버티기 — 같은 무게로 더 버틴 것만(초를 1회 최대로 바꾸지 않는다)
+    assert.equal(beatsLastSet(set('plank', 0, 50), set('plank', 0, 45)), true);
+    assert.equal(beatsLastSet(set('plank', 10, 30), set('plank', 0, 45)), false);
+  });
+
+  it('머신은 같은 헬스장 기록끼리만 견준다(운동 화면의 "지난번"과 같은 범위)', () => {
+    const elsewhere = day('2026-12-03', [set('leg-press', 100, 10)], { gymId: 'gym-b' });
+    const here = day('2026-12-07', [set('leg-press', 140, 10)], { gymId: 'gym-a' });
+    assert.equal(points([elsewhere, here]).progress.count, 0, '다른 헬스장 기계 숫자는 견주지 않는다');
+    const before = day('2026-12-01', [set('leg-press', 120, 10)], { gymId: 'gym-a' });
+    assert.equal(points([before, elsewhere, here]).progress.count, 1);
+  });
+
+  it('모든 칸에 상한 — 매일 해도 740점을 넘지 않고, 만점은 740점이다', () => {
+    const everyday = Array.from({ length: 7 }, (_, i) => day(`2026-12-${String(7 + i).padStart(2, '0')}`, sets(30, 'barbell-bench-press', 60 + i * 2.5, 8)));
+    const result = points([day('2026-12-01', sets(30, 'barbell-bench-press', 50, 8)), ...everyday]);
+    assert.equal(LEAGUE_MAX_POINTS, 740);
+    assert.equal(result.promise.points, 400);
+    assert.equal(result.sets.points, 280);
+    assert.equal(result.progress.points, 60);
+    assert.equal(result.total, 740);
+    assert.ok(result.total <= result.max);
+  });
+
+  it('다른 주 기록은 안 센다 · 내역 세 줄(약속 · 세트 · 늘어난 세트)', () => {
+    const result = points([day('2026-12-06', sets(10)), day('2026-12-14', sets(10)), day('2026-12-08', sets(4))]);
+    assert.equal(result.sets.count, 4);
+    assert.equal(result.total, 133 + 8);
+    const parts = leaguePointsBreakdown(result);
+    assert.deepEqual(parts.map((part) => part.label), ['약속', '세트', '늘어난 세트']);
+    assert.deepEqual(parts.map((part) => part.points), [133, 8, 0]);
+    assert.equal(parts.reduce((sum, part) => sum + part.max, 0), LEAGUE_MAX_POINTS);
+  });
+});
+
+describe('조 순위', () => {
+  it('점수 높은 순, 같으면 먼저 닿은 사람, 안 올린 사람은 같은 점수에서 맨 뒤, 그다음 id', () => {
+    const ranked = rankLeagueGroup([
+      { id: 'c', points: 120, updatedAt: '2026-12-08T10:00:00Z' },
+      { id: 'a', points: 120, updatedAt: '2026-12-08T09:00:00Z' },
+      { id: 'd', points: 300, updatedAt: '2026-12-09T09:00:00Z' },
+      { id: 'b', points: 0, updatedAt: null },
+      { id: 'e', points: 0 },
+      { id: 'f', points: 0, updatedAt: '2026-12-08T00:00:00Z' },
+    ]);
+    assert.deepEqual(ranked.map((row) => `${row.rank}${row.id}`), ['1d', '2a', '3c', '4f', '5b', '6e']);
+  });
+
+  it('방금 오른 내 점수의 자리 — 같은 점수인 사람은 먼저 닿았으니 앞', () => {
+    assert.equal(estimateLeagueRank(200, [300, 200, 150, 100]), 3);
+    assert.equal(estimateLeagueRank(400, [300, 200]), 1);
+    assert.equal(estimateLeagueRank(0, []), 1);
+  });
+});
+
+/* ── 판정 — 서버와 같은 사례 표 ── */
+
+interface OutcomeCase {
+  rank: number; size: number; step: number; points: number; kept: boolean; prot: boolean;
+  stepAfter: number; medal: LeagueMedal | null; held: LeagueHeld | null;
+}
+
+/** server/schema.league.test.sql의 사례 표(-- cases:begin ~ -- cases:end)를 그대로 읽는다 — 서버 판정과 같은 표다. */
+function sqlCases(): OutcomeCase[] {
+  const text = readFileSync(new URL('../../../server/schema.league.test.sql', import.meta.url), 'utf8');
+  const block = text.split('-- cases:begin')[1]?.split('-- cases:end')[0] ?? '';
+  const literal = (value: string) => (value.startsWith('null') ? null : value.replace(/^'|'$/g, ''));
+  return block.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('(')).map((line) => {
+    const cells = line.replace(/^\(|\),?$/g, '').split(',').map((cell) => cell.trim());
+    assert.equal(cells.length, 9, '사례 한 줄은 아홉 칸: ' + line);
+    return {
+      rank: Number(cells[0]), size: Number(cells[1]), step: Number(cells[2]), points: Number(cells[3]),
+      kept: cells[4] === 'true', prot: cells[5] === 'true', stepAfter: Number(cells[6]),
+      medal: literal(cells[7]!) as LeagueMedal | null, held: literal(cells[8]!) as LeagueHeld | null,
+    };
+  });
+}
+
+describe('한 주 판정', () => {
+  it('서버(league_outcome)의 사례 표와 하나도 다르지 않다', () => {
+    const cases = sqlCases();
+    assert.ok(cases.length >= 20, '사례 표를 못 읽었다: ' + cases.length);
+    for (const item of cases) {
+      const got = leagueOutcome({ rank: item.rank, groupSize: item.size, step: item.step, points: item.points, promiseKept: item.kept, protectedWeek: item.prot });
+      assert.deepEqual(
+        { stepAfter: got.stepAfter, medal: got.medal, held: got.held },
+        { stepAfter: item.stepAfter, medal: item.medal, held: item.held },
+        `${item.rank}위/${item.size}명 단계 ${item.step}`,
+      );
+    }
+    // 사례 표가 모든 갈래를 지난다
+    const helds = new Set(cases.map((item) => item.held));
+    for (const held of ['kept', 'protected', 'bottom', 'top', 'noPoints', null]) assert.ok(helds.has(held as LeagueHeld | null), '사례 표에 없는 갈래: ' + held);
+  });
+
+  it('1~3위는 금 · 은 · 동메달과 한 칸 위, 4~10위는 그대로, 11~15위는 한 칸 아래', () => {
+    const at = (rank: number, extra: Partial<Parameters<typeof leagueOutcome>[0]> = {}) =>
+      leagueOutcome({ rank, groupSize: 15, step: 7, points: 100, promiseKept: false, protectedWeek: false, ...extra });
+    assert.deepEqual(at(1), { move: 'up', stepAfter: 8, medal: 'gold', held: null });
+    assert.deepEqual(at(2), { move: 'up', stepAfter: 8, medal: 'silver', held: null });
+    assert.deepEqual(at(3), { move: 'up', stepAfter: 8, medal: 'bronze', held: null });
+    for (const rank of [4, 7, 10]) assert.deepEqual(at(rank), { move: 'stay', stepAfter: 7, medal: null, held: null });
+    for (const rank of [11, 13, 15]) assert.deepEqual(at(rank), { move: 'down', stepAfter: 6, medal: null, held: null });
+  });
+
+  it('내려갈 자리여도 약속을 지켰거나 · 내려가지 않는 주거나 · 맨 아래면 그대로', () => {
+    const base = { rank: 14, groupSize: 15, step: 5, points: 40, promiseKept: false, protectedWeek: false };
+    assert.equal(leagueOutcome({ ...base, promiseKept: true }).held, 'kept');
+    assert.equal(leagueOutcome({ ...base, protectedWeek: true }).held, 'protected');
+    assert.equal(leagueOutcome({ ...base, step: 0 }).held, 'bottom');
+    assert.equal(leagueOutcome({ ...base, step: 0 }).stepAfter, 0);
+  });
+
+  it('맨 위에서는 메달만 · 0점이면 1위여도 메달도 오르기도 없다', () => {
+    assert.deepEqual(leagueOutcome({ rank: 1, groupSize: 15, step: 23, points: 500, promiseKept: true, protectedWeek: false }),
+      { move: 'stay', stepAfter: 23, medal: 'gold', held: 'top' });
+    assert.deepEqual(leagueOutcome({ rank: 1, groupSize: 15, step: 3, points: 0, promiseKept: false, protectedWeek: false }),
+      { move: 'stay', stepAfter: 3, medal: null, held: 'noPoints' });
+  });
+
+  it('작은 조 — 다섯 명부터 3위까지 오르고, 그보다 작으면 1위만, 아무도 안 내려간다', () => {
+    const at = (rank: number, groupSize: number) => leagueOutcome({ rank, groupSize, step: 4, points: 10, promiseKept: false, protectedWeek: false });
+    assert.equal(at(3, 5).move, 'up');
+    assert.equal(at(5, 5).move, 'stay');
+    assert.equal(at(1, 4).move, 'up');
+    assert.equal(at(2, 4).move, 'stay');
+    assert.equal(at(2, 4).medal, null);
+    assert.equal(at(4, 4).move, 'stay');
+    assert.equal(at(11, 11).move, 'down');
+  });
+
+  it('메달은 사람마다 쌓인다', () => {
+    let medals = { gold: 0, silver: 0, bronze: 0 };
+    medals = addLeagueMedal(medals, 'gold');
+    medals = addLeagueMedal(medals, 'gold');
+    medals = addLeagueMedal(medals, 'bronze');
+    medals = addLeagueMedal(medals, null);
+    assert.deepEqual(medals, { gold: 2, silver: 0, bronze: 1 });
+  });
+});
+
+describe('리그 화면 문장', () => {
+  it('내 순위 · 내 자리의 한 줄', () => {
+    assert.equal(leagueRankLine(4, 15), '15명 중 4위');
+    assert.equal(leagueZoneLine(2, 15), '3위까지 올라갑니다');
+    assert.equal(leagueZoneLine(6, 15), '3위까지 올라갑니다');
+    assert.equal(leagueZoneLine(12, 15), '11위부터 내려갑니다 · 약속을 지키면 그대로');
+    assert.equal(leagueZoneLine(2, 4), '1위만 올라갑니다 · 내려가는 사람은 없습니다');
+    // 내려가는 자리여도 이미 안전하면 그렇게 말한다
+    assert.equal(leagueZoneLine(12, 15, { kept: true }), '11위부터 내려갑니다 · 약속을 지켜서 이번 주는 그대로');
+    assert.equal(leagueZoneLine(12, 15, { protectedWeek: true }), '11위부터 내려갑니다 · 이번 주는 내려가지 않는 주입니다');
+    assert.equal(leagueZoneLine(2, 15, { protectedWeek: true }), '3위까지 올라갑니다');
+  });
+
+  it('이번 주 남은 날 — 일요일은 마지막 날', () => {
+    assert.equal(leagueDaysLeftLine('2026-12-10'), '이번 주 끝까지 3일');
+    assert.equal(leagueDaysLeftLine('2026-12-07'), '이번 주 끝까지 6일');
+    assert.equal(leagueDaysLeftLine('2026-12-13'), '오늘이 이번 주 마지막 날입니다');
+  });
+
+  it('운동 끝 한 줄 — "리그 +38점 · 15명 중 4위"', () => {
+    assert.equal(leagueDoneLine(38, 300, 4, 15), '리그 +38점 · 15명 중 4위');
+    assert.equal(leagueDoneLine(0, 300, 4, 15), '리그 15명 중 4위 · 이번 주 300점');
+    assert.equal(leagueDoneLine(20, 20, null, null), '리그 +20점');
+  });
+
+  it('월요일 결과 — 오름 · 그대로 · 약속을 지켜 그대로 · 내려감', () => {
+    const base = { weekStart: '2026-11-30', rank: 2, groupSize: 15, held: null };
+    assert.equal(leagueResultLines({ ...base, stepBefore: 6, stepAfter: 7, medal: 'silver' }).title, '지난주 2위 · 은메달 · 전국 대회 실버로 올라갑니다');
+    assert.equal(leagueResultLines({ ...base, rank: 6, stepBefore: 7, stepAfter: 7, medal: null }).title, '지난주 6위 · 그대로 전국 대회 · 실버입니다');
+    assert.equal(leagueResultLines({ ...base, rank: 13, stepBefore: 7, stepAfter: 7, medal: null, held: 'kept' }).title, '지난주 13위 · 약속을 지켜서 그대로 전국 대회 · 실버입니다');
+    assert.match(leagueResultLines({ ...base, rank: 12, stepBefore: 7, stepAfter: 7, medal: null, held: 'protected' }).title, /내려가지 않는 주라 그대로 전국 대회 · 실버입니다$/);
+    const down = leagueResultLines({ ...base, rank: 14, stepBefore: 7, stepAfter: 6, medal: null });
+    assert.equal(down.title, '지난주 14위 · 한 단계 내려갑니다');
+    assert.equal(down.sub, '전국 대회 · 브론즈에서 다시 합니다 — 약속을 지키면 내려가지 않습니다.');
+    assert.equal(leagueResultLines({ ...base, rank: 1, stepBefore: 23, stepAfter: 23, medal: 'gold', held: 'top' }).title, '지난주 1위 · 금메달 · 레전드 · 골드를 지켰습니다');
+  });
+});

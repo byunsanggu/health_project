@@ -719,6 +719,43 @@ var Remote = (function () {
     return rpc('mark_cheers_seen', {});
   }
 
+  /* ── 주간 리그 (server/schema.league.sql) ─────────────
+
+     같은 조 사람에게 보이는 것은 별명 · 이번 주 점수 · 약속을 지켰는지뿐이다. 점수는 폰이 계산해서
+     올린다 — 올라가는 것은 주 · 점수 · 약속을 지켰는지 · 내려가지 않는 주인지 넷뿐이고, 운동 기록은 가지 않는다. */
+
+  /** 참여(또는 이번 주 조에 다시 들기) — { ok, nickname, step, week } · 실패면 { ok: false, reason } */
+  function leagueJoin(nickname) {
+    if (!signedIn()) return Promise.resolve({ ok: false, reason: 'signedOut' });
+    return rpc('league_join', { name: nickname });
+  }
+
+  /** 그만두기 — 서버의 내 리그 줄(회원 · 주 · 결과)을 전부 지운다 */
+  function leagueLeave() {
+    if (!signedIn()) return Promise.resolve(null);
+    return rpc('league_leave', {});
+  }
+
+  /** 이번 주 점수 올리기 — 넷뿐이다 */
+  function leaguePutWeek(weekStart, points, kept, protectedWeek) {
+    if (!signedIn()) return Promise.resolve(false);
+    return rpc('league_put_week', {
+      week: weekStart, week_points: points, kept: Boolean(kept), is_protected: Boolean(protectedWeek),
+    });
+  }
+
+  /** 내 조 표 — [{ rank, nickname, points, promise_kept, is_me }] */
+  function leagueMyWeek(weekStart) {
+    if (!signedIn()) return Promise.resolve([]);
+    return rpc('league_my_week', { week: weekStart }).then(function (rows) { return rows || []; });
+  }
+
+  /** 내 리그 — { joined, nickname, step, gold, silver, bronze, joinedAt, week, placed, lastResult } */
+  function leagueMe() {
+    if (!signedIn()) return Promise.resolve(null);
+    return rpc('league_me', {});
+  }
+
   /**
    * 다시 부를 시각과 할 말을 올린다.
    *
@@ -812,6 +849,9 @@ var Remote = (function () {
     }).then(function () {
       // 친구·응원·주간 요약도. 남겨 두면 친구 목록에 유령이 남는다.
       return rpc('delete_my_friend_data', {}).catch(function () { return null; });
+    }).then(function () {
+      // 주간 리그도. 남겨 두면 같은 조 사람 화면에 별명 · 점수가 남는다.
+      return rpc('league_leave', {}).catch(function () { return null; });
     });
   }
 
@@ -881,6 +921,11 @@ var Remote = (function () {
     myFriends: myFriends,
     myCheers: myCheers,
     markCheersSeen: markCheersSeen,
+    leagueJoin: leagueJoin,
+    leagueLeave: leagueLeave,
+    leaguePutWeek: leaguePutWeek,
+    leagueMyWeek: leagueMyWeek,
+    leagueMe: leagueMe,
     queueNudge: queueNudge,
     cancelNudge: cancelNudge,
     freshen: freshen,

@@ -23,7 +23,7 @@ export default async function ({ page, url, shot }) {
   let store = await saved(page);
   check(!store.settings.bodyInfo, '안 적었는데 키 · 나이가 저장됐습니다');
   check(!(store.settings.consent || []).includes('dietLog'), '안 적었는데 식단 기록 동의가 켜졌습니다');
-  check(store.settings.consentRecord.version === '2026-11-28', '동의 판: ' + store.settings.consentRecord.version);
+  check(store.settings.consentRecord.version === '2026-12-08', '동의 판: ' + store.settings.consentRecord.version);
 
   // ── 2. 적는 사람 — 링크 → 식단 기록 동의 한 줄 → 칸 셋
   await freshStorage(page, url);

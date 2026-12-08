@@ -149,12 +149,12 @@ describe('2026-11-28 판 — 식단 목표에 키 · 출생 연도 · 활동량'
   const WITH_DIET: ConsentId[] = [...REQUIRED, 'dietLog'];
 
   it('판을 올렸고, 무엇이 바뀌었는지 적혀 있다', () => {
-    assert.equal(CONSENT_VERSION, '2026-11-28');
-    const last = CONSENT_CHANGES[CONSENT_CHANGES.length - 1]!;
-    assert.equal(last.version, CONSENT_VERSION, '판을 올렸으면 바뀐 것을 CONSENT_CHANGES에 적는다');
-    assert.deepEqual(last.items, ['dietLog']);
-    assert.ok(last.lines.some((line) => line.includes('키') && line.includes('출생 연도') && line.includes('활동량')));
-    assert.ok(last.lines.some((line) => line.includes('식단 목표 칼로리 계산')));
+    // 2026-12-08 판(주간 리그)이 뒤에 왔다 — 이 판의 바뀐 것은 그대로 남아 있어야 한다
+    const change = CONSENT_CHANGES.find((item) => item.version === '2026-11-28')!;
+    assert.ok(change, '2026-11-28 판의 바뀐 것이 지워졌다');
+    assert.deepEqual(change.items, ['dietLog']);
+    assert.ok(change.lines.some((line) => line.includes('키') && line.includes('출생 연도') && line.includes('활동량')));
+    assert.ok(change.lines.some((line) => line.includes('식단 목표 칼로리 계산')));
   });
 
   it('식단 기록 동의(선택 · 민감정보)에 들어 있다 — 필수 동의에 묶지 않는다', () => {
@@ -259,5 +259,65 @@ describe('2026-11-28 판 — 식단 목표에 키 · 출생 연도 · 활동량'
     assert.equal(lines.length, CONSENT_ITEMS.length + 1);
     const diet = lines.find((line) => line.includes('식단 기록'))!;
     assert.match(diet, /2026-11-01 판 문구/);
+  });
+});
+
+describe('2026-12-08 판 — 주간 리그(새 선택 항목)', () => {
+  const PREVIOUS = '2026-11-28';
+  const previous = (given: ConsentId[]): ConsentRecord => ({ given, version: PREVIOUS, at: '2026-12-01' });
+  const WITH_DIET: ConsentId[] = [...REQUIRED, 'dietLog'];
+
+  it('판을 올렸고, 바뀐 것은 새 항목 하나다', () => {
+    assert.equal(CONSENT_VERSION, '2026-12-08');
+    const last = CONSENT_CHANGES[CONSENT_CHANGES.length - 1]!;
+    assert.equal(last.version, CONSENT_VERSION, '판을 올렸으면 바뀐 것을 CONSENT_CHANGES에 적는다');
+    assert.deepEqual(last.items, ['league']);
+  });
+
+  it('무엇이 · 누구에게 보이고 · 그만두면 어떻게 되는지 말한다', () => {
+    const league = consentItem('league')!;
+    assert.equal(league.required, false, '선택이다 — 안 해도 앱은 그대로');
+    assert.equal(league.askAtUse, true, '처음 설정에서는 묻지 않는다');
+    const items = league.items.join(' ');
+    assert.match(items, /별명/);
+    assert.match(items, /주간 점수/);
+    assert.match(items, /약속을 지켰는지/);
+    assert.match(items, /운동 기록 자체는 보내지 않습니다/);
+    assert.match(league.sharedWith ?? '', /같은 조의 참가자/);
+    assert.match(league.sharedWith ?? '', /별명 · 주간 점수 · 약속을 지켰는지 표시만/);
+    assert.match(league.retention, /그만두면 리그 기록을 지웁니다/);
+    assert.match(league.ifDeclined, /나머지 기능은 그대로/);
+    // 남에게 보이는 항목은 이것 하나다
+    assert.deepEqual(CONSENT_ITEMS.filter((item) => item.sharedWith).map((item) => item.id), ['league']);
+  });
+
+  it('지난 판 사용자에게는 아무것도 다시 묻지 않는다 — 새 항목은 동의했던 사람이 없다', () => {
+    assert.equal(reconsentPlan(previous(WITH_DIET)).kind, 'none');
+    assert.equal(reconsentPlan(previous(REQUIRED)).kind, 'none');
+    assert.equal(needsReconsent(previous(WITH_DIET)), false);
+    assert.equal(pendingUpdates(previous(WITH_DIET)).kind, 'none');
+    // 식단 기록 문구는 지난 판 그대로 지금 문구다 — 키 · 나이 · 활동량은 계속 받는다
+    assert.equal(agreedToCurrent(previous(WITH_DIET), 'dietLog'), true);
+  });
+
+  it('더 오래된 판(2026-11-01)에서 식단에 동의한 사람에게는 식단 바뀐 것만 묻는다', () => {
+    const plan = reconsentPlan({ given: WITH_DIET, version: '2026-11-01', at: '2026-11-05' });
+    assert.equal(plan.kind, 'gentle');
+    assert.deepEqual(plan.items.map((item) => item.id), ['dietLog']);
+    assert.deepEqual(plan.changes.map((change) => change.version), ['2026-11-28'], '리그 항목 소식을 식단 창에 섞지 않는다');
+  });
+
+  it('참여하려는 순간에 지금 문구로 받는다 — 예전 판 기록이어도 다른 항목은 그대로', () => {
+    const joined = agreeToCurrent(previous(WITH_DIET), 'league', WITH_DIET, '2026-12-08');
+    assert.ok(joined.given.includes('league'));
+    assert.equal(joined.version, CONSENT_VERSION);
+    assert.equal(joined.olderText, undefined);
+    assert.equal(agreedToCurrent(joined, 'league'), true);
+    assert.equal(agreedToCurrent(joined, 'dietLog'), true);
+    assert.equal(allows(joined.given, 'league'), true);
+    assert.equal(allows(WITH_DIET, 'league'), false);
+    const { record, stopsService } = withdrawConsent(joined, 'league', '2026-12-09');
+    assert.equal(stopsService, false);
+    assert.equal(allows(record.given, 'league'), false);
   });
 });

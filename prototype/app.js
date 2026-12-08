@@ -514,6 +514,8 @@
         todayExtras: state.todayExtras,
         friendName: state.friendName,
         friendCode: state.friendCode,
+        // 주간 리그 — 서버에서 받아 둔 것(참여 · 별명 · 단계 · 메달 · 조 표 · 지난 결과). 이 폰에만
+        league: state.league,
         voiceRate: state.voiceRate,
         ptRateByExercise: state.ptRateByExercise,
         restGuide: state.restGuide,
@@ -539,6 +541,8 @@
     scheduleNudgeSoon();
     // 친구에게 보이는 주간 요약도. 안에서 안 바뀌었으면 그냥 넘어간다.
     pushMyWeek();
+    // 주간 리그 점수도(참여했을 때만 · 8초 미뤄서). 안 바뀌었으면 안에서 그냥 넘어간다.
+    leagueSyncSoon();
     // 기록과 설정을 서버로. 올릴 것이 없으면 안에서 그냥 돌아간다.
     syncSoon();
     // 하는 중인 것(휴식 · 세던 개수 · PT 자리 · 적던 유산소)은 따로 가벼운 칸에(saveLive)
@@ -846,6 +850,7 @@
       state.todayExtras = settings.todayExtras || null;
       state.friendName = settings.friendName || null;
       state.friendCode = settings.friendCode || null;
+      state.league = cleanLeagueState(settings.league);
       // 예전 기기 음성 시절 값(0.9 등)은 가장 가까운 칸으로
       state.voiceRate = nearestRate(settings.voiceRate || 1);
       state.ptRateByExercise = settings.ptRateByExercise || {};
@@ -1432,6 +1437,11 @@
     friendCode: null,
     friends: [],
     cheersIn: [],
+    /*
+     * 주간 리그(엔진 league.ts · server/schema.league.sql) — 참여했는가 · 별명 · 단계 · 메달 · 내 조 표 · 지난 결과.
+     * 서버가 원본이고 이 폰은 받아 둔 것만(이 폰에만 — SHARED_SETTINGS에 넣지 않는다). 참여 안 했으면 null
+     */
+    league: null,
     autoCountedFor: null,
     voiceRate: 1,
     /* 종목마다 PT 빠르기(말 · 세는 박자) — 없으면 voiceRate */
@@ -4447,10 +4457,13 @@
         el('span', { text: ' ' + better.text }),
       ]));
     }
-    // 시즌 — 내 선수가 포즈를 잡고, 오늘 운동으로 오른 점수와 다음 걸음까지 한 줄(기록 탭과 같은 카드)
-    var seasonLine = summary.setsCompleted > 0 ? seasonFeedback() : null;
-    var player = summary.setsCompleted > 0 ? seasonCard({ finish: seasonLine || '' }) : null;
-    if (player) body.push(player);
+    // 시즌 — 내 선수가 포즈를 잡고, 오늘 운동으로 오른 점수와 다음 걸음까지 한 줄(기록 탭과 같은 카드).
+    // 주간 리그에 참여했으면 시즌 대신 리그 한 줄("리그 +38점 · 15명 중 4위")
+    var leagueLine = summary.setsCompleted > 0 ? leagueDoneText() : null;
+    var seasonLine = summary.setsCompleted > 0 && !leagueJoined() ? seasonFeedback() : null;
+    var player = summary.setsCompleted > 0 && !leagueJoined() ? seasonCard({ finish: seasonLine || '' }) : null;
+    if (leagueLine) body.push(el('p', { class: 'league-done-line summary-league', text: leagueLine }));
+    else if (player) body.push(player);
     else if (seasonLine) body.push(el('p', { class: 'season-feedback', text: seasonLine }));
     // 다음 도전 — 다음 운동에서 실제로 오르는 것이 있을 때만
     var teaser = summary.setsCompleted > 0 ? nextChallengeText() : '';
@@ -11507,6 +11520,17 @@
             el('span', { class: 'count-tempo', text: '꺼짐' }),
           ]));
     }
+    // 주간 리그 — 그만두는 곳(참여는 기록 탭의 리그 카드에서)
+    if (leagueJoined()) {
+      body.appendChild(el('div', { class: 'list-label', text: '주간 리그' }));
+      body.appendChild(el('button', { type: 'button', class: 'nudge-row league-leave', onclick: openLeagueLeave }, [
+        el('span', {}, [
+          el('b', { text: '리그 그만두기' }),
+          el('span', { class: 'hint-line', text: state.league.nickname + ' · ' + E.leagueLabel(state.league.step) + ' — 그만두면 리그 기록을 지웁니다.' }),
+        ]),
+        el('span', { class: 'count-tempo', text: '참여 중' }),
+      ]));
+    }
     return el('div', { class: 'sheet coach-settings' }, [
       el('div', { class: 'sheet-head' }, [el('h3', { text: '코치 · 알림' })]),
       body,
@@ -16451,6 +16475,8 @@
     var offer = !parts && LIVE && state.todaySets.length > 0 ? { plan: { open: true } } : null;
     var partsLine = parts ? dayPartsLine() : null;
     var cardioMinutes = cardioPart ? state.cardioToday.reduce(function (sum, entry) { return sum + (entry.minutes || 0); }, 0) : 0;
+    // 주간 리그에 참여했으면 한 줄 — "리그 +38점 · 15명 중 4위"(운동 전에는 오늘 화면에 리그 카드를 두지 않는다)
+    var leagueLine = leagueDoneText();
     screen.appendChild(el('div', { class: 'sheet done-card' }, [
       el('div', { class: 'sheet-body' }, [
         el('h2', { class: 'done-title', text: five ? '오늘도 나왔습니다.' : '오늘 운동을 마쳤습니다.' }),
@@ -16459,6 +16485,7 @@
         // 5분만 하고 끝낸 날 — 실패가 아니라 짧게 한 날
         five ? el('p', { class: 'done-five', text: E.fiveMinuteDoneLine('short', state.todaySets.filter(function (set) { return !set.warmup && set.reps > 0; }).length) }) : null,
         next ? el('p', { class: 'done-next', text: next }) : null,
+        leagueLine ? el('p', { class: 'league-done-line', text: leagueLine }) : null,
         // 다음 도전 — 실제로 오르는 것이 있을 때만
         teaser ? el('p', { class: 'challenge-line done-challenge', text: teaser }) : null,
         // 한 시간 — 오늘을 닫은 시각에서 멈춘다(나중에 봐도 같은 분)
@@ -18017,6 +18044,7 @@
     var next = nextWorkoutLine();
     // 서킷만 한 날 · 하루 두 번까지 — 근력 날 끝 카드와 같은 조건(시트를 열 때 고를 것을 계산한다)
     var offer = !parts && LIVE && state.todaySets.length === 0 && secondOffer().plan.open;
+    var leagueLine = leagueDoneText();
     screen.appendChild(el('div', { class: 'sheet done-card circuit-done-card' }, [
       el('div', { class: 'sheet-body' }, [
         el('h2', { class: 'done-title', text: '오늘 운동을 마쳤습니다.' }),
@@ -18028,6 +18056,7 @@
           el('b', { text: E.circuitResultText(last) }),
         ]),
         next ? el('p', { class: 'done-next', text: next }) : null,
+        leagueLine ? el('p', { class: 'league-done-line', text: leagueLine }) : null,
         offer ? el('div', { class: 'done-second' }, [
           el('button', { type: 'button', class: 'link-btn second-open', text: '오늘 한 번 더 운동하기', onclick: openSecondWorkout }),
         ]) : null,
@@ -19827,9 +19856,12 @@
     // 블록마다 한 줄 — 근력 파트(동작마다 세트) · 본 운동 결과 · 두 번째 블록
     if (result.strength || result.extra || result.finisher || result.closer || result.length) body.push(circuitBlockList(result));
     if (today) {
-      var seasonLine = seasonFeedback();
-      var player = seasonCard({ finish: seasonLine || '' });
-      if (player) body.push(player);
+      // 주간 리그에 참여했으면 시즌 대신 리그 한 줄
+      var leagueLine = leagueDoneText();
+      var seasonLine = leagueJoined() ? null : seasonFeedback();
+      var player = leagueJoined() ? null : seasonCard({ finish: seasonLine || '' });
+      if (leagueLine) body.push(el('p', { class: 'league-done-line summary-league', text: leagueLine }));
+      else if (player) body.push(player);
       else if (seasonLine) body.push(el('p', { class: 'season-feedback', text: seasonLine }));
       var teaser = circuitNextTeaser();
       if (teaser) body.push(el('p', { class: 'challenge-line summary-challenge circuit-teaser', text: teaser }));
@@ -21902,6 +21934,8 @@
 
   function ceremonyDue() {
     if (ceremony || !seasonOn() || !state.season || !state.season.pending) return false;
+    // 주간 리그에 참여한 사람은 시즌 카드를 안 본다 — 대회 당일 화면도 띄우지 않는다
+    if (leagueJoined()) return false;
     if (state.tab !== 'today' || modal.open || state.authOpen) return false;
     // 운동 중이면 끝날 때까지 기다린다
     return !(state.started && !state.sessionClosed);
@@ -22393,28 +22427,10 @@
       var body = [];
       body.push(el('p', { class: 'asset-note', text:
         '친구에게 보일 닉네임입니다. 본명은 쓰지 마세요 — 모르는 사람에게도 이대로 보입니다.' }));
-      if (draft.notice) {
-        body.push(el('div', { class: 'notice' }, [el('div', { text: draft.notice })]));
-      }
-      var input = el('input', {
-        type: 'text', class: 'text-input', maxlength: String(E.NICKNAME_MAX),
-        value: draft.name, placeholder: '예: 새벽리프터',
-        oninput: function (event) { draft.name = event.target.value; },
-      });
-      body.push(input);
-
-      body.push(el('div', { class: 'nick-suggest' }, [el('span', {
-        class: 'asset-note', text: '생각나는 게 없으면',
-      })].concat(E.suggestNicknames(draft.seed).map(function (name) {
-        return el('button', {
-          type: 'button', class: 'chip', text: name,
-          onclick: function () {
-            draft.name = name;
-            draft.notice = null;
-            draw();
-          },
-        });
-      }))));
+      // 입력칸 · 후보 셋 — 주간 리그 별명과 같은 칸(nicknamePicker)
+      var picker = nicknamePicker(draft, draw);
+      picker.nodes.forEach(function (node) { if (node) body.push(node); });
+      var input = picker.input;
 
       body.push(el('button', {
         type: 'button', class: 'finish', text: '정하기',
@@ -22581,6 +22597,487 @@
       el('span', { text: names }),
       el('span', { class: 'count-tempo', text: '확인' }),
     ]);
+  }
+
+  /* ── 주간 리그 ──────────────────────────────────── */
+
+  /*
+   * 같은 단계 15명이 한 조, 한 주 점수로 순위를 매기고 다음 주 단계를 정한다(엔진 league.ts · server/schema.league.sql).
+   * 점수는 이 폰에서 계산하고, 서버로는 주 · 점수 · 약속을 지켰는지 · 내려가지 않는 주인지 넷만 올린다 — 운동 기록 · 통증 ·
+   * 체중은 가지 않는다. 같은 조 사람에게 보이는 것은 별명 · 점수 · 약속(✓)뿐이다. 코치는 리그 이야기를 하지 않는다(말 없음).
+   *
+   * 서버가 없거나 로그인 안 했으면 참여하는 법만 말한다 — 가짜 상대를 띄우지 않는다. 참여한 사람은 기록 탭의 시즌 카드
+   * 대신 리그 카드를 본다(비슷한 사다리 둘을 같이 두지 않는다). 시즌은 참여 안 한 사람 · 서버 없는 사람의 것이다.
+   */
+
+  /** 저장된 리그 상태를 지금 모양으로 — 이상한 값은 버린다. 참여 안 했으면 null */
+  function cleanLeagueState(raw) {
+    if (!raw || typeof raw !== 'object' || !raw.joined) return null;
+    var medals = raw.medals && typeof raw.medals === 'object' ? raw.medals : {};
+    var group = raw.group && typeof raw.group === 'object' && typeof raw.group.week === 'string' && Array.isArray(raw.group.rows) ? raw.group : null;
+    var result = raw.result && typeof raw.result === 'object' && typeof raw.result.weekStart === 'string' ? raw.result : null;
+    return {
+      joined: true,
+      nickname: typeof raw.nickname === 'string' ? raw.nickname : '',
+      step: E.clampLeagueStep(Number(raw.step) || 0),
+      medals: { gold: Math.max(0, medals.gold | 0), silver: Math.max(0, medals.silver | 0), bronze: Math.max(0, medals.bronze | 0) },
+      joinedAt: typeof raw.joinedAt === 'string' ? raw.joinedAt : null,
+      group: group ? { week: group.week, rows: group.rows } : null,
+      result: result,
+      resultSeen: typeof raw.resultSeen === 'string' ? raw.resultSeen : null,
+      sentKey: typeof raw.sentKey === 'string' ? raw.sentKey : null,
+    };
+  }
+
+  /** 서버의 지난 결과 → 엔진 모양(LeagueResult) */
+  function leagueResultFrom(raw) {
+    if (!raw || typeof raw !== 'object' || typeof raw.week !== 'string') return null;
+    return {
+      weekStart: raw.week,
+      stepBefore: E.clampLeagueStep(Number(raw.stepBefore) || 0),
+      stepAfter: E.clampLeagueStep(Number(raw.stepAfter) || 0),
+      rank: Math.max(1, Number(raw.rank) || 1),
+      groupSize: Math.max(1, Number(raw.groupSize) || 1),
+      medal: raw.medal === 'gold' || raw.medal === 'silver' || raw.medal === 'bronze' ? raw.medal : null,
+      held: typeof raw.held === 'string' ? raw.held : null,
+    };
+  }
+
+  function leagueConsented() {
+    return (state.consent || []).indexOf('league') >= 0;
+  }
+
+  /** 서버에 닿을 수 있는가 — 리그는 로그인이 있어야 한다 */
+  function leagueOnline() {
+    return typeof Remote !== 'undefined' && Remote.configured() && Remote.signedIn();
+  }
+
+  /** 참여 중인가 */
+  function leagueJoined() {
+    return Boolean(state.league && state.league.joined) && leagueConsented() && leagueOnline();
+  }
+
+  /** 이번 주 기록 — 약속 · 시즌과 같은 기록. 오늘 것은 하루 기록 그대로(헬스장 · 서킷 근력 세트 · 하루 두 번까지) */
+  function leagueSessions(withToday) {
+    var sessions = state.history.slice();
+    if (withToday) {
+      var day = todayDayLog();
+      var worked = day.sets.some(function (set) { return !set.warmup && set.reps > 0; });
+      if (worked || day.circuit.length > 0) sessions = sessions.concat([day]);
+    }
+    return sessions;
+  }
+
+  /** 이번 주 점수(엔진 leagueWeekPoints) — 약속 · 세트 · 늘어난 세트. 이 폰에서만 계산한다 */
+  function leaguePoints(withToday) {
+    return E.leagueWeekPoints({
+      sessions: leagueSessions(withToday),
+      weekStart: state.monday,
+      target: trainingDays().length,
+      today: state.todayDate,
+      // 약속 카드와 같은 셈 — 덜어내는 주는 절반, 시작한 주는 남은 날만큼, 밀린 주를 맞춘 주는 그 횟수
+      deloadWeeks: state.plan && state.plan.phase === 'deload' ? [state.monday] : [],
+      startDate: state.startedOn || undefined,
+      weekTargets: state.weekTargets,
+      exercises: index,
+    });
+  }
+
+  /**
+   * 내려가지 않는 주인가 — 가볍게 하는 주 · 통증을 5점 넘게 적은 주(등급 · 시즌과 같은 기준) · 리그에 처음 참여한 주.
+   * 서버에는 참/거짓 하나만 간다 — 어느 이유인지는 보내지 않는다.
+   */
+  function leagueProtected() {
+    if (state.plan && state.plan.phase === 'deload') return true;
+    var sunday = E.addDays(state.monday, 6);
+    if (seasonPainDates().some(function (date) { return date >= state.monday && date <= sunday; })) return true;
+    var joined = state.league && state.league.joinedAt ? isoOf(new Date(state.league.joinedAt)) : null;
+    return Boolean(joined && joined >= state.monday);
+  }
+
+  var leagueTimer = null;
+
+  /** 점수 올리기 — persist마다 불리지만 8초 미뤄 한 번만(syncSoon과 같은 이유: 세트마다 서버를 부르지 않는다) */
+  function leagueSyncSoon() {
+    if (leagueTimer || !leagueJoined()) return;
+    leagueTimer = setTimeout(function () {
+      leagueTimer = null;
+      leaguePush(false).then(function (sent) { if (sent) loadLeagueWeek(); });
+    }, 8000);
+  }
+
+  /**
+   * 이번 주 점수를 올린다 — 주 · 점수 · 약속을 지켰는지 · 내려가지 않는 주인지, 넷뿐이다. 지난번에 보낸 것과 같으면 안 보낸다.
+   * 이번 주 조에 없으면(한 주 쉬어 조에서 빠졌다 — 서버는 안 올린 사람을 다음 주 조에 넣지 않는다) 다시 들고 한 번 더.
+   * 보냈으면 true.
+   */
+  function leaguePush(force) {
+    if (!leagueJoined()) return Promise.resolve(false);
+    var now = leaguePoints(true);
+    var prot = leagueProtected();
+    var key = [state.monday, now.total, now.promiseKept ? 1 : 0, prot ? 1 : 0].join('|');
+    if (!force && state.league.sentKey === key) return Promise.resolve(false);
+    var send = function () { return Remote.leaguePutWeek(state.monday, now.total, now.promiseKept, prot); };
+    return send().then(function (ok) {
+      if (ok !== false || !state.league) return ok;
+      return Remote.leagueJoin(state.league.nickname).then(function (joined) {
+        return joined && joined.ok && state.league ? send() : false;
+      });
+    }).then(function (ok) {
+      if (!ok || !state.league) return false;
+      state.league.sentKey = key;
+      persist();
+      return true;
+    }, function () { return false; });
+  }
+
+  /** 내 조 표를 새로 읽는다 — 순위 · 별명 · 점수 · 약속(✓) · 나인지 */
+  function loadLeagueWeek() {
+    if (!leagueJoined()) return Promise.resolve(null);
+    var week = state.monday;
+    return Remote.leagueMyWeek(week).then(function (rows) {
+      if (!state.league) return null;
+      state.league.group = { week: week, rows: (rows || []).map(function (row) {
+        return {
+          rank: Number(row.rank) || 0, nickname: String(row.nickname || ''), points: Number(row.points) || 0,
+          kept: Boolean(row.promise_kept), me: Boolean(row.is_me),
+        };
+      }) };
+      persist();
+      render();
+      return state.league.group;
+    }, function () { return null; });
+  }
+
+  /** 앱을 열 때 — 서버의 내 리그(별명 · 단계 · 메달 · 지난 결과)를 받고, 이번 주 조가 없으면 다시 든 뒤 점수 · 조 표 */
+  function loadLeague() {
+    if (!leagueOnline() || !leagueConsented()) return Promise.resolve(null);
+    return Remote.leagueMe().then(function (me) {
+      if (!me || !me.joined) {
+        // 서버에 없다(다른 기기에서 그만뒀다) — 이 폰에 받아 둔 것도 치운다
+        if (state.league) { state.league = null; persist(); render(); }
+        return null;
+      }
+      var was = state.league || {};
+      state.league = cleanLeagueState({
+        joined: true, nickname: me.nickname, step: me.step,
+        medals: { gold: me.gold, silver: me.silver, bronze: me.bronze },
+        joinedAt: me.joinedAt, group: was.group, result: leagueResultFrom(me.lastResult),
+        resultSeen: was.resultSeen, sentKey: me.placed ? was.sentKey : null,
+      });
+      persist();
+      var placed = me.placed ? Promise.resolve(null) : Remote.leagueJoin(me.nickname);
+      return placed.then(function () { return leaguePush(!me.placed); }).then(loadLeagueWeek);
+    }, function () { return null; });
+  }
+
+  /** 지금 조 표 — 받아 둔 표에 아직 안 올린 내 점수를 얹는다(순위는 서버가 다시 매길 때까지 짐작 — 같은 점수면 남이 앞) */
+  function leagueRowsNow(points) {
+    var league = state.league;
+    var rows = league && league.group && league.group.week === state.monday ? league.group.rows : null;
+    if (!rows || rows.length === 0) return rows;
+    var mine = rows.filter(function (row) { return row.me; })[0];
+    if (!mine || (mine.points === points.total && mine.kept === points.promiseKept)) return rows;
+    var others = rows.filter(function (row) { return !row.me; });
+    var at = E.estimateLeagueRank(points.total, others.map(function (row) { return row.points; })) - 1;
+    var out = others.slice();
+    out.splice(at, 0, Object.assign({}, mine, { points: points.total, kept: points.promiseKept }));
+    return out.map(function (row, i) { return Object.assign({}, row, { rank: i + 1 }); });
+  }
+
+  /** 메달 한 줄 — "메달 · 금 2 · 은 0 · 동 1" */
+  function leagueMedalLine(medals) {
+    return '메달 · 금 ' + medals.gold + ' · 은 ' + medals.silver + ' · 동 ' + medals.bronze;
+  }
+
+  /**
+   * 기록 탭의 리그 카드(참여했을 때) — 단계 · 몇 위 · 내 자리 한 줄 · 남은 날 · 조 표 · 내 점수 내역 · 메달.
+   * 조 표를 아직 못 받았으면 그렇다고만 말한다(가짜 줄을 그리지 않는다).
+   */
+  function leagueCard() {
+    var league = state.league;
+    var points = leaguePoints(true);
+    var rows = leagueRowsNow(points);
+    var me = rows ? rows.filter(function (row) { return row.me; })[0] : null;
+    var size = rows ? rows.length : 0;
+    var up = E.leaguePromoteRanks(size);
+    var down = E.leagueDemoteFrom(size);
+    var body = [
+      el('p', { class: 'league-stage', text: E.leagueLabel(league.step) }),
+      el('p', { class: 'league-rank' }, [
+        el('b', { text: me ? E.leagueRankLine(me.rank, size) : '이번 주 조를 불러오는 중' }),
+        el('span', { class: 'league-total', text: ' · ' + points.total + '점' }),
+      ]),
+      me ? el('p', { class: 'league-zone', text: E.leagueZoneLine(me.rank, size, { kept: points.promiseKept, protectedWeek: leagueProtected() }) }) : null,
+      el('p', { class: 'hint-line league-days', text: E.leagueDaysLeftLine(state.todayDate) }),
+    ];
+    if (rows && rows.length) {
+      body.push(el('ol', { class: 'league-table', 'aria-label': '이번 주 조' }, rows.map(function (row) {
+        var zone = row.rank <= up ? ' is-up' : down !== null && row.rank >= down ? ' is-down' : '';
+        return el('li', { class: 'league-row' + zone + (row.me ? ' is-me' : '') }, [
+          el('span', { class: 'league-pos', text: String(row.rank) }),
+          el('span', { class: 'league-name', text: row.nickname + (row.me ? ' (나)' : '') }),
+          el('span', { class: 'league-points', text: row.points + '점' }),
+          el('span', { class: 'league-kept', 'aria-label': row.kept ? '약속 지킴' : null, text: row.kept ? '✓' : '' }),
+        ]);
+      })));
+    } else {
+      body.push(el('p', { class: 'hint-line league-wait', text: rows ? '이번 주 조를 정하는 중입니다.' : '서버에서 이번 주 조를 받으면 여기에 보입니다.' }));
+    }
+    // 내 점수 내역 — 약속 · 세트 · 늘어난 세트(무게는 점수에 들어가지 않는다)
+    body.push(el('div', { class: 'league-breakdown', role: 'group', 'aria-label': '내 점수' }, E.leaguePointsBreakdown(points).map(function (part) {
+      return el('span', { class: 'league-part', 'data-part': part.key }, [
+        el('span', { class: 'league-part-name', text: part.label }),
+        el('b', { class: 'league-part-points', text: part.points + '점' }),
+        el('span', { class: 'league-part-note', text: part.note }),
+      ]);
+    })));
+    body.push(el('p', { class: 'league-medals', text: leagueMedalLine(league.medals) }));
+    body.push(el('p', { class: 'hint-line league-private', text: '같은 조 사람에게는 별명 · 점수 · 약속(✓)만 보입니다. 운동 기록은 이 폰에만 있습니다.' }));
+    return el('div', { class: 'sheet league-card' }, [
+      el('div', { class: 'sheet-head' }, [
+        el('h3', { text: '주간 리그' }),
+        el('span', { class: 'meta', text: league.nickname }),
+      ]),
+      el('div', { class: 'sheet-body' }, body),
+    ]);
+  }
+
+  /** 참여 안 했을 때 — 무엇인지 한 줄과 참여하는 법. 서버가 없으면 단추 없이 말만 */
+  function leagueJoinCard() {
+    var configured = typeof Remote !== 'undefined' && Remote.configured();
+    var online = leagueOnline();
+    var text = !configured
+      ? '같은 단계 15명이 한 주 점수로 겨룹니다. 서버에 연결된 앱에서 로그인하면 참여할 수 있습니다.'
+      : !online
+        ? (state.league ? '로그인하면 리그가 다시 보입니다.' : '같은 단계 15명이 한 주 점수로 겨룹니다. 로그인하면 참여할 수 있습니다.')
+        : '같은 단계 15명이 한 주 점수로 겨룹니다. 같은 조 사람에게는 별명 · 점수 · 약속을 지켰는지만 보입니다.';
+    var action = !configured ? null : !online
+      ? el('button', { type: 'button', class: 'finish quiet league-join', text: state.league ? '로그인하기' : '로그인하고 참여하기', onclick: function () { openAuth('signin'); } })
+      : el('button', { type: 'button', class: 'finish quiet league-join', text: '주간 리그 참여하기', onclick: openLeagueJoin });
+    return el('div', { class: 'sheet league-card is-empty' }, [
+      el('div', { class: 'sheet-head' }, [
+        el('h3', { text: '주간 리그' }),
+        el('span', { class: 'meta', text: '선택' }),
+      ]),
+      el('div', { class: 'sheet-body' }, [el('p', { class: 'hint-line league-how', text: text }), action]),
+    ]);
+  }
+
+  /** 월요일 결과 — 지난주 결과 한 장. "확인"을 누르면 그 주 결과는 다시 안 뜬다 */
+  function leagueResultCard() {
+    var league = state.league;
+    var result = league && league.result;
+    if (!result || result.weekStart !== E.addDays(state.monday, -7) || league.resultSeen === result.weekStart) return null;
+    var lines = E.leagueResultLines(result);
+    var move = result.stepAfter > result.stepBefore ? 'up' : result.stepAfter < result.stepBefore ? 'down' : 'stay';
+    return el('div', { class: 'sheet league-result is-' + move, role: 'status' }, [
+      el('div', { class: 'sheet-body' }, [
+        el('p', { class: 'league-kicker' }, [
+          result.medal ? el('span', { class: 'league-medal is-' + result.medal, 'aria-hidden': 'true' }) : null,
+          el('span', { text: '지난주 리그 결과' }),
+        ]),
+        el('p', { class: 'league-result-title', text: lines.title }),
+        el('p', { class: 'hint-line league-result-sub', text: lines.sub }),
+        el('button', {
+          type: 'button', class: 'finish quiet league-result-ok', text: '확인',
+          onclick: function () {
+            state.league.resultSeen = result.weekStart;
+            persist();
+            render();
+          },
+        }),
+      ]),
+    ]);
+  }
+
+  /** 운동 끝 한 줄 — "리그 +38점 · 15명 중 4위". 참여했고 오늘 한 것이 있을 때만 */
+  function leagueDoneText() {
+    if (!leagueJoined()) return null;
+    var day = todayDayLog();
+    if (!day.sets.some(function (set) { return !set.warmup && set.reps > 0; }) && day.circuit.length === 0) return null;
+    var after = leaguePoints(true);
+    var before = leaguePoints(false);
+    var rows = leagueRowsNow(after);
+    var me = rows ? rows.filter(function (row) { return row.me; })[0] : null;
+    return E.leagueDoneLine(Math.max(0, after.total - before.total), after.total, me ? me.rank : null, me ? rows.length : null);
+  }
+
+  /**
+   * 별명 칸 — 입력칸과 "생각나는 게 없으면" 후보 셋. 친구 · 주간 리그가 같이 쓴다(규칙은 엔진 nickname.ts 하나).
+   * draft: { name, notice, seed } · draw: 다시 그리기.
+   */
+  function nicknamePicker(draft, draw) {
+    var input = el('input', {
+      type: 'text', class: 'text-input', maxlength: String(E.NICKNAME_MAX),
+      value: draft.name, placeholder: '예: 새벽리프터',
+      oninput: function (event) { draft.name = event.target.value; },
+    });
+    var suggest = el('div', { class: 'nick-suggest' }, [el('span', {
+      class: 'asset-note', text: '생각나는 게 없으면',
+    })].concat(E.suggestNicknames(draft.seed).map(function (name) {
+      return el('button', {
+        type: 'button', class: 'chip', text: name,
+        onclick: function () {
+          draft.name = name;
+          draft.notice = null;
+          draw();
+        },
+      });
+    })));
+    return {
+      nodes: [draft.notice ? el('div', { class: 'notice' }, [el('div', { text: draft.notice })]) : null, input, suggest],
+      input: input,
+    };
+  }
+
+  /**
+   * 참여 — 리그 동의(같은 조 사람에게 무엇이 보이는지 · 그만두면 지운다)를 먼저, 그다음 별명. 별명은 친구 별명이 있으면
+   * 그대로 깔아 둔다(같은 규칙). 로그인이 없으면 로그인부터.
+   */
+  function openLeagueJoin() {
+    if (!leagueOnline()) { openAuth('signin'); return; }
+    var item = E.consentItem('league');
+    var draft = {
+      stage: E.agreedToCurrent(state.consentRecord, 'league') ? 'name' : 'consent',
+      name: (state.league && state.league.nickname) || state.friendName || '',
+      notice: null,
+      busy: false,
+      seed: Math.floor(Math.random() * 100000),
+    };
+    var draw = function () {
+      if (draft.stage === 'consent') {
+        openModal('주간 리그 참여', '선택', [
+          el('div', { class: 'league-join-sheet' }, [
+            el('p', { class: 'asset-note', text:
+              '같은 단계 15명이 한 조입니다. 한 주 점수로 1~3위는 메달을 받고 한 단계 오르고, 11위부터는 한 단계 내려갑니다 — ' +
+              '약속을 지키면 내려가지 않습니다. 점수는 약속한 운동 · 마친 세트 · 지난번보다 나아진 세트로 매기고, 무게는 넣지 않습니다.' }),
+            el('div', { class: 'consent-card league-consent' }, [
+              el('div', { class: 'consent-head' }, [
+                el('span', { class: 'consent-title', text: item.label }),
+                el('span', { class: 'consent-tag opt', text: '선택' }),
+              ]),
+              consentBody(item),
+            ]),
+            el('div', { class: 'reconsent-actions' }, [
+              el('button', {
+                type: 'button', class: 'finish league-agree', text: '동의하고 계속',
+                onclick: function () {
+                  if (state.consent.indexOf('league') < 0) state.consent = state.consent.concat(['league']);
+                  // 이 항목만 지금 문구를 보고 동의한 것이다 — 다른 항목의 증빙은 그대로(엔진 agreeToCurrent)
+                  state.consentRecord = E.agreeToCurrent(state.consentRecord, 'league', state.consent, todayISO());
+                  pushLog('동의', '<b>' + item.label + '</b>에 동의했습니다.');
+                  persist();
+                  draft.stage = 'name';
+                  draw();
+                },
+              }),
+              el('button', { type: 'button', class: 'finish quiet league-cancel', text: '그만두기', onclick: function () { modal.close(); } }),
+            ]),
+          ]),
+        ]);
+        return;
+      }
+      var picker = nicknamePicker(draft, draw);
+      openModal('주간 리그 참여', '별명', [
+        el('div', { class: 'league-join-sheet' }, [
+          el('p', { class: 'asset-note', text: '같은 조 사람에게 보일 별명입니다. 본명은 쓰지 마세요 — 모르는 사람에게도 이대로 보입니다.' }),
+        ].concat(picker.nodes, [
+          el('button', {
+            type: 'button', class: 'finish league-go', disabled: draft.busy ? '' : null,
+            text: draft.busy ? '참여하는 중…' : '참여하기',
+            onclick: function () {
+              var checked = E.checkNickname(draft.name);
+              if (!checked.ok) { draft.notice = checked.message; draw(); return; }
+              draft.busy = true;
+              draft.notice = null;
+              draw();
+              Remote.leagueJoin(checked.value).then(function (result) {
+                draft.busy = false;
+                if (!result || !result.ok) {
+                  draft.notice = result && result.reason === 'badName'
+                    ? '이 별명은 쓸 수 없습니다. 다른 별명으로 해 주세요.'
+                    : result && result.reason === 'signedOut'
+                      ? '로그인이 풀렸습니다. 다시 로그인한 뒤 해 주세요.'
+                      : '지금은 참여하지 못했습니다. 잠시 뒤 다시 해 주세요.';
+                  draw();
+                  return;
+                }
+                state.league = cleanLeagueState({
+                  joined: true, nickname: result.nickname || checked.value, step: result.step || 0,
+                  medals: { gold: 0, silver: 0, bronze: 0 }, joinedAt: new Date().toISOString(),
+                });
+                persist();
+                pushLog('리그', '<b>' + (result.nickname || checked.value) + '</b>' + E.particle(result.nickname || checked.value, '으로/로') +
+                  ' 주간 리그에 참여했습니다 — ' + E.leagueLabel(state.league.step) + '에서 시작합니다.');
+                modal.close();
+                render();
+                leaguePush(true).then(loadLeagueWeek);
+              }, function (error) {
+                draft.busy = false;
+                // 표(schema.league.sql)를 아직 안 만든 서버 — 관장님이 하실 일이다
+                draft.notice = error && error.status === 404
+                  ? '서버에 주간 리그가 아직 준비되지 않았습니다. 헬스장에 알려 주세요.'
+                  : '지금은 참여하지 못했습니다. 잠시 뒤 다시 해 주세요.';
+                draw();
+              });
+            },
+          }),
+        ])),
+      ]);
+      picker.input.focus();
+    };
+    draw();
+  }
+
+  /** 리그를 이 폰에서 치운다 — 받아 둔 것을 지우고 리그 동의도 거둔다(서버 줄은 부른 쪽이 먼저 지웠다) */
+  function leaveLeagueLocally() {
+    state.league = null;
+    if (leagueConsented()) {
+      var result = E.withdrawConsent(state.consentRecord || E.recordConsent(state.consent, todayISO()), 'league', todayISO());
+      state.consent = result.record.given;
+      state.consentRecord = result.record;
+    }
+    pushLog('리그', '주간 리그를 그만두고 리그 기록을 지웠습니다.');
+    persist();
+  }
+
+  /** 내 정보 › 리그 그만두기 — 묻고, 서버의 리그 줄(별명 · 점수 · 단계 · 메달)을 지우고, 리그 동의도 거둔다 */
+  function openLeagueLeave() {
+    var notice = null;
+    var busy = false;
+    var draw = function () {
+      openModal('리그 그만두기', null, [
+        el('p', { class: 'asset-note', text:
+          '그만두면 서버의 리그 기록(별명 · 점수 · 단계 · 메달)을 지웁니다. 같은 조 사람 화면에서도 바로 빠집니다. 되돌릴 수 없습니다.' }),
+        notice ? el('div', { class: 'notice stop' }, [el('div', { text: notice })]) : null,
+        el('button', {
+          type: 'button', class: 'finish danger league-leave-go', disabled: busy ? '' : null,
+          text: busy ? '지우는 중…' : '그만두고 기록 지우기',
+          onclick: function () {
+            if (!leagueOnline() && state.league) {
+              notice = '로그인한 뒤에 그만둘 수 있습니다 — 서버의 리그 기록을 지워야 합니다.';
+              draw();
+              return;
+            }
+            busy = true;
+            notice = null;
+            draw();
+            (leagueOnline() ? Remote.leagueLeave() : Promise.resolve(null)).then(function () {
+              leaveLeagueLocally();
+              modal.close();
+              render();
+            }, function (error) {
+              busy = false;
+              notice = '지우지 못했습니다 — ' + ((error && error.message) || '잠시 뒤 다시 해 주세요.');
+              draw();
+            });
+          },
+        }),
+        el('button', { type: 'button', class: 'finish quiet league-leave-cancel', text: '계속 참여하기', onclick: function () { modal.close(); } }),
+      ]);
+    };
+    draw();
   }
 
   /* ── 다시 부르기 ───────────────────────────────── */
@@ -23321,9 +23818,19 @@
     screen.appendChild(streakCard(currentStreak(), true));
     var nudge = recordNudge();
     if (nudge) screen.appendChild(nudge);
-    // 내 선수 — 오늘 화면에서 옮겨 왔다(운동 끝 창과 같은 카드). 시즌이 꺼져 있으면 없다
-    var player = seasonCard();
-    if (player) screen.appendChild(player);
+    /*
+     * 주간 리그에 참여했으면 리그 카드(월요일이면 지난주 결과 한 장이 먼저), 아니면 내 선수(시즌) 카드와 리그 참여 안내 —
+     * 비슷한 사다리 둘을 같이 두지 않는다. 내 선수는 오늘 화면에서 옮겨 왔다(운동 끝 창과 같은 카드). 시즌이 꺼져 있으면 없다
+     */
+    if (leagueJoined()) {
+      var leagueNews = leagueResultCard();
+      if (leagueNews) screen.appendChild(leagueNews);
+      screen.appendChild(leagueCard());
+    } else {
+      var player = seasonCard();
+      if (player) screen.appendChild(player);
+      screen.appendChild(leagueJoinCard());
+    }
     var days = historyCard(3);
     if (days) screen.appendChild(days);
     // 서킷 기록 — 서킷을 한 사람만. 기본 서킷 1 · 2 · 3의 지난번 · 최고, 최근 바퀴 수 · 걸린 시간(누르면 결과 · 다시 하기)
@@ -26958,6 +27465,13 @@
         type: 'button', class: 'pick',
         text: on ? '철회' : '동의',
         onclick: function () {
+          // 주간 리그 — 동의는 참여(별명)와 같이, 철회는 서버의 리그 기록을 지우는 그만두기와 같이
+          if (item.id === 'league') {
+            if (on) openLeagueLeave();
+            else if (leagueOnline()) openLeagueJoin();
+            else grantConsent(item.id);
+            return;
+          }
           if (!on) return grantConsent(item.id);
           var result = E.withdrawConsent(
             state.consentRecord || E.recordConsent(state.consent, todayISO()),
@@ -27116,6 +27630,11 @@
       식단기록: state.foodLog,
       // 키 · 출생 연도 · 평소 활동량 — 열람권(제35조): 받은 것은 내려받을 수 있어야 한다. 불러오기에서는 읽지 않는다
       식단목표정보: bodyInfoToStore(),
+      // 주간 리그 — 서버에 있는 내 리그 기록을 받아 둔 것(별명 · 단계 · 메달 · 지난 결과). 열람용 — 불러오기에서는 읽지 않는다
+      주간리그: state.league ? {
+        별명: state.league.nickname, 단계: E.leagueLabel(state.league.step), 메달: state.league.medals,
+        지난결과: state.league.result,
+      } : null,
       // 블록 몇 주차인지 · 코치 말투 · 쉬는 시간 같은 것. 이게 없으면 불러온 날 블록을 처음부터 센다
       설정: backupSettings(),
     };
@@ -30279,7 +30798,8 @@
      * 쓰는 자리에서 다시 묻는다(아픈 데 · 식단 탭 · 근처 헬스장). "전체 동의하기"는 그 안의 작은
      * 버튼이다 — 주 버튼보다 크면 선택까지 한 번에 켜는 길이 제일 쉬운 길이 된다.
      */
-    var optional = E.CONSENT_ITEMS.filter(function (item) { return !item.required; });
+    // 쓰려는 순간에만 묻는 항목(주간 리그 — 남에게 보인다)은 여기 두지 않는다
+    var optional = E.CONSENT_ITEMS.filter(function (item) { return !item.required && !item.askAtUse; });
     var optionalOn = optional.filter(function (item) { return state.consent.indexOf(item.id) >= 0; }).length +
       (state.onboarding.alerts === true ? 1 : 0);
     var optOpen = Boolean(state.onboarding.optOpen);
@@ -30292,13 +30812,14 @@
       screen.appendChild(el('p', { class: 'hint-line', text:
         '선택 항목은 거부해도 앱을 쓰는 데 지장이 없습니다. 필요한 때 다시 여쭙니다.' }));
       // 알림 권한을 기능마다 따로 물으면 몇 번째인지 세다가 거절한다 — 원하는 사람은 여기서 한 번에
-      var everything = E.CONSENT_ITEMS.every(function (item) { return state.consent.indexOf(item.id) >= 0; }) &&
+      var askHere = E.CONSENT_ITEMS.filter(function (item) { return !item.askAtUse; });
+      var everything = askHere.every(function (item) { return state.consent.indexOf(item.id) >= 0; }) &&
         state.onboarding.alerts === true;
       screen.appendChild(el('button', {
         type: 'button', class: 'consent-all', 'aria-pressed': String(everything),
         text: everything ? '전체 동의함 (선택 · 알림 포함)' : '전체 동의하기 (선택 · 알림 포함)',
         onclick: function () {
-          state.consent = everything ? [] : E.CONSENT_ITEMS.map(function (item) { return item.id; });
+          state.consent = everything ? [] : askHere.map(function (item) { return item.id; });
           state.onboarding.alerts = !everything;
           if (everything) state.bodyInfo = null;
           render();
@@ -30354,6 +30875,8 @@
   function consentBody(item) {
     return el('div', { class: 'consent-body' }, [
       consentRow('수집 항목', item.items.join(' · ')),
+      // 남에게 보이는 항목만(주간 리그) — 누구에게 무엇이 보이는가
+      item.sharedWith ? consentRow('보이는 사람', item.sharedWith) : null,
       consentRow('이용 목적', item.purpose),
       consentRow('보유 기간', item.retention),
       consentRow('거부하면', item.ifDeclined),
@@ -31126,6 +31649,6 @@
       setTimeout(function () { syncNow(render); }, 300);
     }
   } catch (err) { void err; }
-  // 친구 목록과 받은 응원. 첫 화면이 늦어지면 안 되므로 뒤로 미룬다.
-  setTimeout(function () { pushMyWeek(); loadFriends(); }, 1200);
+  // 친구 목록과 받은 응원 · 주간 리그. 첫 화면이 늦어지면 안 되므로 뒤로 미룬다.
+  setTimeout(function () { pushMyWeek(); loadFriends(); loadLeague(); }, 1200);
 })();
