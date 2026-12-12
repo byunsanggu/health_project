@@ -1783,6 +1783,8 @@ button.set-unit { padding: 2px 2px; border: 0; background: none; color: inherit;
   padding: 2px 7px; border-radius: 999px; color: var(--ink); background: var(--surface); border: 1px solid var(--line);
 }
 .stage-thumb .alike-tag { left: 4px; top: 4px; font-size: 10px; padding: 1px 5px; }
+/* 구운 그림이 뜨면 칸의 선 그림은 숨는다(.pic-on) — 꼬리표는 그림 위에 남아야 한다 */
+.lift-thumb.alike.pic.pic-on > .alike-tag { visibility: visible; }
 .demo-alike .alike-tag { left: 10px; top: 10px; font-size: 12px; }
 .alike-note { margin-top: 6px; }
 /* 이 운동 설정 · PT 설정 — 둘째 줄은 글씨로(숫자 글꼴 아님) */
@@ -19199,7 +19201,7 @@ var RestSound = (function () {
         el('h3', { text: '내가 만든 운동' }),
         el('span', { class: 'meta', text: list.length + '개' }),
       ]),
-      el('div', { class: 'sheet-body tight summary-list' }, list.map(function (exercise) {
+      el('div', { class: 'sheet-body tight custom-rows' }, list.map(function (exercise) {
         return el('button', {
           type: 'button', class: 'menu-row custom-row', 'data-exercise': exercise.id,
           onclick: function () { openCustomMenu(exercise); },

@@ -5,7 +5,7 @@
 //   · 월요일 결과 한 장 — 오름 · 그대로 · 내려갈 자리지만 내려가지 않는 주
 //   · 내 정보 › 리그 그만두기 — 서버 줄을 지우고 동의도 거두고, 시즌 카드가 돌아온다
 import { join } from 'node:path';
-import { begin, check, onboard, tab } from './lib.mjs';
+import { begin, check, elementShot, onboard, tab } from './lib.mjs';
 
 const SERVER = 'https://league-test.supabase.co';
 const ME = '11111111-2222-4333-8444-555555555555';
@@ -98,8 +98,7 @@ export default async function ({ page, url, out, shot }) {
         const size = page.viewportSize();
         await page.setViewportSize({ width: size.width, height: 2200 });
         await page.waitForTimeout(150);
-        await page.locator(selector).first().scrollIntoViewIfNeeded();
-        await page.locator(selector).first().screenshot({ path: join(out, `league-${name}-${suffix}.png`) });
+        await elementShot(page.locator(selector).first(), join(out, `league-${name}-${suffix}.png`));
         await page.setViewportSize(size);
       } else {
         await shot(`${name}-${suffix}`);

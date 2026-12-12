@@ -537,3 +537,68 @@ export async function leaveFocus(page) {
   await page.locator('dialog[open] .focus-list-leave').click();
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
 }
+
+/* ── 운동 직접 추가하기 ─────────────────────────── */
+
+/** 오늘 › 자세히 › 편집 › 종목 추가 창을 연다(편집이 이미 펼쳐져 있으면 그대로). */
+export async function openAddLift(page) {
+  await todayDetail(page);
+  const add = page.locator('.head-actions .demo-open', { hasText: '종목 추가' });
+  if (!await add.count()) await page.locator('.list-edit').click();
+  await add.click();
+  await page.locator('dialog[open] input[type=search]').waitFor();
+}
+
+/**
+ * 종목 추가에서 운동을 직접 만들어 오늘 목록에 넣는다 — 이름으로 찾기 → "‘이름’ 직접 추가하기" → (혹시 이 운동인가요? → 아니요)
+ * → 1/2 이름 → 2/2 비슷한 운동(base 이름으로 찾아 고른다) → 확인(처음 무게를 물으면 startKg) → 오늘 운동에 넣기.
+ */
+export async function addCustomLift(page, { name, base, startKg } = {}) {
+  await openAddLift(page);
+  await page.locator('dialog[open] input[type=search]').fill(name);
+  await page.locator('dialog[open] .custom-create').click();
+  if (await page.locator('dialog[open] .custom-new').count()) await page.locator('dialog[open] .custom-new').click();
+  await page.locator('dialog[open] .custom-next').click();
+  await page.locator('dialog[open] .custom-base-search').fill(base);
+  await page.locator('dialog[open] .add-lift-row', { hasText: new RegExp('^' + base) }).first().click();
+  if (startKg != null && await page.locator('dialog[open] .custom-start').count()) await page.locator('dialog[open] .custom-start').fill(String(startKg));
+  await page.locator('dialog[open] .custom-save').click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+}
+
+/** 오늘 › 자세히 목록에서 그 운동을 맨 앞으로(시작 전) — ⋯ › 맨 앞으로 */
+export async function liftFirst(page, name) {
+  await todayDetail(page);
+  const row = page.locator('.plan-row', { has: page.locator('.name', { hasText: name }) }).first();
+  await row.locator('.row-menu').click();
+  await page.locator('dialog[open] .menu-row', { hasText: /맨 앞으로|이것부터 하기/ }).click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+}
+
+/** 같은 화면을 390 밝게 · 390 어둡게 · 360 밝게 세 장 — 이름 뒤에 -390 · -390-dark · -360 */
+export async function threeShots(page, shot, name) {
+  await shot(name + '-390');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await shot(name + '-390-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await shot(name + '-360');
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
+/**
+ * 요소 하나만 찍는다 — 리그 카드는 서버 답(조 표 · 점수)이 늦게 오면 통째로 다시 그려진다. 찍는 사이에 바뀌면
+ * Playwright가 "Element is not attached"로 멈추므로, 다시 그려진 새 요소를 찾아 몇 번 더 찍는다.
+ */
+export async function elementShot(locator, path) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await locator.scrollIntoViewIfNeeded();
+      await locator.screenshot({ path });
+      return;
+    } catch (error) {
+      if (attempt >= 4 || !/not attached|detached/i.test(String(error && error.message))) throw error;
+      await locator.page().waitForTimeout(200);
+    }
+  }
+}

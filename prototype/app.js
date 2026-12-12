@@ -10304,7 +10304,7 @@
         el('h3', { text: '내가 만든 운동' }),
         el('span', { class: 'meta', text: list.length + '개' }),
       ]),
-      el('div', { class: 'sheet-body tight summary-list' }, list.map(function (exercise) {
+      el('div', { class: 'sheet-body tight custom-rows' }, list.map(function (exercise) {
         return el('button', {
           type: 'button', class: 'menu-row custom-row', 'data-exercise': exercise.id,
           onclick: function () { openCustomMenu(exercise); },

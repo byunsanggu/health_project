@@ -78,6 +78,24 @@ select '[민감정보] 통증이 안 들어갔나 → ' ||
   case when not exists (select 1 from public.gym_skips where reason = 'pain')
     then '안 들어감 ✓' else '들어감 ✗' end;
 
+-- ── 직접 만든 운동(custom-…)도 그 사람의 기록 — 함수도, 직접 INSERT도 받지 않는다
+select public.share_skip('gym-test-1', 'custom-abc123', 'dislike');
+select '[민감정보] 직접 만든 운동이 안 들어갔나 → ' ||
+  case when not exists (select 1 from public.gym_skips where exercise_id like 'custom-%')
+    then '안 들어감 ✓' else '들어감 ✗' end;
+
+do $$
+begin
+  begin
+    insert into public.gym_skips (gym_id, user_id, exercise_id, reason)
+    values ('gym-test-1', '11111111-1111-1111-1111-111111111111', 'custom-abc123', 'dislike');
+    raise notice '[민감정보] 직접 INSERT로 직접 만든 운동 넣기 → ✗ 뚫림';
+  exception when check_violation then
+    raise notice '[민감정보] 직접 INSERT로 직접 만든 운동 넣기 → 막힘 ✓ (check 제약)';
+  end;
+end
+$$;
+
 do $$
 begin
   begin

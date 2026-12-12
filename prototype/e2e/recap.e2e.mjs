@@ -6,7 +6,7 @@
 //   2027-02-10(수) 아무것도 없다
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { begin, check, onboard, tab } from './lib.mjs';
+import { begin, check, elementShot, onboard, tab } from './lib.mjs';
 
 const KEY = 'volume-coach.proto.state';
 
@@ -91,8 +91,7 @@ export default async function ({ page, url, out, shot }) {
         const size = page.viewportSize();
         await page.setViewportSize({ width: size.width, height: 2000 });
         await page.waitForTimeout(150);
-        await page.locator(selector).first().scrollIntoViewIfNeeded();
-        await page.locator(selector).first().screenshot({ path: join(out, `recap-${name}-${suffix}.png`) });
+        await elementShot(page.locator(selector).first(), join(out, `recap-${name}-${suffix}.png`));
         await page.setViewportSize(size);
       } else {
         await shot(`${name}-${suffix}`);

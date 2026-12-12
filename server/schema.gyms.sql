@@ -108,6 +108,14 @@ create table if not exists public.gym_skips (
 
 create index if not exists gym_skips_gym_idx on public.gym_skips (gym_id);
 
+-- 사람이 직접 만든 운동(id가 custom-…)은 그 사람만의 운동이다 — 건강 기록이라 헬스장이 함께 보는 표에 오지 않습니다.
+-- 앱이 안 보내지만, 앱은 여러 버전이 돌아다니고 DB는 하나다. 이미 만든 표에도 제약만 더한다.
+do $$ begin
+  alter table public.gym_skips
+    add constraint gym_skips_no_custom check (exercise_id not like 'custom-%');
+exception when duplicate_object then null;
+end $$;
+
 -- ──────────────────────────────────────────────────────────────
 -- 누가 무엇을 할 수 있는가
 -- ──────────────────────────────────────────────────────────────
@@ -343,6 +351,10 @@ begin
 
   if skip_reason not in ('noEquipment', 'dislike') then
     return;  -- 건강 정보는 조용히 버린다
+  end if;
+
+  if exercise like 'custom-%' then
+    return;  -- 직접 만든 운동도 그 사람의 기록이다 — 조용히 버린다
   end if;
 
   insert into public.gym_skips (gym_id, user_id, exercise_id, reason, updated_at)

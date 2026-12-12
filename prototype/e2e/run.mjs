@@ -37,6 +37,13 @@ await mkdir(OUT, { recursive: true });
 const three = process.env.E2E_THREE ? await readFile(process.env.E2E_THREE) : null;
 const gl = three ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
 
+/*
+ * 가짜 시계를 안 거는 시험도 날짜는 정해 둔다 — 실제 날짜로 돌면 그날에 따라 화면이 달라진다(올해 · 지난달 돌아보기는
+ * 12월 26일 ~ 1월 7일 · 매달 1 ~ 7일에만 기록 탭 맨 위에 뜬다). 앱에 시험용 스위치를 두지 않고, 실행기가 Playwright 시계를
+ * 이 날에 걸고 바로 흐르게 둔다(resume — 시간은 실제처럼 간다). 시계를 직접 거는 시험(page.clock.install)은 그대로 둔다.
+ */
+const DEFAULT_TIME = new Date('2026-10-14T10:00:00+09:00');
+
 const server = await serve();
 /*
  * 실제 사용자처럼 연다. localhost로 열면 앱이 만드는 사람용 판(소개 글 · 시나리오 ·
@@ -79,6 +86,10 @@ for (const name of files) {
   };
   const started = Date.now();
   try {
+    if (!/clock\.install\(/.test(await readFile(join(HERE, name), 'utf8'))) {
+      await page.clock.install({ time: DEFAULT_TIME });
+      await page.clock.resume();
+    }
     const run = (await import(join(HERE, name))).default;
     await Promise.race([
       run(t),

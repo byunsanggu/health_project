@@ -3,7 +3,7 @@
 //     — 서버 없는 앱 · 운동 전 오늘 화면 · 다음 날에는 없다. "괜찮습니다"면 다시는 없다. 눌러서 참여하면(동의 → 별명) 다시는 없다
 //   · 폰은 그 주 그날까지 올릴 수 있는 점수(월요일 500 … 일요일 740)를 넘겨 보내지 않는다 — 폰 시계가 서울보다 앞선 나라에서도
 import { join } from 'node:path';
-import { begin, check, onboard, tab } from './lib.mjs';
+import { begin, check, elementShot, onboard, tab } from './lib.mjs';
 import { fakeServer } from './league.e2e.mjs';
 
 const SERVER = 'https://league-test.supabase.co';
@@ -53,8 +53,7 @@ export default async function ({ page, url, out, shot }) {
   const shots = async (name, selector) => {
     const take = async (suffix) => {
       if (selector) {
-        await page.locator(selector).first().scrollIntoViewIfNeeded();
-        await page.locator(selector).first().screenshot({ path: join(out, `league-${name}-${suffix}.png`) });
+        await elementShot(page.locator(selector).first(), join(out, `league-${name}-${suffix}.png`));
       } else {
         await shot(`${name}-${suffix}`);
       }
@@ -267,7 +266,7 @@ export default async function ({ page, url, out, shot }) {
     check(parts.join(' · ') === '400점 · 80점 · 45점', '점수 내역: ' + parts.join(' · '));
     check((await phone.locator('.league-card .league-ceiling').textContent()).startsWith('오늘까지는 500점까지만 셉니다'), '상한 안내가 없습니다');
     await phone.setViewportSize({ width: 390, height: 2200 });
-    await phone.locator('.league-card:not(.is-empty)').screenshot({ path: join(out, 'league-10-ceiling-card-390.png') });
+    await elementShot(phone.locator('.league-card:not(.is-empty)'), join(out, 'league-10-ceiling-card-390.png'));
     check(errors.length === 0, '페이지 오류: ' + errors.join(' | '));
   } finally {
     await away.close();
