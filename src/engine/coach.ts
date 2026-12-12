@@ -516,7 +516,10 @@ export function beforeSetLines(input: BeforeSetInput): string[] {
     const head = `${input.setIndex + 1}세트`;
     if (style === 'gentle') {
       lines.push(`${head}. ${today}, ${reps}.${isLast ? ' 마지막 세트입니다.' : ''}`);
-      if (!isLast && !cue) lines.push(pick(middlePool, turn));
+      /*
+       * 짚을 동작 포인트가 없는 종목(직접 만든 운동 — 자세 요령이 없다)은 세트 줄만 한다. 상냥한 코치의 중간 한마디(MIDDLE)는
+       * 녹음이 없다 — 카탈로그 종목은 늘 포인트가 있어 이 자리에 온 적이 없다. 녹음 없는 말을 하면 소리가 비거나 끊긴다.
+       */
     } else {
       lines.push(`${head}! ${today}, ${reps}!`);
       const lastWords: ByStyle<string> = { tough: '마지막이야!', energetic: '마지막 세트예요!', gentle: '', fun: '마지막 세트! 끝나면 물 마실 수 있어요.' };

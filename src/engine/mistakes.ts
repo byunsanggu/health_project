@@ -340,7 +340,9 @@ const BY_PATTERN: Partial<Record<MovementPattern, readonly CommonMistake[]>> = {
   carry: [CARRY_LEAN],
 };
 
-export function mistakesFor(exercise: Pick<Exercise, 'id' | 'pattern'>): readonly CommonMistake[] {
+export function mistakesFor(exercise: Pick<Exercise, 'id' | 'pattern'> & { custom?: boolean }): readonly CommonMistake[] {
+  // 직접 만든 운동은 그 기계를 모른다 — 동작 갈래의 실수를 짚으면 다른 기계 이야기가 된다
+  if (exercise.custom) return [];
   return MISTAKES[exercise.id] ?? BY_PATTERN[exercise.pattern] ?? [];
 }
 

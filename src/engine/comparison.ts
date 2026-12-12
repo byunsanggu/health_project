@@ -1,6 +1,6 @@
 import { oneRepMax } from './repmax.ts';
 import { withParticle } from './korean.ts';
-import { isAssisted, liftedKg } from './exercises.ts';
+import { exerciseLabel, isAssisted, liftedKg } from './exercises.ts';
 import type { Exercise, SessionLog, SetLog } from './types.ts';
 
 /**
@@ -174,7 +174,7 @@ export function compareToPast(input: CompareInput): LiftComparison[] {
 
     out.push({
       exerciseId,
-      name: input.index.get(exerciseId)?.name ?? exerciseId,
+      name: exerciseLabel(exerciseId, input.index),
       today: { date: input.today, value: today.value, set: today.set, daysAgo: 0 },
       previous,
       monthAgo,

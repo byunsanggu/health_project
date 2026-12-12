@@ -1074,10 +1074,17 @@ export const HEAVY_PULL_MIN_RIR = 2;
  */
 export const ASSISTED: ReadonlySet<string> = new Set(['assisted-pull-up', 'assisted-dip']);
 
-/** 도와주는 기계 종목인가 — 숫자가 작을수록 어렵다. 종목 대신 id를 줘도 된다. */
+/**
+ * 도와주는 기계 종목인가 — 숫자가 작을수록 어렵다. 종목 대신 id를 줘도 된다.
+ * 직접 만든 운동은 비슷한 운동(baseId)을 따른다 — 어시스트 풀업을 고른 운동은 숫자가 도움이다.
+ */
 export function isAssisted(exercise: Pick<Exercise, 'id'> | string | null | undefined): boolean {
   if (!exercise) return false;
-  return ASSISTED.has(typeof exercise === 'string' ? exercise : exercise.id);
+  const id = typeof exercise === 'string' ? exercise : exercise.id;
+  if (ASSISTED.has(id)) return true;
+  if (!isCustomId(id)) return false;
+  const base = (typeof exercise !== 'string' && (exercise as Exercise).baseId) || CUSTOM.get(id)?.baseId;
+  return Boolean(base && ASSISTED.has(base));
 }
 
 /**
@@ -1092,13 +1099,57 @@ export function liftedKg(set: { exerciseId: string; weightKg: number }, bodyweig
 
 const BY_ID = new Map(EXERCISES.map((exercise) => [exercise.id, exercise]));
 
-export function exerciseById(id: string): Exercise | undefined {
+/* ── 직접 만든 운동 ─────────────────────────────── */
+
+/** 직접 만든 운동 id의 머리 — 카탈로그 id는 이걸로 시작하지 않는다. */
+export const CUSTOM_ID_PREFIX = 'custom-';
+
+/**
+ * 지금 이 폰에 있는 직접 만든 운동(지운 것 포함 — 기록이 이름을 찾는다). 앱이 불러올 때 · 바꿀 때
+ * setCustomExercises로 채운다. 엔진 어디서 id로 찾든(exerciseById) 같은 운동이 나온다.
+ */
+const CUSTOM = new Map<string, Exercise>();
+
+/** 직접 만든 운동 id인가 — 모양만 본다(지금 있는지는 exerciseById). */
+export function isCustomId(id: unknown): id is string {
+  return typeof id === 'string' && id.startsWith(CUSTOM_ID_PREFIX);
+}
+
+/** 직접 만든 운동 목록을 바꿔 건다 — 앞에 건 것은 버린다. custom- id가 아닌 것은 넣지 않는다. */
+export function setCustomExercises(list: readonly Exercise[] | null | undefined): void {
+  CUSTOM.clear();
+  for (const exercise of list ?? []) {
+    if (exercise && isCustomId(exercise.id) && !BY_ID.has(exercise.id)) CUSTOM.set(exercise.id, exercise);
+  }
+}
+
+/** 지금 걸린 직접 만든 운동(지운 것 포함). */
+export function registeredCustomExercises(): Exercise[] {
+  return [...CUSTOM.values()];
+}
+
+/** 카탈로그 종목만 — 직접 만든 운동은 안 찾는다(비슷한 운동 · 기본 운동을 고를 때). */
+export function catalogExerciseById(id: string): Exercise | undefined {
   return BY_ID.get(id);
 }
 
-/** 사용자 정의 운동을 포함한 조회 맵을 만든다. */
+/** id로 종목을 찾는다 — 카탈로그, 없으면 직접 만든 운동. 둘 다 없으면 undefined(지운 운동 · 예전 판 종목). */
+export function exerciseById(id: string): Exercise | undefined {
+  return BY_ID.get(id) ?? CUSTOM.get(id);
+}
+
+/** 기록에 이름이 없을 때(정의를 잃은 직접 만든 운동 · 예전 판 종목) 보여 주는 이름. */
+export const MISSING_EXERCISE_NAME = '지운 운동';
+
+/** 화면에 쓰는 종목 이름 — 맵에서, 없으면 카탈로그 · 직접 만든 운동, 그것도 없으면 "지운 운동". */
+export function exerciseLabel(id: string, index?: ReadonlyMap<string, Exercise>): string {
+  return index?.get(id)?.name ?? exerciseById(id)?.name ?? MISSING_EXERCISE_NAME;
+}
+
+/** 조회 맵을 만든다 — 카탈로그 + 지금 걸린 직접 만든 운동 + extra. */
 export function buildExerciseIndex(extra: readonly Exercise[] = []): Map<string, Exercise> {
   const index = new Map(BY_ID);
+  for (const exercise of CUSTOM.values()) index.set(exercise.id, exercise);
   for (const exercise of extra) index.set(exercise.id, exercise);
   return index;
 }
@@ -1148,7 +1199,7 @@ export function isUnloaded(exercise: Pick<Exercise, 'equipment'>): boolean {
  * 종목 대신 id를 줘도 된다(기록만 있을 때). 모르는 id면 반복 종목으로 본다.
  */
 export function isTimed(exercise: Pick<Exercise, 'measure'> | string | null | undefined): boolean {
-  const item = typeof exercise === 'string' ? BY_ID.get(exercise) : exercise;
+  const item = typeof exercise === 'string' ? exerciseById(exercise) : exercise;
   return Boolean(item && item.measure === 'seconds');
 }
 
@@ -1181,10 +1232,10 @@ export function countRangeLabel(
 export const EXERCISE_AKA: Record<string, readonly string[]> = {
   'lateral-raise': ['사이드 레터럴 레이즈', '사레레', '사이드 레이즈'],
   'neutral-grip-pulldown': ['클로즈그립 랫풀다운', 'V바 랫풀다운'],
-  'triceps-pushdown': ['케이블 푸시다운', '로프 푸시다운'],
+  'triceps-pushdown': ['케이블 푸시다운', '로프 푸시다운', '푸시다운', '삼두 푸시다운'],
   'seated-cable-row': ['케이블 로우'],
-  'barbell-overhead-press': ['밀리터리 프레스', 'OHP'],
-  'romanian-deadlift': ['RDL'],
+  'barbell-overhead-press': ['밀리터리 프레스', 'OHP', '밀프', '오버헤드 프레스'],
+  'romanian-deadlift': ['RDL', '루마니안'],
   'hip-thrust': ['힙쓰'],
   'back-extension': ['백익', '하이퍼익스텐션'],
   'machine-hip-abduction': ['아웃타이'],
@@ -1230,17 +1281,78 @@ export const EXERCISE_AKA: Record<string, readonly string[]> = {
   'dumbbell-push-press': ['덤벨 푸쉬프레스', '푸시프레스', '푸쉬 프레스', '덤벨 푸시 프레스'],
   'kettlebell-deadlift': ['케틀벨 데드', '케틀벨데드리프트', 'KB 데드리프트'],
   'assisted-dip': ['어시스트 딥스', '어시스트 딥', '보조 딥', '머신 보조 딥스'],
+  /*
+   * 줄임말 — 헬스장에서 앞만 부르는 이름("벤치" · "데드" · "랫풀"). 그 말을 그대로 치면 이 종목이 맨 위에 온다
+   * (exerciseQueryRank). 같은 줄임말을 두 종목에 걸지 않는다 — "벤치"는 바벨 벤치프레스 하나다. 직접 운동을 만들기
+   * 전에 이걸로 먼저 찾게 해서, 있는 종목을 이름만 다르게 또 만드는 일을 줄인다.
+   */
+  'barbell-bench-press': ['벤치', '벤치프레스', '바벨 벤치', '플랫 벤치프레스'],
+  'lat-pulldown': ['랫풀', '풀다운'],
+  'leg-extension': ['레그 익스', '앉아서 다리 펴기'],
+  'back-squat': ['스쿼트', '바벨 스쿼트', '바벨 백스쿼트'],
+  'conventional-deadlift': ['데드', '데드리프트', '바벨 데드리프트'],
+  'seated-dumbbell-press': ['덤벨 숄더프레스', '숄더프레스', '숄프'],
+  'lying-leg-curl': ['레그컬', '누워서 레그컬'],
+  'push-up': ['팔굽혀펴기', '엎드려 팔굽혀펴기'],
+  'chest-dip': ['딥스', '딥', '평행봉 딥스'],
+  'barbell-row': ['바벨로우', '벤트오버 로우', '벤트 오버 바벨 로우'],
+  'standing-calf-raise': ['카프레이즈', '종아리 운동'],
+  'incline-dumbbell-press': ['인클라인', '인클', '인클라인 덤벨 벤치'],
+  'cable-fly': ['케이블 크로스오버', '크로스오버'],
+  'pec-deck': ['펙덱', '체스트 플라이 머신', '버터플라이'],
+  'hanging-leg-raise': ['레그레이즈', '매달려 다리 들기'],
+  'barbell-shrug': ['슈러그', '바벨 쉬러그'],
+  'goblet-squat': ['고블렛 스쿼트'],
+  'walking-lunge': ['런지', '덤벨 워킹 런지'],
+  'leg-press': ['다리 밀기'],
+  'one-arm-dumbbell-row': ['덤벨 로우', '원암 로우', '한팔 덤벨 로우'],
 };
 
-/** 띄어쓰기 · 가운뎃점 · 괄호 · 줄표를 지우고 소문자로 — '덤벨 컬'과 '덤벨컬'이 같은 말이다. */
-function searchKey(text: string): string {
-  return (text ?? '').toLowerCase().replace(/[\s·()\-]/g, '');
+/**
+ * 찾을 때 쓰는 열쇠 — 띄어쓰기 · 가운뎃점 · 괄호 · 줄표를 지우고 소문자로('덤벨 컬'과 '덤벨컬'이 같은 말이다).
+ * 둘 다 쓰는 표기도 하나로 — 푸쉬/푸시(쉬 → 시), 래터럴/레터럴(래 → 레), 렛풀/랫풀(렛 → 랫), 쓰러스트/스러스트(쓰 → 스).
+ * 종목 이름과 검색어에 똑같이 걸므로 어느 쪽으로 적어도 맞는다.
+ */
+export function exerciseSearchKey(text: string): string {
+  return (text ?? '').toLowerCase().replace(/[\s·()\-]/g, '')
+    .replace(/쉬/g, '시').replace(/래/g, '레').replace(/렛/g, '랫').replace(/쓰/g, '스');
+}
+
+const searchKey = exerciseSearchKey;
+
+/** 그 종목을 부르는 이름 전부 — 이름 · 영어 이름 · 다른 이름(EXERCISE_AKA). */
+function namesOf(exercise: Pick<Exercise, 'id' | 'name' | 'nameEn'>): string[] {
+  return [exercise.name, exercise.nameEn, ...(EXERCISE_AKA[exercise.id] ?? [])].filter((name) => typeof name === 'string' && name);
 }
 
 /** 검색어가 종목 이름 · 영어 이름 · 다른 이름 중 하나에 들어 있는가. 빈 검색어는 전부 맞는다. */
 export function matchesExerciseQuery(exercise: Pick<Exercise, 'id' | 'name' | 'nameEn'>, query: string): boolean {
+  return exerciseQueryRank(exercise, query) >= 0;
+}
+
+/**
+ * 검색어가 얼마나 맞는가 — 0 이름(다른 이름)과 같다 · 1 이름이 그걸로 시작한다 · 2 이름 안에 들어 있다 · -1 안 맞는다.
+ * 빈 검색어는 2(전부 맞되 순서는 그대로). "벤치"를 치면 바벨 벤치프레스(줄임말이 같다)가 덤벨 벤치프레스보다 먼저다.
+ */
+export function exerciseQueryRank(exercise: Pick<Exercise, 'id' | 'name' | 'nameEn'>, query: string): number {
   const want = searchKey(query);
-  if (!want) return true;
-  const names = [exercise.name, exercise.nameEn, ...(EXERCISE_AKA[exercise.id] ?? [])];
-  return names.some((name) => searchKey(name).includes(want));
+  if (!want) return 2;
+  let rank = -1;
+  for (const name of namesOf(exercise)) {
+    const key = searchKey(name);
+    if (key === want) return 0;
+    if (key.startsWith(want)) rank = rank < 0 ? 1 : Math.min(rank, 1);
+    else if (key.includes(want) && rank < 0) rank = 2;
+  }
+  return rank;
+}
+
+/**
+ * 이름 · 다른 이름의 찾기 열쇠 — 직접 만든 운동이 카탈로그와 겹치는지 볼 때(customExercises.ts). alias는 다른 이름(EXERCISE_AKA)
+ * 이고, 한국어 · 영어 정식 이름은 아니다.
+ */
+export function exerciseNameKeys(exercise: Pick<Exercise, 'id' | 'name' | 'nameEn'>): { key: string; alias: boolean }[] {
+  const out = [exercise.name, exercise.nameEn].filter(Boolean).map((name) => ({ key: searchKey(name), alias: false }));
+  for (const name of EXERCISE_AKA[exercise.id] ?? []) out.push({ key: searchKey(name), alias: true });
+  return out.filter((item) => item.key);
 }

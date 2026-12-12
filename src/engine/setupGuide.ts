@@ -198,6 +198,8 @@ const BY_EQUIPMENT: Record<Equipment, readonly string[]> = {
 };
 
 export function setupFor(exercise: Exercise): readonly string[] {
+  // 직접 만든 운동은 그 기계의 세팅을 모른다 — 기구 갈래의 일반 세팅을 읽어 주지 않는다
+  if (exercise.custom) return [];
   return SETUP_GUIDE[exercise.id] ?? BY_EQUIPMENT[exercise.equipment] ?? [];
 }
 

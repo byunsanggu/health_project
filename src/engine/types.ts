@@ -83,6 +83,16 @@ export interface Exercise {
    * (repRange)와 세트 기록(SetLog.reps)이 둘 다 초다. 무게 × 횟수 · 1회 최대 추정에는 넣지 않는다.
    */
   measure?: 'reps' | 'seconds';
+  /**
+   * 사람이 직접 만든 운동이면 true — id가 'custom-'로 시작한다(customExercises.ts). 카탈로그 종목에는 없다.
+   * 녹음된 이름 · 동작 그림 · 자세 요령이 없고, 프로그램이 저절로 고르지 않는다(대체 후보에도 안 든다).
+   */
+  custom?: boolean;
+  /**
+   * 직접 만든 운동이 따라 하는 카탈로그 종목(가장 비슷한 운동). 기여도 · 관절 부담 · 동작 갈래 · 기구 · 무게 칸 ·
+   * 한쪽씩 · 세는 단위를 이 종목에서 물려받는다 — "기록 · 무게 계산은 ‘그 운동’처럼".
+   */
+  baseId?: string;
 }
 
 export interface SetLog {

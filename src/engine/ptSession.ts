@@ -384,6 +384,11 @@ export const TRANSITION_REST_SECONDS = 75;
 
 export function transitionLines(style: CoachStyle, input: {
   nextName: string;
+  /**
+   * false — 이름을 소리로 부를 수 없는 운동(직접 만든 운동: 녹음이 없다). 이름 없는 말(NEXT_MOVE_LINE, "다음 동작입니다.")을
+   * 하고 이름은 화면에만 붙인다. "다음 종목은, (이름)"에서 이름만 빼면 말이 끊긴다.
+   */
+  named?: boolean;
   /** 지난번에 적어 둔 기계 세팅 — 사람이 적은 글이라 화면에만 */
   machineSetting?: string | null;
   /** 처음 하는 종목이면 세팅을 같이 보자고 한다 */
@@ -398,7 +403,7 @@ export function transitionLines(style: CoachStyle, input: {
     gentle: `다음 종목은, ${input.nextName}.`,
     fun: `다음 손님, ${input.nextName}!`,
   };
-  lines.push(next[style]);
+  lines.push(input.named === false ? NEXT_MOVE_LINE[style] + screenOnly(` ${input.nextName}`) : next[style]);
   if (input.machineSetting) {
     const saved: ByStyle<string> = {
       tough: '세팅은 화면에 있어.',
@@ -425,6 +430,17 @@ export function transitionLines(style: CoachStyle, input: {
   lines.push(go[style]);
   return lines;
 }
+
+/**
+ * 이름 없이 다음 운동으로 넘어가는 말 — 서킷의 "다음 동작"과 같은 말이라 소리 조각이 이미 있다(circuit.ts NEXT_HEAD).
+ * 이름을 소리로 부를 수 없는 운동(직접 만든 운동)에서 "다음 종목은, (이름)" 대신 쓴다. 이름은 화면에 붙는다.
+ */
+export const NEXT_MOVE_LINE: ByStyle<string> = {
+  tough: '다음 동작.',
+  energetic: '다음 동작이에요!',
+  gentle: '다음 동작입니다.',
+  fun: '다음 타자 나와요!',
+};
 
 /* ── 시간 관리 ─────────────────────────────────── */
 
@@ -486,8 +502,9 @@ export function paceCheck(input: {
 }
 
 /** 줄였을 때 하는 말. */
-export function trimLine(style: CoachStyle, trimmed: readonly { name: string; sets: number }[]): string {
-  const what = trimmed.map((item) => `${item.name}, ${item.sets}세트`).join('. ');
+export function trimLine(style: CoachStyle, trimmed: readonly { name: string; sets: number; spoken?: boolean }[]): string {
+  // 이름을 소리로 못 부르는 운동(spoken: false — 직접 만든 운동)은 "이름, N세트"를 통째로 화면에만 — 이름 없이 "2세트"만 들리면 무슨 말인지 모른다
+  const what = trimmed.map((item) => (item.spoken === false ? screenOnly(`${item.name}, ${item.sets}세트`) : `${item.name}, ${item.sets}세트`)).join('. ');
   const lines: ByStyle<string> = {
     tough: `시간이 좀 밀렸다. ${what}. 줄이고 그만큼 집중한다.`,
     energetic: `시간이 조금 밀렸어요! ${what}. 대신 집중해서 가요!`,

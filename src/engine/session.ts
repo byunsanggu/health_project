@@ -201,8 +201,8 @@ export function buildSession(input: BuildSessionInput): PlannedSession {
     (input.history.length > 0 ? calibrateRir(input.history, { asOf: input.date }) : NO_CALIBRATION);
   const rirOffset = calibration.applied ? calibration.offset : 0;
 
-  // 헬스장에 없는 기구는 후보에서 아예 빼고 시작한다.
-  const pool = [...input.index.values()].filter((candidate) => !gym || isAvailableAt(candidate, gym));
+  // 헬스장에 없는 기구는 후보에서 아예 빼고 시작한다. 직접 만든 운동은 대체 후보가 아니다 — 프로그램이 저절로 고르지 않는다
+  const pool = [...input.index.values()].filter((candidate) => !candidate.custom && (!gym || isAvailableAt(candidate, gym)));
   const availableEquipment = input.availableEquipment ?? (gym ? availableEquipmentOf(gym) : undefined);
 
   /*

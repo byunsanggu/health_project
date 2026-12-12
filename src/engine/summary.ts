@@ -1,4 +1,4 @@
-import { isAssisted, isTimed } from './exercises.ts';
+import { exerciseLabel, isAssisted, isTimed } from './exercises.ts';
 import { withParticle } from './korean.ts';
 import { MUSCLE_LABELS_KO, zoneLabelKo, zoneOf } from './muscles.ts';
 import { oneRepMax } from './repmax.ts';
@@ -156,7 +156,7 @@ function findHighlights(working: readonly SetLog[], input: SummaryInput): LiftHi
   const highlights: LiftHighlight[] = [];
 
   for (const [exerciseId, sets] of byExercise) {
-    const name = input.index.get(exerciseId)?.name ?? exerciseId;
+    const name = exerciseLabel(exerciseId, input.index);
     // 버티는 종목은 무게가 아니라 버틴 초가 늘었는지
     if (isTimed(exerciseId)) {
       const longest = Math.max(...sets.map((set) => set.reps));

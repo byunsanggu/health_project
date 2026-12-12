@@ -1,5 +1,5 @@
 import { oneRepMax } from './repmax.ts';
-import { isAssisted } from './exercises.ts';
+import { exerciseLabel, isAssisted } from './exercises.ts';
 import { MUSCLE_LABELS_KO } from './muscles.ts';
 import { aggregateVolume, groupByWeek, type VolumeOptions } from './volume.ts';
 import type { Exercise, MuscleGroup, SessionLog, SetLog } from './types.ts';
@@ -77,7 +77,7 @@ export function liftProgress(
 
     out.push({
       exerciseId,
-      name: index.get(exerciseId)?.name ?? exerciseId,
+      name: exerciseLabel(exerciseId, index),
       points,
       first,
       latest,
@@ -170,7 +170,7 @@ export function personalRecords(
   return [...best]
     .map(([exerciseId, entry]) => ({
       exerciseId,
-      name: index.get(exerciseId)?.name ?? exerciseId,
+      name: exerciseLabel(exerciseId, index),
       date: entry.date,
       weightKg: entry.set.weightKg,
       reps: entry.set.reps,

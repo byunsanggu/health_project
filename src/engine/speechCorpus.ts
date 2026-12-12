@@ -26,7 +26,7 @@ import { numberInventory, sentences, speechNames, speechPieces } from './speech.
 import { buildCues, koreanCount } from './tempo.ts';
 import { buildHoldCues, holdCountdownWord, holdFeedbackLine } from './hold.ts';
 import { isTimed } from './exercises.ts';
-import { forSpeech } from './coach.ts';
+import { forSpeech, screenOnly } from './coach.ts';
 import { CARDIO } from './cardio.ts';
 import { seasonDayLine } from './season.ts';
 import { fiveMinuteAskLine } from './shortSession.ts';
@@ -212,6 +212,15 @@ export function coachTexts(style: CoachStyle): string[] {
   say(transitionLines(style, { nextName: one, seconds: 60, machineSetting: '시트 4' }));
   say(transitionLines(style, { nextName: one, seconds: 90, firstTime: true }));
   say(trimLine(style, [{ name: one, sets: 1 }, { name: two, sets: 2 }]));
+  /*
+   * 이름을 소리로 못 부르는 운동(직접 만든 운동 — 녹음이 없다): 이름 없는 이동 안내("다음 동작입니다.") · 짝 종목 휴식 ·
+   * 줄인 세트. 이름은 화면에만 붙는다(screenOnly) — 새 조각이 생기지 않는다(customExercise.test.ts가 본다).
+   */
+  const custom = '직접 만든 운동';
+  for (const firstTime of [false, true]) say(transitionLines(style, { nextName: custom, named: false, seconds: 75, firstTime }));
+  say(restAnnounceLine(style, { seconds: 30, nextSet: 1, nextName: screenOnly(custom) }));
+  say(trimLine(style, [{ name: one, sets: 1 }, { name: custom, sets: 2, spoken: false }]));
+  say(trimLine(style, [{ name: custom, sets: 2, spoken: false }]));
   say(timeCheck(style, { elapsedSeconds: 1500, plannedSeconds: 3000, said: [] })?.line);
   say(timeCheck(style, { elapsedSeconds: 2460, plannedSeconds: 3000, said: ['half'] })?.line);
   for (const step of MOBILITY_STEPS) for (const index of [0, 1]) say(mobilityLine(style, step, index, 6, 5));

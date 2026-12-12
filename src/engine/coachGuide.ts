@@ -57,6 +57,8 @@ function sentence(text: string): string {
 
 /** 종목 하나를 말로 — 자리 잡기(있으면) → 동작 포인트 → 흔한 실수 두 개 → 마무리. */
 export function exerciseGuideLines(style: CoachStyle, exercise: Exercise): string[] {
+  // 직접 만든 운동 — 이름 녹음도, 하는 법도 없다. 말할 것이 없다
+  if (exercise.custom) return [];
   const lines = [INTRO[style](exercise.name)];
   const setup = setupFor(exercise);
   if (setup.length > 0) {
@@ -131,6 +133,8 @@ export function restGuideLines(
   exercise: Exercise,
   options: { resting?: boolean; grip?: boolean } = {},
 ): string[] {
+  // 직접 만든 운동은 하는 법이 없다 — 머리말("하는 법 미리 볼게요")만 하고 끝나면 안 된다
+  if (exercise.custom) return [];
   const guide = restGuideFor(exercise);
   const lines = [options.resting === false ? BEFORE_HEAD[style] : PREVIEW_HEAD[style]];
   if (guide.grip && options.grip !== false) lines.push(sentence(guide.grip));

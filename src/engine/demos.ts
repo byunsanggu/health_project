@@ -570,6 +570,13 @@ export const PATTERN_LABELS_KO: Record<MovementPattern, string> = {
  * 종목별 오버라이드가 있으면 그것을, 없으면 패턴 기본값을 쓴다.
  */
 export function demoFor(exercise: Exercise): ExerciseDemo {
+  /*
+   * 직접 만든 운동은 자세 요령 · 흔한 실수가 없다 — 그 기계를 모른다. 동작 갈래의 일반 요령을 붙이면 다른 기계 이야기를
+   * 할 수 있다(코치도 이걸 말한다). 동작 그림은 앱이 비슷한 운동 것을 "비슷한 동작"으로 보여 준다.
+   */
+  if (exercise.custom) {
+    return { exerciseId: exercise.id, name: exercise.name, pattern: exercise.pattern, source: 'procedural', cues: [], mistakes: [] };
+  }
   const pattern = PATTERN_DEMOS[exercise.pattern];
   const override = OVERRIDES[exercise.id] ?? {};
 

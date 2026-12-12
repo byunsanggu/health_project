@@ -1,5 +1,5 @@
 import { estimate1RM } from './load.ts';
-import { exerciseById, isAssisted } from './exercises.ts';
+import { catalogExerciseById, exerciseById, isAssisted, isTimed } from './exercises.ts';
 import { workingWeight } from './repmax.ts';
 import { nearestLoadable, type LoadingSpec } from './gym.ts';
 import { LEVEL_LABELS_KO } from './levels.ts';
@@ -182,7 +182,8 @@ export const SEX_SCALE: Record<Anchor, number> = {
   deadlift: 0.72,
 };
 
-export type StartingMethod = 'related-lift' | 'bodyweight-ratio' | 'unknown';
+/** asked — 직접 만든 운동을 만들 때 물어서 정한 처음 무게 */
+export type StartingMethod = 'related-lift' | 'bodyweight-ratio' | 'asked' | 'unknown';
 
 export interface StartingLoad {
   exerciseId: string;
@@ -257,8 +258,69 @@ function recentRelated(
   return best;
 }
 
+/**
+ * 직접 만든 운동의 처음 무게 — 자기 기록이 없을 때(있으면 처방이 그 기록으로 정한다).
+ *
+ *   1. 비슷한 운동(baseId)의 최근 기록이 있으면 그날 가장 센 본세트의 한 번에 들 힘에서 작업 무게를 짐작하고, 다른 종목 기록에서
+ *      옮길 때처럼 85%(FIRST_FROM_RECORD)에 기구가 다를 때의 85%(CROSS_IMPLEMENT)를 한 번 더 곱한다 — 같은 갈래 기구여도
+ *      기계마다 숫자가 다르다(그래서 직접 만든 운동이 생긴다).
+ *   2. 그것도 없으면 만들 때 물어 둔 처음 무게(startKg).
+ *   3. 아무것도 없으면 null — 체중 비율로 짐작하지 않는다(무슨 기계인지 모른다). 앱이 가볍게 한 세트 해 보라고 한다.
+ * 도와주는 기계 · 버티는 종목을 따라 하는 운동은 기록을 옮기지 않는다(숫자 뜻이 다르다).
+ */
+function customStartingLoad(input: StartingLoadInput): StartingLoad {
+  const base = { exerciseId: input.exercise.id, needsCalibration: true };
+  const similarId = input.exercise.baseId;
+  const similar = similarId ? catalogExerciseById(similarId) : undefined;
+  if (similar && !isAssisted(input.exercise) && !isTimed(similar)) {
+    let date: string | null = null;
+    let top = 0;
+    for (const session of input.history ?? []) {
+      let dayTop = 0;
+      for (const set of session.sets) {
+        if (set.exerciseId !== similar.id || set.warmup || set.top || set.painCut || set.reps <= 0 || set.weightKg <= 0) continue;
+        dayTop = Math.max(dayTop, estimate1RM(set));
+      }
+      if (dayTop <= 0) continue;
+      if (date === null || session.date > date) { date = session.date; top = dayTop; } else if (session.date === date) top = Math.max(top, dayTop);
+    }
+    if (date !== null) {
+      const working = workingWeightFor(top, input.repRange.max, input.targetRir) * FIRST_FROM_RECORD * CROSS_IMPLEMENT;
+      const weightKg = input.loading
+        ? nearestLoadable(working, input.loading, 'down')
+        : Math.floor(working / 0.5 + 1e-9) * 0.5;
+      return {
+        ...base,
+        weightKg,
+        method: 'related-lift',
+        confidence: 'medium',
+        rationale: `비슷한 운동(${similar.name}) 최근 기록으로 짐작한 무게입니다. 기계가 달라 숫자가 다를 수 있어 가볍게 잡았습니다 — ` +
+          '가벼우면 숫자를 눌러 올리세요.',
+      };
+    }
+  }
+  const asked = (input.exercise as Exercise & { startKg?: number }).startKg;
+  if (typeof asked === 'number' && asked > 0) {
+    return {
+      ...base,
+      weightKg: input.loading ? nearestLoadable(asked, input.loading, 'nearest') : round(asked, 0.5),
+      method: 'asked',
+      confidence: 'low',
+      rationale: '처음 무게는 운동을 만들 때 정한 값입니다. 해 보고 가볍거나 무거우면 숫자를 눌러 고치세요.',
+    };
+  }
+  return {
+    ...base,
+    weightKg: null,
+    method: 'unknown',
+    confidence: 'low',
+    rationale: '처음 하는 운동이라 무게를 짐작할 수 없습니다. 가볍게 한 세트 해 보고, 숫자를 눌러 무게를 고치세요.',
+  };
+}
+
 /** 첫 수행 종목의 중량을 제안한다. */
 export function suggestStartingLoad(input: StartingLoadInput): StartingLoad {
+  if (input.exercise.custom) return customStartingLoad(input);
   const mapping = ANCHOR_FACTORS[input.exercise.id];
   const base = {
     exerciseId: input.exercise.id,

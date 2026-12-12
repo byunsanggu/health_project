@@ -16,6 +16,7 @@ export * from './intensity.ts';
 export * from './conditioning.ts';
 export * from './consent.ts';
 export * from './exercises.ts';
+export * from './customExercises.ts';
 export * from './demos.ts';
 export { motionFor, faultsFor, motionIds } from './motions.ts';
 export { stretchMotionFor, stretchMotionIds, stretchStyle, mirrorClip, mirrorPose, cardioMotionFor, cardioMotionIds, type StretchStyle } from './motionsStretch.ts';

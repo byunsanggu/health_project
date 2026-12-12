@@ -1,4 +1,5 @@
 import { EXERCISES } from './exercises.ts';
+import { sanitizeCustomExercises } from './customExercises.ts';
 import { normalizeFoodLog, type FoodEntry } from './foodLog.ts';
 import { TRAINING_STYLES } from './styles.ts';
 import { isRoutineShape } from './routine.ts';
@@ -37,6 +38,8 @@ export const BACKUP_SETTING_KEYS: readonly string[] = [
   'restBand', 'restOverrides', 'restAlerts', 'voiceOn', 'voiceRate', 'voicePitch', 'voiceName', 'autoCount', 'nudgeOn',
   'tempo', 'tempoByExercise', 'tempoVersion', 'machineSettings', 'machineKnown', 'machinePound',
   'mistakeFlags', 'diet', 'customRoutine', 'repOverrides', 'topSet',
+  // 직접 만든 운동 — 기록이 이 정의로 이름을 찾는다. 기록을 합치기만 하는 불러오기에서도 앱이 정의는 합친다
+  'customExercises',
 ];
 
 export interface Backup {
@@ -226,7 +229,9 @@ function readAnswers(raw: unknown): OnboardingAnswers | null {
  * 프로그램은 지금 앱의 종목으로만 짜여 있어야 한다. 예전 판에 있다가 빠진 종목이
  * 하나라도 있으면 그 날 세션을 못 만든다 — 그럴 땐 버리고 설문 답으로 다시 짠다.
  */
-function readProgram(raw: unknown): TrainingProgram | null {
+function readProgram(raw: unknown, customIds: ReadonlySet<string> = new Set()): TrainingProgram | null {
+  // 내 루틴으로 짠 프로그램에는 직접 만든 운동이 들 수 있다 — 같은 파일에 정의가 있는 것만 받는다
+  const known = (id: unknown): boolean => typeof id === 'string' && (EXERCISE_IDS.has(id) || customIds.has(id));
   if (!isPlain(raw) || typeof raw.name !== 'string' || !isInteger(raw.daysPerWeek, 1, 7)) return null;
   if (!Array.isArray(raw.templates) || raw.templates.length === 0) return null;
   const templatesOk = raw.templates.every((template) =>
@@ -234,7 +239,7 @@ function readProgram(raw: unknown): TrainingProgram | null {
     (template.setCap === undefined || isNumber(template.setCap, 1, 100)) &&
     Array.isArray(template.slots) && template.slots.length > 0 &&
     template.slots.every((slot) =>
-      isPlain(slot) && typeof slot.exerciseId === 'string' && EXERCISE_IDS.has(slot.exerciseId) &&
+      isPlain(slot) && known(slot.exerciseId) &&
       isInteger(slot.sets, 1, 20) && isPlain(slot.repRange) &&
       isInteger(slot.repRange.min, 1, 100) && isInteger(slot.repRange.max, 1, 100) &&
       (slot.repRange.min as number) <= (slot.repRange.max as number)));
@@ -249,7 +254,7 @@ function readProgram(raw: unknown): TrainingProgram | null {
     slots: (template.slots as Record<string, unknown>[]).map((slot) => {
       const alternate = slot.alternate;
       if (alternate === undefined) return slot;
-      const ok = isPlain(alternate) && typeof alternate.exerciseId === 'string' && EXERCISE_IDS.has(alternate.exerciseId) &&
+      const ok = isPlain(alternate) && known(alternate.exerciseId) &&
         isPlain(alternate.repRange) && isInteger(alternate.repRange.min, 1, 100) && isInteger(alternate.repRange.max, 1, 100) &&
         (alternate.repRange.min as number) <= (alternate.repRange.max as number);
       if (ok) return slot;
@@ -332,6 +337,8 @@ const SETTING_CHECKS: Record<string, (value: unknown) => boolean> = {
   diet: isPlain,
   // 지금 앱에 없는 종목은 앱이 sanitizeRoutine으로 걸러 낸다
   customRoutine: isRoutineShape,
+  // 모양은 아래 readSettings가 하나씩 고른다(sanitizeCustomExercises)
+  customExercises: Array.isArray,
 };
 
 function readSettings(raw: unknown): Record<string, unknown> {
@@ -340,6 +347,12 @@ function readSettings(raw: unknown): Record<string, unknown> {
   for (const key of BACKUP_SETTING_KEYS) {
     const check = SETTING_CHECKS[key];
     if (raw[key] !== undefined && raw[key] !== null && check && check(raw[key])) out[key] = raw[key];
+  }
+  // 직접 만든 운동 — 모양이 맞는 것만, 숫자는 비슷한 운동에서 다시 물려받는다. 남는 게 없으면 칸을 뺀다
+  if (out.customExercises !== undefined) {
+    const list = sanitizeCustomExercises(out.customExercises);
+    if (list.length > 0) out.customExercises = list;
+    else delete out.customExercises;
   }
   return out;
 }
@@ -388,6 +401,8 @@ export function readBackup(text: string): BackupResult {
 
   const gyms = isPlain(raw['헬스장']) ? raw['헬스장'] : {};
   const exported = typeof raw['내보낸시각'] === 'string' ? raw['내보낸시각'].slice(0, 10) : null;
+  const settings = readSettings(raw['설정']);
+  const customIds = new Set(((settings.customExercises ?? []) as { id: string }[]).map((exercise) => exercise.id));
 
   return {
     ok: true,
@@ -395,13 +410,13 @@ export function readBackup(text: string): BackupResult {
       exportedAt: isCalendarDate(exported) ? exported : null,
       format,
       answers: readAnswers(raw['설문']),
-      program: readProgram(raw['프로그램']),
+      program: readProgram(raw['프로그램'], customIds),
       lifter: readLifter(raw['신체']),
       gymBook: readGymBook(gyms['목록']),
       sessions,
       checkIns: [...checkInsByDate.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
       foodLog: normalizeFoodLog(raw['식단기록']).filter((entry) => isCalendarDate(entry.date)),
-      settings: readSettings(raw['설정']),
+      settings,
       dropped,
     },
   };

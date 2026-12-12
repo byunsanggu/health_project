@@ -24,7 +24,7 @@
  */
 import { buildStreak, hasWorkout } from './streak.ts';
 import { oneRepMax } from './repmax.ts';
-import { exerciseById, isAssisted, isTimed } from './exercises.ts';
+import { exerciseById, exerciseLabel, isAssisted, isTimed } from './exercises.ts';
 import { isGymSpecific, machineOf } from './gymWeight.ts';
 import { MEANINGFUL_KG } from './comparison.ts';
 import { addDays, weekStart } from './volume.ts';
@@ -265,7 +265,7 @@ export function recapMostImproved(
     }
     const raw = last - first;
     if (raw < MEANINGFUL_KG) continue;
-    const name = exerciseOf(scope.exerciseId, options.index)?.name ?? scope.exerciseId;
+    const name = exerciseLabel(scope.exerciseId, options.index);
     if (!best || raw > best.raw || (raw === best.raw && scope.byDate.size > best.sessions)) {
       best = { exerciseId: scope.exerciseId, name, gainKg: roundHalf(raw), sessions: scope.byDate.size, raw };
     }

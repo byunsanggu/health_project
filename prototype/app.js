@@ -477,6 +477,7 @@
         blockNews: state.blockNews,
         customRoutine: state.customRoutine,
         lastRoutine: state.lastRoutine,
+        customExercises: state.customExercises,
         liftOrder: state.liftOrder,
         supersets: state.supersets,
         restBand: state.restBand,
@@ -882,6 +883,9 @@
       state.blockHistory = settings.blockHistory || ['hypertrophy'];
       state.block = settings.block || null;
       state.blockNews = settings.blockNews || null;
+      // 직접 만든 운동을 먼저 건다 — 내 루틴 · 기록이 그 id로 종목을 찾는다
+      state.customExercises = E.sanitizeCustomExercises(settings.customExercises);
+      applyCustomExercises();
       state.customRoutine = settings.customRoutine || null;
       state.lastRoutine = settings.lastRoutine ? E.sanitizeRoutine(settings.lastRoutine, index) : null;
       reconcileRoutine();
@@ -1577,6 +1581,11 @@
     customRoutine: null,
     /* 끈 내 루틴 — 앱 프로그램으로 돌아가거나 설정을 다시 해도 지우지 않고 넣어 둔다 */
     lastRoutine: null,
+    /*
+     * 직접 만든 운동(엔진 customExercises.ts) — 이름 · 비슷한 운동(baseId) · 지웠는지(hidden). 기록이 id로 이름을 찾으므로
+     * 지워도 기록이 있으면 남겨 둔다. 바꾸면 applyCustomExercises()로 종목 표(index)에 건다. 이 폰과 내 계정에만.
+     */
+    customExercises: [],
     /* 오늘 PT 세션 진행 — 워밍업 · 스트레칭 · 한 말 · 일시정지. 하루짜리 */
     ptRun: null,
     // PT 몸 풀기를 어디까지 했는지 { date, index, total, done, skipped } — 저장된다
@@ -4352,11 +4361,10 @@
     var best = beginner ? null : E.bestEffort(state.todaySets.filter(function (set) { return doneBefore(set.exerciseId); }),
       rirOptions().rirOffset || 0);
     if (best) {
-      var bestExercise = index.get(best.set.exerciseId);
       var bestLeft = inputMode() !== 'none' ? leftText(best.set.rir) : '';
       details.push(el('p', {
         class: 'asset-note',
-        text: '오늘 가장 힘을 쓴 세트 · ' + (bestExercise ? bestExercise.name : best.set.exerciseId) + ' ' +
+        text: '오늘 가장 힘을 쓴 세트 · ' + liftName(best.set.exerciseId) + ' ' +
           best.set.weightKg + 'kg × ' + best.set.reps + '회' + (bestLeft ? ' (' + bestLeft + ')' : '') +
           ' — 한 번에 약 ' + Math.round(best.value) + 'kg 들 힘(추정)',
       }));
@@ -4851,10 +4859,15 @@
   /** 이 운동 대신 할 만한 운동 — 셋까지, 먼저 고를 것부터(엔진 swapChoices). 이 헬스장 · 오늘 아픈 곳 · 뺀 종목 · 초보 규칙으로 거른다 */
   function swapCandidates(lift) {
     try {
+      var available = E.availableExercises(circuitEquipmentIds());
+      var reachable = {};
+      available.forEach(function (exercise) { reachable[exercise.id] = true; });
+      // 내가 만든 운동도 후보 — 비슷한 운동을 이 헬스장에서 할 수 있으면(그 기계가 있는 헬스장)
+      customChoices().forEach(function (exercise) { if (reachable[exercise.baseId]) available.push(exercise); });
       return E.swapChoices({
         exercise: lift.exercise,
         today: state.lifts.map(function (one) { return one.exercise.id; }),
-        available: E.availableExercises(circuitEquipmentIds()),
+        available: available,
         gym: state.gym,
         pain: activePain(),
         excluded: excludedSet(),
@@ -5091,9 +5104,12 @@
     if (state.restAlerts !== false) notifyWorker({ type: 'rest:start', endsAt: rest.endsAt, body: nextLift.exercise.name + particleOf(nextLift.exercise.name, '으로/로') + ' 넘어가세요.' });
     var lines = (lead || []).concat(E.transitionLines(style, {
       nextName: nextLift.exercise.name,
+      // 내가 만든 운동은 이름 녹음이 없다 — "다음 동작입니다"(이름은 화면에만)
+      named: nameSpoken(nextLift.exercise),
       // 기계 세팅 칸은 뺐다 — 예전에 적어 둔 세팅은 지우지 않고 두지만 읽어 주지 않는다(고칠 곳이 없는 글을 "화면에 적어 두었습니다"라고 하지 않게)
       machineSetting: null,
-      firstTime: !triedBefore(nextLift.exercise) && E.hasSetting(nextLift.exercise),
+      // 내가 만든 운동은 세팅 순서가 없다 — "가서 세팅부터 같이 봐요"라고 해 놓고 아무 말도 안 하게 되므로 하지 않는다
+      firstTime: nameSpoken(nextLift.exercise) && !triedBefore(nextLift.exercise) && E.hasSetting(nextLift.exercise),
       seconds: Math.round(restRemaining() / 15) * 15,
     }));
     var said = coachSay(lines);
@@ -5170,7 +5186,8 @@
     }
     var at = state.lifts.indexOf(fresh);
     followCoachSaid(oldIds);
-    var program = forever ? foreverProgram(lift, exercise) : null;
+    // 내가 만든 운동은 프로그램 자리에 넣지 않는다 — 프로그램은 저절로 바뀌지 않는다(오늘만 · 내 루틴에서만 쓴다)
+    var program = forever && !exercise.custom ? foreverProgram(lift, exercise) : null;
     if (program) {
       state.program = program;
       state.nextMainCache = null;
@@ -5308,30 +5325,34 @@
     var choices = swapCandidates(lift);
     var forever = false;
     var body = [];
+    // 바꿀 운동 한 줄 — 비슷한 운동 셋(첫 줄이 추천)과 이름으로 찾은 운동이 같이 쓴다
+    var swapRow = function (exercise, recommended) {
+      var preview = swapPreview(lift, exercise);
+      return el('button', {
+        type: 'button', class: 'menu-row swap-row with-thumb' + (recommended ? ' recommended' : ''),
+        'data-exercise': exercise.id,
+        'aria-label': exercise.name + (recommended ? ' (추천)' : '') + ' — ' + preview.text + (preview.guessed ? ' · 처음 — 가볍게 시작' : '') +
+          ' · 누르면 바꿉니다',
+        onclick: function () { swapLift(liftIndex, exercise, forever); },
+      }, [
+        liftThumb(exercise, true),
+        el('span', { class: 'plan-main' }, [
+          el('span', { class: 'name' }, [
+            el('span', { text: exercise.name }),
+            recommended ? el('span', { class: 'swap-pick', text: '추천' }) : null,
+          ]),
+          el('span', { class: 'plan-sets', text: preview.text }),
+          preview.guessed ? el('span', { class: 'swap-guess', text: '처음 — 가볍게 시작' }) : null,
+        ]),
+        el('span', { class: 'detail', text: '›' }),
+      ]);
+    };
     if (choices.length === 0) {
       body.push(el('p', { class: 'asset-note swap-none', text: '이 헬스장에서 ' + withParticleJs(lift.exercise.name, '을/를') +
         ' 대신할 만한 비슷한 운동을 못 찾았습니다.' }));
     } else {
       body.push(el('div', { class: 'summary-list swap-list' }, choices.map(function (choice, i) {
-        var preview = swapPreview(lift, choice.exercise);
-        return el('button', {
-          type: 'button', class: 'menu-row swap-row with-thumb' + (i === 0 ? ' recommended' : ''),
-          'data-exercise': choice.exercise.id,
-          'aria-label': choice.exercise.name + (i === 0 ? ' (추천)' : '') + ' — ' + preview.text + (preview.guessed ? ' · 처음 — 가볍게 시작' : '') +
-            ' · 누르면 바꿉니다',
-          onclick: function () { swapLift(liftIndex, choice.exercise, forever); },
-        }, [
-          liftThumb(choice.exercise, true),
-          el('span', { class: 'plan-main' }, [
-            el('span', { class: 'name' }, [
-              el('span', { text: choice.exercise.name }),
-              i === 0 ? el('span', { class: 'swap-pick', text: '추천' }) : null,
-            ]),
-            el('span', { class: 'plan-sets', text: preview.text }),
-            preview.guessed ? el('span', { class: 'swap-guess', text: '처음 — 가볍게 시작' }) : null,
-          ]),
-          el('span', { class: 'detail', text: '›' }),
-        ]);
+        return swapRow(choice.exercise, i === 0);
       })));
       var slot = foreverSlot(lift);
       if (slot) {
@@ -5356,6 +5377,35 @@
         body.push(toggle);
       }
     }
+    /*
+     * 셋 중에 없으면 이름으로 — 이 헬스장 기구 · 비슷한 부위와 상관없이 아무 운동이나(오늘 목록에 있는 것은 빼고).
+     * 글자가 있으면 맨 아래에 "‘입력’ 직접 추가하기 ›"가 늘 있다 — 카탈로그에 없는 기계도 바꿔서 기록한다.
+     */
+    var today = {};
+    state.lifts.forEach(function (one) { today[one.exercise.id] = true; });
+    var found = el('div', { class: 'summary-list swap-found' }, []);
+    var drawFound = function () {
+      var query = swapSearch.value.trim();
+      found.textContent = '';
+      if (!query) return;
+      var ranked = {};
+      E.EXERCISES.concat(customChoices()).filter(function (exercise) {
+        if (today[exercise.id] || E.CONDITIONING_ONLY.has(exercise.id)) return false;
+        ranked[exercise.id] = E.exerciseQueryRank(exercise, query);
+        return ranked[exercise.id] >= 0;
+      }).sort(function (a, b) { return ranked[a.id] - ranked[b.id]; }).slice(0, 6).forEach(function (exercise) {
+        found.appendChild(swapRow(exercise, false));
+      });
+      found.appendChild(customCreateRow(query, function () {
+        openCustomCreate(query, { verb: '이걸로 바꾸기', skip: today, onUse: function (exercise) { swapLift(liftIndex, exercise, false); } });
+      }));
+    };
+    var swapSearch = el('input', {
+      type: 'search', class: 'text-input swap-search', placeholder: '다른 운동 이름으로 찾기',
+      'aria-label': '다른 운동 이름으로 찾기', oninput: drawFound,
+    });
+    body.push(el('div', { class: 'swap-search-box' }, [swapSearch, found]));
+
     var links = [];
     if (liftIndex < state.lifts.length - 1) {
       links.push(el('button', { type: 'button', class: 'link-btn swap-later', text: '나중에 하기', onclick: function () { swapLater(liftIndex); } }));
@@ -5675,7 +5725,62 @@
     return { stage: stage, controls: controls };
   }
 
+  /**
+   * 운동 그림 한 장 — 구운 3D 그림, 없으면 쓰는 근육 · 기구 그림. 내가 만든 운동은 비슷한 운동의 그림에 "비슷한 동작"
+   * 꼬리표를 단다(그 운동의 그림은 없다). 부위 · 기구만 골라 만든 운동은 동작을 모르니 근육 · 기구 그림 그대로.
+   */
+  function stillPic(exercise, size) {
+    var like = motionLookAlike(exercise);
+    var shown = like || exercise;
+    var pic = hasThumb('ex', shown.id)
+      ? thumbInto(el('span', { class: 'lift-thumb', 'aria-hidden': 'true' }, []), 'ex', shown.id, size, '')
+      : liftThumb(exercise);
+    if (like) {
+      pic.classList.add('alike');
+      pic.appendChild(el('span', { class: 'alike-tag', text: '비슷한 동작' }));
+    }
+    return pic;
+  }
+
+  /**
+   * 내가 만든 운동의 동작 보기 — 그 운동의 동작 그림 · 자세 요령은 없다(그 기계를 모른다). 비슷한 운동을 골랐으면 그 동작을
+   * "비슷한 동작" 꼬리표와 함께 보여 준다 — 기계가 달라도 움직임의 모양은 같고, 꼬리표가 다른 기계라는 것을 말한다.
+   * 부위 · 기구만 골랐으면 동작을 모르니 그림을 지어내지 않고 쓰는 근육만.
+   */
+  function openCustomDemo(exercise) {
+    var like = motionLookAlike(exercise);
+    var clip = like ? E.motionFor(like) : null;
+    var supported = Boolean(clip && window.FitDemo3D && window.FitDemo3D.available());
+    var body = [];
+    var poster = like && hasThumb('ex', like.id) ? el('img', {
+      class: 'demo-poster' + (supported ? '' : ' still'), alt: like.name + ' 자세 그림 (비슷한 동작)', decoding: 'async',
+      width: '420', height: '420', src: thumbUrl('ex', like.id, true),
+    }) : null;
+    var canvas = supported ? el('canvas', { class: 'demo-canvas', 'aria-label': like.name + ' 동작 — 비슷한 동작' }) : null;
+    if (like && (canvas || poster)) {
+      body.push(el('div', { class: 'demo-stage demo-alike' }, [canvas, poster, el('span', { class: 'alike-tag', text: '비슷한 동작' })]));
+      body.push(el('p', { class: 'hint-line alike-note', text: '‘' + exercise.name + '’의 그림은 없어, 비슷한 운동으로 고른 ‘' +
+        like.name + '’의 동작을 보여 드립니다. 기계가 달라도 움직임은 비슷합니다.' }));
+    } else {
+      body.push(el('p', { class: 'asset-note alike-none', text: like
+        ? '‘' + like.name + '’처럼 계산하는 운동입니다. 그림은 없습니다.'
+        : '부위와 기구만 골라 만든 운동이라 동작 그림이 없습니다. 쓰는 근육은 아래와 같이 셉니다.' }));
+    }
+    musclePanel(exercise).forEach(function (node) { body.push(node); });
+    body.push(el('p', { class: 'hint-line', text: similarText(exercise) + ' — 기록 · 무게 계산을 그 운동처럼 합니다.' }));
+    openModal(exercise.name, '내가 만든 운동', body);
+    if (!canvas) return;
+    state.demo = window.FitDemo3D.mount(canvas, clip, {
+      dark: prefersDark(), contribution: exercise.contribution, pattern: exercise.pattern,
+      onProgress: function () {
+        if (poster && poster.parentNode) poster.parentNode.removeChild(poster);
+        poster = null;
+      },
+    });
+  }
+
   function openDemo(exercise) {
+    if (exercise && exercise.custom) { openCustomDemo(exercise); return; }
     var body = [];
 
     var filmed = filmedStage(exercise);
@@ -7016,7 +7121,7 @@
 
   function renderStyleSuggestion(tip) {
     var target = E.REP_STYLES.filter(function (item) { return item.id === tip.style; })[0];
-    var names = tip.exerciseIds.map(function (id) { return index.get(id) ? index.get(id).name : id; });
+    var names = tip.exerciseIds.map(liftName);
     return el('div', { class: 'notice rep-suggest rep-suggest-style' }, [
       el('div', { class: 'label', text: '평소 반복 스타일' }),
       el('div', { text: '최근 종목 ' + names.length + '개를 계획보다 ' + (tip.style === 'light' ? '많이' : '적게') +
@@ -7260,7 +7365,7 @@
       body.push(el('div', { class: 'summary-list rep-own-list' }, own.map(function (id) {
         var exercise = index.get(id);
         return el('div', { class: 'rep-own-row' }, [
-          el('span', { class: 'name', text: exercise ? exercise.name : id }),
+          el('span', { class: 'name', text: exercise ? exercise.name : liftName(id) }),
           el('span', { class: 'plan-sets', text: E.repLabel(state.repOverrides[id]) }),
           el('button', {
             type: 'button', class: 'pick', text: '되돌리기',
@@ -9674,7 +9779,7 @@
       var at = state.lifts.findIndex(function (lift) { return lift.exercise.id === moving; });
       if (at >= 0) state.liftCursor = at;
     }
-    pushLog('순서 변경', '<b>' + (index.get(moving) ? index.get(moving).name : moving) +
+    pushLog('순서 변경', '<b>' + liftName(moving) +
       '</b> ' + (to < from ? '위로' : '아래로') + ' 옮겼습니다.');
   }
 
@@ -9727,6 +9832,10 @@
         // 끼워 넣는 종목은 대개 오늘 하는 부위의 보조 종목이다
         prefer: todayMuscleList(),
         onPick: addExtraLift,
+        // 검색칸에 글자가 있으면 맨 아래 "‘입력’ 직접 추가하기 ›" — 목록에 없는 운동을 그 이름으로 만들어 넣는다
+        onCreate: function (query) {
+          openCustomCreate(query, { verb: '오늘 운동에 넣기', skip: already, onUse: addExtraLift });
+        },
       });
       results.textContent = '';
       body.forEach(function (node) { results.appendChild(node); });
@@ -9735,22 +9844,27 @@
   }
 
   /**
-   * 종목 고르는 목록 — 부위 칩과 부위별 묶음. 오늘 종목 추가와 내 루틴 편집이 같이 쓴다.
+   * 종목 고르는 목록 — 부위 칩과 부위별 묶음. 오늘 종목 추가와 내 루틴 편집이 같이 쓴다. 운동 직접 추가의
+   * "가장 비슷한 운동"도 같은 목록이다(pool로 카탈로그만).
    *
    * opts: query(이름) · region(고른 부위 칩) · onRegion(region) · skip({ 종목id: true } — 이미
-   * 있는 것) · prefer(앞에 둘 근육) · onPick(exercise)
+   * 있는 것) · prefer(앞에 둘 근육) · onPick(exercise) · pool(고를 종목, 없으면 카탈로그 + 내가 만든 운동) ·
+   * top(부위 칩 바로 아래에 둘 줄) · onCreate(query) — 있으면 검색어가 있을 때 맨 아래 "‘입력’ 직접 추가하기 ›"
    */
   function exerciseChoiceList(opts) {
     var entry = currentGymEntry();
     var query = (opts.query || '').trim();
     var skip = opts.skip || {};
     var body = [];
+    var pool = opts.pool || E.EXERCISES.concat(customChoices());
 
-    var candidates = E.EXERCISES.filter(function (exercise) {
+    var queryRank = {};
+    var candidates = pool.filter(function (exercise) {
       if (skip[exercise.id]) return false;
       if (!query) return true;
-      // '사레레' · '덤벨컬'처럼 흔히 부르는 이름과 띄어쓰기 다른 것도 찾는다
-      return E.matchesExerciseQuery(exercise, query);
+      // '사레레' · '덤벨컬' · '벤치'처럼 흔히 부르는 이름 · 줄임말과 띄어쓰기 다른 것도 찾는다
+      queryRank[exercise.id] = E.exerciseQueryRank(exercise, query);
+      return queryRank[exercise.id] >= 0;
     });
 
     /*
@@ -9787,7 +9901,14 @@
       }) ? 4 : 0;
       return offToday + missing + hurts;
     };
-    candidates = candidates.slice().sort(function (a, b) { return rank(a) - rank(b); });
+    /*
+     * 이름으로 찾을 때는 맞는 정도가 먼저다 — "벤치"를 치면 이름(줄임말)이 같은 바벨 벤치프레스가 맨 위, 그 종목의 부위 묶음이
+     * 맨 앞. 오늘 부위 · 이 헬스장 · 아픈 곳은 그다음이다.
+     */
+    candidates = candidates.slice().sort(function (a, b) {
+      return (query ? queryRank[a.id] - queryRank[b.id] : 0) || rank(a) - rank(b);
+    });
+    if (query && candidates.length) prefer = [E.primaryMuscle(candidates[0])].concat(prefer);
 
     /*
      * 부위로 묶는다 — 가슴은 가슴끼리, 등은 등끼리. 섞어 늘어놓으면 가슴 종목 사이에
@@ -9806,7 +9927,10 @@
         });
       })));
 
-    if (candidates.length === 0) {
+    (opts.top || []).forEach(function (node) { if (node) body.push(node); });
+
+    // 직접 추가할 수 있으면 아래 "직접 추가하기"가 그 자리의 답이다
+    if (candidates.length === 0 && !opts.onCreate) {
       body.push(el('p', { class: 'hint-line', text: '그 이름으로는 없습니다. 다르게 쳐 보세요.' }));
     }
 
@@ -9838,11 +9962,18 @@
         ]);
       })));
     });
+    // 검색칸에 글자가 있으면 맨 아래에 늘 — 찾은 것이 있어도(그 이름이 없을 수 있다), 없으면 이 줄 하나
+    if (opts.onCreate && query) {
+      body.push(el('div', { class: 'summary-list custom-create-wrap' }, [
+        customCreateRow(query, function () { opts.onCreate(query); }),
+      ]));
+    }
     return body;
   }
 
-  /** "덤벨 · 측면 삼각근" — 묶음 이름(가슴)과 같은 근육 이름은 다시 적지 않는다. */
+  /** "덤벨 · 측면 삼각근" — 묶음 이름(가슴)과 같은 근육 이름은 다시 적지 않는다. 내가 만든 운동은 "내가 만든 운동 · 머신" */
   function rowDetail(exercise, groupLabel) {
+    if (exercise.custom) return ['내가 만든 운동', E.EQUIPMENT_LABELS_KO[exercise.equipment]].filter(Boolean).join(' · ');
     var muscle = E.MUSCLE_LABELS_KO[E.primaryMuscle(exercise)];
     return [E.EQUIPMENT_LABELS_KO[exercise.equipment], muscle && muscle !== groupLabel ? muscle : null]
       .filter(Boolean).join(' · ') || exercise.pattern;
@@ -9856,6 +9987,437 @@
       particleOf(exercise.name, '을/를') + ' 오늘 목록에 넣었습니다.');
     modal.close();
     render();
+  }
+
+  /* ── 운동 직접 추가하기 ─────────────────────────────
+
+     "운동 명도 직접 입력하는 건 어때?" — 헬스장에는 카탈로그에 없는 기계가 있고, 같은 운동을 다르게 부르기도 한다.
+     한 것을 적을 데가 없으면 기록에 구멍이 나고, 구멍 난 기록은 안 쓰게 된다.
+
+     찾기가 먼저다 — 종목 추가 · 바꾸기 창의 검색칸에 글자가 있으면 맨 아래에 "‘입력’ 직접 추가하기 ›"가 늘 있다.
+     누르면 두 단계: 이름 → 가장 비슷한 운동 하나(모르면 부위 · 기구만). 해부학은 묻지 않는다. 친 이름이 있는 운동과
+     아주 가까우면 먼저 "혹시 이 운동인가요?"를 묻는다 — 같은 운동을 이름만 다르게 또 만들지 않게.
+
+     만든 운동은 비슷한 운동의 기여도 · 무게 칸을 물려받아 그 운동처럼 계산한다(엔진 customExercises.ts). 그림은 없다 —
+     목록 그림은 쓰는 근육 · 기구 그림(다른 기계 사진을 붙이면 그 기계인 줄 안다), 동작 보기 · 운동 화면의 동작은 비슷한
+     운동 것을 "비슷한 동작" 꼬리표와 함께. 부위 · 기구만 골랐으면 동작을 모르니 그림만. 코치는 이름을 소리로 부르지 않는다
+     (녹음이 없다) — 이름 없는 말("다음 동작입니다")을 하고 이름은 화면에만.
+  ── */
+
+  /** 직접 만든 운동을 종목 표에 건다 — 엔진(exerciseById)과 이 화면의 index 둘 다. 목록을 바꿀 때마다 부른다. */
+  function applyCustomExercises() {
+    var list = state.customExercises || [];
+    E.setCustomExercises(list);
+    var stale = [];
+    index.forEach(function (_, id) { if (E.isCustomId(id)) stale.push(id); });
+    stale.forEach(function (id) { index.delete(id); });
+    list.forEach(function (exercise) { index.set(exercise.id, exercise); });
+  }
+
+  /** 고르는 목록(종목 추가 · 바꾸기 · 내 루틴)에 보일 직접 만든 운동 — 지운 것은 뺀다 */
+  function customChoices() {
+    return E.visibleCustomExercises(state.customExercises);
+  }
+
+  /** 화면에 쓰는 종목 이름 — 정의를 잃은 id(지운 운동 · 예전 백업)는 "지운 운동" */
+  function liftName(id) {
+    return E.exerciseLabel(id, index);
+  }
+
+  /** 코치 말에 넣는 이름 — 직접 만든 운동은 녹음이 없어 화면에만(소리로는 빠진다, 엔진 screenOnly) */
+  function sayName(exercise) {
+    if (!exercise) return '';
+    return exercise.custom ? E.screenOnly(exercise.name) : exercise.name;
+  }
+
+  /** 코치가 이름을 소리로 부를 수 있는가 — 녹음은 카탈로그 이름뿐이다 */
+  function nameSpoken(exercise) {
+    return !(exercise && exercise.custom);
+  }
+
+  /** 직접 만든 운동이 따라 하는 비슷한 운동(카탈로그) — 없으면 null */
+  function lookAlike(exercise) {
+    return exercise && exercise.custom && exercise.baseId ? E.catalogExerciseById(exercise.baseId) || null : null;
+  }
+
+  /** 동작 그림으로 보여 줄 비슷한 운동 — 부위 · 기구만 고른 운동은 동작을 모르니 없다 */
+  function motionLookAlike(exercise) {
+    return exercise && !exercise.generic ? lookAlike(exercise) : null;
+  }
+
+  /** "비슷한 운동: 리버스 펙덱" · 부위 · 기구만 골랐으면 "가슴 · 머신으로 계산" */
+  function similarText(exercise) {
+    var base = lookAlike(exercise);
+    if (!base) return '내가 만든 운동';
+    if (exercise.generic) {
+      var region = E.BODY_REGIONS.filter(function (item) { return item.muscles.indexOf(E.primaryMuscle(base)) >= 0; })[0];
+      var regionLabel = region ? (region.id === 'core' ? '복근' : region.label) : '';
+      return [regionLabel, E.EQUIPMENT_LABELS_KO[base.equipment]].filter(Boolean).join(' · ') + '으로 계산';
+    }
+    return '비슷한 운동: ' + base.name;
+  }
+
+  /** 그 종목 기록이 있는가(오늘 것까지) */
+  function hasRecordsOf(id) {
+    return E.customHasRecords(state.history, id) || (state.todaySets || []).some(function (set) { return set.exerciseId === id && set.reps > 0; });
+  }
+
+  /** "‘펙덱 리어델트’ 직접 추가하기 ›" — 검색칸에 글자가 있으면 결과 맨 아래에 늘 있다 */
+  function customCreateRow(query, onClick) {
+    var name = E.cleanCustomName(query);
+    return el('button', {
+      type: 'button', class: 'menu-row custom-create', onclick: onClick,
+      'aria-label': '‘' + name + '’ 직접 추가하기 — 목록에 없는 운동을 이 이름으로 만듭니다',
+    }, [
+      el('span', { class: 'plan-main' }, [
+        el('span', { class: 'name', text: '‘' + name + '’ 직접 추가하기' }),
+        el('span', { class: 'plan-sets', text: '목록에 없는 운동을 이 이름으로 만듭니다' }),
+      ]),
+      el('span', { class: 'detail', text: '›' }),
+    ]);
+  }
+
+  /**
+   * 운동 직접 추가하기. query — 검색칸 글(이름 칸에 그대로 넣는다). opts: verb(마지막 버튼 글 — "오늘 운동에 넣기" · "이걸로
+   * 바꾸기") · onUse(exercise) — 고르거나 만든 운동으로 할 일 · skip({ id: true } — 오늘 이미 있는 운동, "혹시"에서 뺀다).
+   */
+  function openCustomCreate(query, opts) {
+    var skip = opts.skip || {};
+    var flow = {
+      name: E.cleanCustomName(query), baseId: null, generic: false, region: null, implement: null,
+      baseQuery: '', baseRegion: 'all', startKg: '',
+    };
+
+    var useExisting = function (exercise) {
+      if (exercise.custom && exercise.hidden) {
+        state.customExercises = E.restoreCustomExercise(state.customExercises, exercise.id);
+        applyCustomExercises();
+        exercise = index.get(exercise.id) || exercise;
+        pushLog('내가 만든 운동', '<b>' + exercise.name + '</b>' + particleOf(exercise.name, '을/를') + ' 다시 꺼냈습니다.');
+        persist();
+      }
+      opts.onUse(exercise);
+    };
+
+    var exerciseRow = function (exercise, cls, onClick) {
+      return el('button', { type: 'button', class: 'add-lift-row ' + (cls || ''), 'data-exercise': exercise.id, onclick: onClick }, [
+        liftThumb(exercise, true),
+        el('span', { class: 'plan-main' }, [
+          el('span', { class: 'name', text: exercise.name }),
+          el('span', { class: 'plan-sets', text: exercise.custom ? similarText(exercise) : rowDetail(exercise, '') }),
+        ]),
+        el('span', { class: 'detail', text: '›' }),
+      ]);
+    };
+
+    // 0. 혹시 이 운동인가요? — 아주 가까운 것만(엔진 similarExercises), 셋까지
+    var askSimilar = function (near) {
+      openModal('혹시 이 운동인가요?', '운동 직접 추가', [
+        el('p', { class: 'asset-note', text: '‘' + flow.name + '’' + particleOf(flow.name, '과/와') + ' 아주 비슷한 운동이 이미 있습니다. 맞으면 눌러 주세요.' }),
+        el('div', { class: 'summary-list custom-similar' }, near.map(function (exercise) {
+          return exerciseRow(exercise, 'custom-similar-row', function () { useExisting(exercise); });
+        })),
+        el('button', { type: 'button', class: 'finish quiet custom-new', text: '아니요, 새로 만들겠습니다', onclick: askName }),
+      ]);
+    };
+
+    // 1. 이름 — 검색어 그대로, 30자까지. 있는 운동(카탈로그 · 만든 것)과 같은 이름이면 그 운동을 쓰게 한다
+    var askName = function () {
+      var problemLine = el('p', { class: 'hint-line warn custom-name-problem', role: 'status' }, []);
+      var count = el('span', { class: 'custom-count' }, []);
+      var useRow = el('div', { class: 'custom-name-use' }, []);
+      var next = el('button', { type: 'button', class: 'finish custom-next', text: '다음' });
+      var input = el('input', {
+        type: 'text', class: 'text-input custom-name', value: flow.name, maxlength: String(E.CUSTOM_NAME_MAX),
+        placeholder: '예: 펙덱 리어델트', 'aria-label': '운동 이름', autocomplete: 'off',
+      });
+      var check = function () {
+        var problem = E.customNameProblem(input.value, state.customExercises);
+        count.textContent = input.value.trim().length + ' / ' + E.CUSTOM_NAME_MAX;
+        problemLine.textContent = problem && problem.kind !== 'empty' ? problem.message : '';
+        useRow.textContent = '';
+        if (problem && problem.exercise && !skip[problem.exercise.id]) {
+          useRow.appendChild(el('button', {
+            type: 'button', class: 'pick custom-use-existing',
+            text: problem.kind === 'hidden' ? '지운 운동 다시 꺼내 쓰기' : '그 운동 쓰기',
+            onclick: function () { useExisting(problem.exercise); },
+          }));
+        }
+        next.disabled = Boolean(problem);
+        return problem;
+      };
+      input.addEventListener('input', check);
+      input.addEventListener('keydown', function (event) { if (event.key === 'Enter' && !check()) next.click(); });
+      next.addEventListener('click', function () {
+        if (check()) return;
+        flow.name = E.cleanCustomName(input.value);
+        askBase();
+      });
+      openModal('운동 직접 추가', '1 / 2 · 이름', [
+        el('label', { class: 'list-label custom-label' }, [el('span', { text: '운동 이름' }), count]),
+        input,
+        problemLine,
+        useRow,
+        el('p', { class: 'hint-line', text: '헬스장에서 부르는 이름 그대로 적으면 됩니다. 기록에 이 이름으로 남습니다.' }),
+        next,
+      ]);
+      check();
+      setTimeout(function () { try { input.focus(); } catch (err) { void err; } }, 0);
+    };
+
+    // 2. 가장 비슷한 운동 하나 — 종목 추가와 같은 부위 칩 · 묶음 목록. 모르면 "잘 모르겠습니다"로 부위 · 기구만
+    var askBase = function () {
+      var results = el('div', { class: 'add-lift-results' }, []);
+      var search = el('input', {
+        type: 'search', class: 'text-input custom-base-search', value: flow.baseQuery,
+        placeholder: '비슷한 운동 찾기 (예: 펙덱)', 'aria-label': '비슷한 운동 찾기',
+        oninput: function (event) { flow.baseQuery = event.target.value; draw(); },
+      });
+      var unsure = el('button', { type: 'button', class: 'menu-row custom-unsure', onclick: askUnsure }, [
+        el('span', { class: 'plan-main' }, [
+          el('span', { class: 'name', text: '잘 모르겠습니다' }),
+          el('span', { class: 'plan-sets', text: '부위와 기구만 고릅니다' }),
+        ]),
+        el('span', { class: 'detail', text: '›' }),
+      ]);
+      var draw = function () {
+        var body = exerciseChoiceList({
+          query: flow.baseQuery,
+          region: flow.baseRegion,
+          onRegion: function (region) { flow.baseRegion = region; draw(); },
+          pool: E.customBaseChoices(),
+          top: [unsure],
+          onPick: function (exercise) { flow.baseId = exercise.id; flow.generic = false; confirmStep(); },
+        });
+        results.textContent = '';
+        body.forEach(function (node) { results.appendChild(node); });
+      };
+      openModal('가장 비슷한 운동을 하나 골라 주세요', '2 / 2', [
+        el('p', { class: 'asset-note custom-base-note', text: '‘' + flow.name + '’' + particleOf(flow.name, '은/는') +
+          ' 고른 운동처럼 기록하고 무게를 계산합니다. 같은 부위 · 비슷한 기구면 충분합니다.' }),
+        search,
+        results,
+        el('button', { type: 'button', class: 'link-btn custom-back', text: '‹ 이름 고치기', onclick: askName }),
+      ]);
+      draw();
+    };
+
+    // 2-1. 잘 모르겠습니다 — 부위(가슴 · 등 · 어깨 · 팔 · 하체 · 복근) × 기구(바벨 · 덤벨 · 머신 · 케이블 · 맨몸) → 대표 종목
+    var askUnsure = function () {
+      var draw = function () {
+        var allowed = flow.region ? E.customImplementsFor(flow.region) : [];
+        if (flow.implement && allowed.indexOf(flow.implement) < 0) flow.implement = null;
+        var picked = flow.region && flow.implement ? E.customTemplateId(flow.region, flow.implement) : null;
+        openModal('잘 모르겠습니다', '2 / 2 · 부위 · 기구', [
+          el('p', { class: 'asset-note', text: '어디를 쓰는지와 무엇으로 하는지만 고르면, 그 둘로 하는 대표 운동처럼 계산합니다.' }),
+          el('div', { class: 'list-label', text: '부위' }),
+          el('div', { class: 'chip-row custom-regions', role: 'group', 'aria-label': '부위' }, E.CUSTOM_REGIONS.map(function (region) {
+            return el('button', {
+              type: 'button', class: 'chip', 'aria-pressed': String(flow.region === region.id), text: region.label,
+              onclick: function () { flow.region = region.id; draw(); },
+            });
+          })),
+          el('div', { class: 'list-label', text: '기구' }),
+          el('div', { class: 'chip-row custom-implements', role: 'group', 'aria-label': '기구' }, E.CUSTOM_IMPLEMENTS.map(function (item) {
+            var off = Boolean(flow.region) && allowed.indexOf(item.id) < 0;
+            return el('button', {
+              type: 'button', class: 'chip', 'aria-pressed': String(flow.implement === item.id), text: item.label,
+              disabled: !flow.region || off ? '' : null,
+              onclick: function () { flow.implement = item.id; draw(); },
+            });
+          })),
+          flow.region ? null : el('p', { class: 'hint-line', text: '부위를 먼저 고르면 기구를 고를 수 있습니다.' }),
+          el('button', {
+            type: 'button', class: 'finish custom-unsure-next', text: '다음', disabled: picked ? null : '',
+            onclick: function () { if (!picked) return; flow.baseId = picked; flow.generic = true; confirmStep(); },
+          }),
+          el('button', { type: 'button', class: 'link-btn custom-back', text: '‹ 목록에서 고르기', onclick: askBase }),
+        ]);
+      };
+      draw();
+    };
+
+    // 확인 — 무엇을 물려받는지 한 줄, 비슷한 운동 기록도 없으면 처음 무게를 한 번만 묻는다
+    var confirmStep = function () {
+      var base = E.catalogExerciseById(flow.baseId);
+      if (!base) { askBase(); return; }
+      var loaded = !E.isUnloaded(base) && !E.isTimed(base) && !E.isAssisted(base);
+      var asking = loaded && !hasRecordsOf(base.id);
+      var weight = el('input', {
+        type: 'number', class: 'text-input custom-start', inputmode: 'decimal', min: '0', max: '500', step: '0.5',
+        value: flow.startKg, placeholder: '모르면 비워 두세요', 'aria-label': '처음 무게 (kg)',
+        oninput: function (event) { flow.startKg = event.target.value; },
+      });
+      var warn = el('p', { class: 'hint-line warn', role: 'status' }, []);
+      openModal(flow.name, '2 / 2 · 확인', [
+        el('div', { class: 'summary-list custom-confirm' }, [
+          el('div', { class: 'add-lift-row custom-base-row' }, [
+            liftThumb(base, true),
+            el('span', { class: 'plan-main' }, [
+              el('span', { class: 'plan-sets', text: flow.generic ? '이 운동처럼 계산합니다' : '가장 비슷한 운동' }),
+              el('span', { class: 'name', text: base.name }),
+            ]),
+          ]),
+        ]),
+        el('p', { class: 'custom-inherit', text: '기록 · 무게 계산은 ‘' + base.name + '’처럼 합니다' }),
+        asking ? el('label', { class: 'food-field custom-start-field' }, [el('span', { text: '처음 무게 (kg)' }), weight]) : null,
+        asking ? el('p', { class: 'hint-line', text: '‘' + base.name + '’ 기록이 아직 없어 한 번만 여쭙니다. 모르면 비워 두고, 가볍게 한 세트 해 본 뒤 고치면 됩니다.' }) : null,
+        warn,
+        el('button', {
+          type: 'button', class: 'finish custom-save', text: opts.verb || '오늘 운동에 넣기',
+          onclick: function () {
+            var kg = Number(flow.startKg);
+            var made;
+            try {
+              made = E.createCustomExercise(flow.name, base.id, state.customExercises, {
+                generic: flow.generic, startKg: asking && kg > 0 ? kg : null, today: state.todayDate || todayISO(),
+              });
+            } catch (err) {
+              warn.textContent = err && err.message ? err.message : '만들지 못했습니다.';
+              return;
+            }
+            state.customExercises = (state.customExercises || []).concat([made]);
+            applyCustomExercises();
+            pushLog('운동 만들기', '<b>' + made.name + '</b> — ' + (flow.generic ? similarText(made) : '‘' + base.name + '’처럼 계산합니다') + '.');
+            persist();
+            syncSoon();
+            opts.onUse(made);
+          },
+        }),
+        el('button', { type: 'button', class: 'link-btn custom-back', text: '‹ 다른 운동 고르기', onclick: flow.generic ? askUnsure : askBase }),
+      ]);
+    };
+
+    var near = E.similarExercises(flow.name, state.customExercises || []).filter(function (exercise) { return !skip[exercise.id]; });
+    if (near.length) askSimilar(near);
+    else askName();
+  }
+
+  /* ── 내 정보 › 내가 만든 운동 ───────────────────── */
+
+  /** 내가 만든 운동 카드 — 하나도 없으면(지운 것만 있어도) 없다 */
+  function customExercisesCard() {
+    var list = customChoices();
+    if (!list.length) return null;
+    return el('div', { class: 'sheet custom-list' }, [
+      el('div', { class: 'sheet-head' }, [
+        el('h3', { text: '내가 만든 운동' }),
+        el('span', { class: 'meta', text: list.length + '개' }),
+      ]),
+      el('div', { class: 'sheet-body tight summary-list' }, list.map(function (exercise) {
+        return el('button', {
+          type: 'button', class: 'menu-row custom-row', 'data-exercise': exercise.id,
+          onclick: function () { openCustomMenu(exercise); },
+        }, [
+          el('span', { class: 'plan-main' }, [
+            el('span', { class: 'name', text: exercise.name }),
+            el('span', { class: 'plan-sets', text: similarText(exercise) }),
+          ]),
+          el('span', { class: 'detail', text: '›' }),
+        ]);
+      })),
+    ]);
+  }
+
+  function openCustomMenu(exercise) {
+    openModal(exercise.name, '내가 만든 운동', [
+      el('p', { class: 'hint-line', text: similarText(exercise) + ' — 기록 · 무게 계산을 그 운동처럼 합니다.' }),
+      menuList([
+        { label: '동작 보기', hint: motionLookAlike(exercise) ? '비슷한 운동의 동작 · 쓰는 근육' : '쓰는 근육', run: function () { openDemo(exercise); } },
+        { label: '이름 바꾸기', hint: '지난 기록도 새 이름으로 보입니다', cls: 'custom-rename', run: function () { openCustomRename(exercise); } },
+        { label: '지우기', hint: hasRecordsOf(exercise.id) ? '기록은 남기고 목록에서만 뺍니다' : '아직 기록이 없습니다', cls: 'custom-delete', run: function () { openCustomDelete(exercise); } },
+      ]),
+    ]);
+  }
+
+  function openCustomRename(exercise) {
+    var problemLine = el('p', { class: 'hint-line warn custom-name-problem', role: 'status' }, []);
+    var save = el('button', { type: 'button', class: 'finish custom-rename-save', text: '바꾸기' });
+    var input = el('input', {
+      type: 'text', class: 'text-input custom-name', value: exercise.name, maxlength: String(E.CUSTOM_NAME_MAX),
+      'aria-label': '새 이름', autocomplete: 'off',
+    });
+    var check = function () {
+      var problem = E.customNameProblem(input.value, state.customExercises, exercise.id);
+      problemLine.textContent = problem && problem.kind !== 'empty' ? problem.message : '';
+      save.disabled = Boolean(problem) || E.cleanCustomName(input.value) === exercise.name;
+      return problem;
+    };
+    input.addEventListener('input', check);
+    save.addEventListener('click', function () {
+      if (check()) return;
+      var name = E.cleanCustomName(input.value);
+      state.customExercises = E.renameCustomExercise(state.customExercises, exercise.id, name);
+      applyCustomExercises();
+      // 오늘 목록의 그 운동도 새 이름으로(목록은 종목 객체를 들고 있다)
+      rebuildSession();
+      pushLog('내가 만든 운동', '<b>' + exercise.name + '</b> → <b>' + name + '</b> — 지난 기록도 새 이름으로 보입니다.');
+      persist();
+      syncSoon();
+      modal.close();
+      render();
+    });
+    openModal('이름 바꾸기', exercise.name, [
+      input,
+      problemLine,
+      el('p', { class: 'hint-line', text: '기록은 운동마다 붙어 있어서, 지난 기록도 새 이름으로 보입니다.' }),
+      save,
+    ]);
+    check();
+  }
+
+  function openCustomDelete(exercise) {
+    var records = hasRecordsOf(exercise.id);
+    var routine = state.customRoutine;
+    var inRoutine = Boolean(routine && routine.days.some(function (day) {
+      return day.slots.some(function (slot) { return slot.exerciseId === exercise.id; });
+    }));
+    var lonely = inRoutine && routine.days.some(function (day) {
+      return day.slots.length === 1 && day.slots[0].exerciseId === exercise.id;
+    });
+    if (lonely) {
+      openModal('지우기', exercise.name, [
+        el('p', { class: 'asset-note', text: '내 루틴에 이 운동만 있는 날이 있습니다. 내 루틴에서 그날을 먼저 고쳐 주세요.' }),
+        el('button', { type: 'button', class: 'finish quiet', text: '닫기', onclick: function () { modal.close(); } }),
+      ]);
+      return;
+    }
+    openModal('지우기', exercise.name, [
+      el('p', { class: 'asset-note custom-delete-note', text: records
+        ? '기록은 남기고 목록에서만 뺍니다. 지난 기록은 이 이름 그대로 보이고, 종목 추가 · 바꾸기에는 나오지 않습니다.'
+        : '아직 기록이 없어 그대로 지웁니다.' }),
+      inRoutine ? el('p', { class: 'hint-line', text: '내 루틴에서도 뺍니다.' }) : null,
+      el('div', { class: 'chip-row' }, [
+        el('button', {
+          type: 'button', class: 'finish danger custom-delete-go', text: '지우기',
+          onclick: function () {
+            state.customExercises = E.removeCustomExercise(state.customExercises, exercise.id, records);
+            if (inRoutine) {
+              state.customRoutine = E.sanitizeRoutine({
+                days: routine.days.map(function (day) {
+                  return Object.assign({}, day, { slots: day.slots.filter(function (slot) { return slot.exerciseId !== exercise.id; }) });
+                }),
+                updatedAt: new Date().toISOString(),
+              }, index) || routine;
+            }
+            // 아직 한 세트도 안 한 오늘 끼운 운동이면 오늘 목록에서도 뺀다(기록이 있으면 오늘 것은 그대로 둔다)
+            if (!records) {
+              state.extraLifts = state.extraLifts.filter(function (extra) { return extra.exerciseId !== exercise.id; });
+            }
+            applyCustomExercises();
+            reconcileRoutine();
+            rebuildSession();
+            pushLog('내가 만든 운동', '<b>' + exercise.name + '</b>' + particleOf(exercise.name, '을/를') +
+              (records ? ' 목록에서 뺐습니다 — 기록은 그대로입니다.' : ' 지웠습니다.'));
+            persist();
+            syncSoon();
+            modal.close();
+            render();
+          },
+        }),
+        el('button', { type: 'button', class: 'finish quiet', text: '그대로 두기', onclick: function () { modal.close(); } }),
+      ]),
+    ]);
   }
 
   /** 끼운 종목을 뺀다. 프로그램이 짜 준 것은 못 뺀다 — 그건 순서 변경이 할 일이다. */
@@ -10003,6 +10565,8 @@
   function shareSkipNow(exerciseId, reason) {
     if (typeof Remote === 'undefined' || !Remote.signedIn()) return;
     if (reason !== 'noEquipment' && reason !== 'dislike') return;
+    // 내가 만든 운동은 이 사람만의 운동이다(건강 기록) — 헬스장이 함께 보는 표에 올리지 않는다
+    if (E.isCustomId(exerciseId)) return;
     var entry = currentGymEntry();
     if (!shareableGym(entry)) return;
     Remote.shareSkip(entry.id, exerciseId, reason).catch(function () { /* 조용히 */ });
@@ -10011,6 +10575,7 @@
   /** 다시 하기로 했으면 집계에서도 뺀다. */
   function unshareSkipNow(exerciseId) {
     if (typeof Remote === 'undefined' || !Remote.signedIn()) return;
+    if (E.isCustomId(exerciseId)) return;
     var entry = currentGymEntry();
     if (!shareableGym(entry)) return;
     Remote.unshareSkip(entry.id, exerciseId).catch(function () { /* 조용히 */ });
@@ -10729,8 +11294,8 @@
       cues: demo && !told ? demo.cues : [],
       firstTime: first,
       setup: setupPending(liftIndex) ? E.setupFor(lift.exercise) : [],
-      // 워밍업 첫 말에서 이름을 불렀으면 첫 세트 앞에서 또 부르지 않는다
-      named: !(setIndex === 0 && state.coachSaid[liftIndex + ':named']),
+      // 워밍업 첫 말에서 이름을 불렀으면 첫 세트 앞에서 또 부르지 않는다. 내가 만든 운동은 이름 녹음이 없어 부르지 않는다(화면에 있다)
+      named: nameSpoken(lift.exercise) && !(setIndex === 0 && state.coachSaid[liftIndex + ':named']),
       // 기계 세팅 칸은 뺐다 — 예전에 적어 둔 세팅은 지우지 않고 두지만 읽어 주지 않는다(고칠 곳이 없는 글을 "화면에 적어 두었습니다"라고 하지 않게)
       machineSetting: null,
       liftIndex: liftIndex,
@@ -12583,10 +13148,8 @@
       ]));
     });
 
-    // 2. 이름 · 그림 — 누르면 동작 보기
-    var pic = hasThumb('ex', lift.exercise.id)
-      ? thumbInto(el('span', { class: 'lift-thumb', 'aria-hidden': 'true' }, []), 'ex', lift.exercise.id, 120, '')
-      : liftThumb(lift.exercise);
+    // 2. 이름 · 그림 — 누르면 동작 보기(내가 만든 운동은 비슷한 운동 그림에 "비슷한 동작" 꼬리표)
+    var pic = stillPic(lift.exercise, 120);
     pic.classList.add('stage-thumb');
     /*
      * ‹ 이전 — 앞 운동으로(PT와 같은 자리, 이름 왼쪽). 남은 세트가 있으면 그 세트부터, 다 했으면 그 운동을 보여 줘서 자세히의
@@ -13439,7 +14002,9 @@
       run.rep = 0;
       run.total = steps.length;
       run.step = steps[i];
-      var line = E.warmupSetLine(state.coach.style, lift.exercise.name, i, steps, inPounds(lift.exercise.id));
+      // 내가 만든 운동은 이름 없이("워밍업부터 가요") — 이름 녹음이 없다
+      var line = E.warmupSetLine(state.coach.style, lift.exercise.name, i, steps, inPounds(lift.exercise.id),
+        nameSpoken(lift.exercise) ? undefined : { named: false });
       if (i === 0 && !quick) {
         /*
          * 첫 워밍업 앞 — 처음 하는 종목이면 세팅 순서부터(안전바 · 패드를 맞추고 워밍업을 한다. 예전에는
@@ -13456,7 +14021,7 @@
         else guide = takeGuide(liftIndex, { resting: false });
         state.coachSaid[liftIndex + ':named'] = true;
         if (setup.length || guide.length) {
-          line = [E.liftNameLine(state.coach.style, lift.exercise.name)].concat(setup, guide,
+          line = (nameSpoken(lift.exercise) ? [E.liftNameLine(state.coach.style, lift.exercise.name)] : []).concat(setup, guide,
             [E.warmupSetLine(state.coach.style, lift.exercise.name, i, steps, inPounds(lift.exercise.id), { named: false })]).join(' ');
         }
       }
@@ -13564,7 +14129,8 @@
       : -1;
     if (partnerSet >= 0 && state.rest) {
       lines.push(E.restAnnounceLine(state.coach.style, {
-        seconds: restRemaining(), nextSet: partnerSet + 1, nextName: partner.exercise.name,
+        // 짝이 내가 만든 운동이면 이름은 화면에만 — 소리는 "30초 쉬고, 2세트"
+        seconds: restRemaining(), nextSet: partnerSet + 1, nextName: sayName(partner.exercise),
       }));
     } else if (lastOfLift && next) {
       var seconds = E.TRANSITION_REST_SECONDS;
@@ -13574,10 +14140,12 @@
       }
       lines = lines.concat(E.transitionLines(state.coach.style, {
         nextName: next.exercise.name,
+        // 내가 만든 운동은 이름 녹음이 없다 — "다음 동작입니다"(이름은 화면에만)
+        named: nameSpoken(next.exercise),
         // 기계 세팅 칸은 뺐다 — 예전에 적어 둔 세팅은 지우지 않고 두지만 읽어 주지 않는다(고칠 곳이 없는 글을 "화면에 적어 두었습니다"라고 하지 않게)
         machineSetting: null,
-        // 기계 세팅이 있는 종목만 "가서 세팅부터" — 덤벨에는 세팅할 게 없다
-        firstTime: !triedBefore(next.exercise) && E.hasSetting(next.exercise),
+        // 기계 세팅이 있는 종목만 "가서 세팅부터" — 덤벨에는 세팅할 게 없다. 내가 만든 운동은 세팅 순서가 없다
+        firstTime: nameSpoken(next.exercise) && !triedBefore(next.exercise) && E.hasSetting(next.exercise),
         seconds: Math.round(seconds / 15) * 15,
       }));
       // 쉬는 동안 다음 운동 하는 법 — 이 말에 이어 붙이지 않고, 이동 안내가 끝나고 몇 초 뒤에 따로(coachDuringRest)
@@ -13624,7 +14192,8 @@
         var done = lift.sets.filter(function (set) { return set.done; });
         var open = lift.sets.filter(function (set) { return !set.done; });
         lift.sets = done.concat(open.slice(0, open.length - trim.removeSets));
-        return { name: lift.exercise.name, sets: lift.sets.length };
+        // 내가 만든 운동은 "이름, N세트"를 통째로 화면에만(이름 녹음이 없다)
+        return { name: lift.exercise.name, sets: lift.sets.length, spoken: nameSpoken(lift.exercise) };
       });
       lines.push(E.trimLine(state.coach.style, trimmed));
       pushLog('PT', '시간에 맞춰 줄였습니다 — ' + trimmed.map(function (item) { return item.name + ' ' + item.sets + '세트'; }).join(', '));
@@ -15323,9 +15892,11 @@
         if (state.restAlerts !== false) notifyWorker({ type: 'rest:start', endsAt: rest.endsAt, body: nextLift.exercise.name + particleOf(nextLift.exercise.name, '으로/로') + ' 넘어가세요.' });
         lines = lines.concat(E.transitionLines(style, {
           nextName: nextLift.exercise.name,
+          // 내가 만든 운동은 이름 녹음이 없다 — 이름 없는 이동 안내(이름은 화면에만)
+          named: nameSpoken(nextLift.exercise),
           // 기계 세팅 칸은 뺐다 — 예전에 적어 둔 세팅은 지우지 않고 두지만 읽어 주지 않는다(고칠 곳이 없는 글을 "화면에 적어 두었습니다"라고 하지 않게)
           machineSetting: null,
-          firstTime: !triedBefore(nextLift.exercise) && E.hasSetting(nextLift.exercise),
+          firstTime: nameSpoken(nextLift.exercise) && !triedBefore(nextLift.exercise) && E.hasSetting(nextLift.exercise),
           seconds: Math.round(restRemaining() / 15) * 15,
         }));
         var said = coachSay(lines);
@@ -16214,13 +16785,19 @@
    * live가 꺼져 있으면(세트 중 동작 그림 · 쉬는 동안 운동 설명을 끈 사람) 멈춘 그림 한 장. 박자는 맞추지 않는다.
    */
   function focusPic(exercise, live, cls) {
-    var canvas = live ? liveMotion('ex:' + exercise.id, E.motionFor(exercise), {
-      contribution: exercise.contribution, pattern: exercise.pattern, label: exercise.name + ' 동작',
+    // 내가 만든 운동은 비슷한 운동의 동작에 "비슷한 동작" 꼬리표(부위 · 기구만 골랐으면 근육 · 기구 그림)
+    var like = motionLookAlike(exercise);
+    var shown = like || exercise;
+    var canvas = live ? liveMotion('ex:' + shown.id, E.motionFor(shown), {
+      contribution: exercise.contribution, pattern: exercise.pattern,
+      label: like ? like.name + ' 동작 — 비슷한 동작' : exercise.name + ' 동작',
     }) : null;
-    if (canvas) return el('div', { class: 'focus-motion' + (cls ? ' ' + cls : '') }, [canvas]);
-    var pic = hasThumb('ex', exercise.id)
-      ? thumbInto(el('span', { class: 'lift-thumb', 'aria-hidden': 'true' }, []), 'ex', exercise.id, 420, '')
-      : liftThumb(exercise);
+    if (canvas) {
+      return el('div', { class: 'focus-motion' + (cls ? ' ' + cls : '') + (like ? ' alike' : '') }, [
+        canvas, like ? el('span', { class: 'alike-tag', text: '비슷한 동작' }) : null,
+      ]);
+    }
+    var pic = stillPic(exercise, 420);
     pic.classList.add('focus-still');
     return pic;
   }
@@ -20679,6 +21256,8 @@
     'timeBudget', 'restBand', 'restOverrides', 'voiceOn', 'tempo', 'tempoByExercise', 'tempoVersion', 'voiceRate', 'ptRateByExercise', 'restGuide', 'setMotion', 'autoCount',
     'consent', 'consentRecord', 'landmarks', 'exclusions', 'comeback', 'promise', 'block',
     'mistakeFlags', 'customRoutine', 'repOverrides', 'topSet',
+    // 직접 만든 운동 — 내 루틴과 같은 길(내 계정의 설정 한 줄)로만 간다. 헬스장 · 친구 · 리그 표에는 안 간다
+    'customExercises',
   ];
 
   function sharedSettings() {
@@ -20703,9 +21282,16 @@
   function applyRemoteSettings(settings) {
     var body = settings && settings.body;
     if (!body || typeof body !== 'object') return;
+    var mineCustom = state.customExercises || [];
     SHARED_SETTINGS.forEach(function (key) {
       if (body[key] !== undefined) state[key] = body[key];
     });
+    /*
+     * 직접 만든 운동은 합친다 — 같은 운동은 받은 것(다른 폰에서 바꾼 이름)으로, 이 폰에만 있는 것은 그대로. 받은 목록으로
+     * 덮으면 이 폰에서 막 만든 운동의 기록이 "지운 운동"이 된다. 내 루틴 · 기록이 찾기 전에 건다.
+     */
+    state.customExercises = E.mergeCustomExercises(E.sanitizeCustomExercises(body.customExercises), mineCustom);
+    applyCustomExercises();
     // 예전 앱이 올린 헬스장 목록이면 홈짐 이름표에 집 표시를 붙인다
     state.gymBook = migrateHomeGym(state.gymBook);
     /*
@@ -24618,8 +25204,9 @@
   function sessionNames(sets) {
     var names = [];
     sets.forEach(function (set) {
-      var exercise = index.get(set.exerciseId);
-      if (exercise && names.indexOf(exercise.name) < 0) names.push(exercise.name);
+      // 정의를 잃은 운동(예전 백업의 내가 만든 운동)은 "지운 운동"으로 — 그날 한 것이 이름 없이 사라지지 않게
+      var name = liftName(set.exerciseId);
+      if (names.indexOf(name) < 0) names.push(name);
     });
     return names;
   }
@@ -24753,7 +25340,7 @@
         ]);
       }));
       body.push(el('div', { class: 'history-lift' }, [
-        el('b', { text: exercise ? exercise.name : group.id }),
+        el('b', { text: liftName(group.id) }),
         rows,
       ]));
     });
@@ -27449,6 +28036,9 @@
     var account = accountCard();
     if (account) screen.appendChild(account);
     screen.appendChild(programCard());
+    // 내가 만든 운동 — 하나라도 있을 때만(이름 바꾸기 · 지우기). 아래 탭에는 두지 않는다
+    var customCard = customExercisesCard();
+    if (customCard) screen.appendChild(customCard);
     // 코치 · 알림은 프로그램 바로 아래 — 맨 아래에 있으면 PT 말투를 바꾸러 와서 못 찾는다
     screen.appendChild(coachSettingsCard());
     // 이번 과정 목표 · 평소 반복 스타일은 "운동 횟수 · 목표 바꾸기" › 자세히 안에 — 목표 고르기는 한 곳에만
@@ -28114,6 +28704,13 @@
     var takeSetup = Boolean(replace && backup.answers);
     // 지금 앱에 없는 종목이 든 프로그램은 엔진이 버렸다 — 그때는 설문 답으로 다시 짠다
     var rebuilt = takeSetup && (!backup.program || !backup.lifter) ? E.runOnboarding(backup.answers) : null;
+    /*
+     * 직접 만든 운동은 늘 합친다(기록만 합치는 불러오기에서도) — 들어온 기록이 그 정의로 이름을 찾는다. 같은 운동은 이 폰 것을 둔다.
+     * 정의가 없는 예전 백업의 기록은 "지운 운동"으로 보인다.
+     */
+    var customMerged = E.mergeCustomExercises(state.customExercises || [], backup.settings.customExercises || []);
+    state.customExercises = customMerged;
+    applyCustomExercises();
 
     merged.sessions.forEach(function (session) { storage.putSession(session); });
     merged.checkIns.forEach(function (entry) { storage.putCheckIn(entry); });
@@ -28136,6 +28733,7 @@
       }));
       state.customRoutine = null;
       Object.keys(settings).forEach(function (key) { state[key] = settings[key]; });
+      state.customExercises = customMerged;
       reconcileRoutine();
       if (settings.diet) state.diet = E.normalizeDiet(settings.diet);
       // 예전 판 박자면 받은 값만 옮긴다 — 이 폰의 값은 이미 옮겼다(applyRemoteSettings와 같다)
@@ -31922,7 +32520,7 @@
           // 격주로 번갈아 하는 종목은 그 줄 아래 작게
           var other = slot.alternate ? index.get(slot.alternate.exerciseId) : null;
           return [el('div', { class: 'delta' }, [
-            el('span', { text: exercise ? exercise.name : slot.exerciseId }),
+            el('span', { text: exercise ? exercise.name : liftName(slot.exerciseId) }),
             el('span', { class: 'num', text: slot.sets + '세트' }),
             el('span', { class: 'num flat', text: E.countRangeLabel(slot.exerciseId, slot.repRange) }),
           ]), other ? el('p', { class: 'hint-line alt-note', text: E.alternationLine(other.name) }) : null];

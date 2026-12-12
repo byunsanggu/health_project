@@ -18,6 +18,7 @@
  *      말하면 그 숫자는 거짓말이다.
  */
 import { withParticle } from './korean.ts';
+import { isCustomId } from './exercises.ts';
 import type { Exercise } from './types.ts';
 
 /**
@@ -80,6 +81,8 @@ export function crowdSignals(input: CrowdInput): CrowdSignal[] {
   for (const report of input.reports) {
     // 건강 정보는 세지 않는다. 들어와도 버린다.
     if (report.reason === 'pain') continue;
+    // 직접 만든 운동은 그 사람만의 운동이다(건강 기록) — 함께 보는 표에 올라올 일이 없지만, 와도 세지 않는다
+    if (isCustomId(report.exerciseId)) continue;
 
     const entry = tally.get(report.exerciseId) ?? { equipment: 0, dislike: 0 };
     if (report.reason === 'noEquipment') entry.equipment += 1;
@@ -91,7 +94,7 @@ export function crowdSignals(input: CrowdInput): CrowdSignal[] {
 
   for (const [exerciseId, counts] of tally) {
     const exercise = input.index.get(exerciseId);
-    if (!exercise) continue;
+    if (!exercise || exercise.custom) continue;
 
     for (const kind of ['equipment', 'dislike'] as const) {
       const count = kind === 'equipment' ? counts.equipment : counts.dislike;

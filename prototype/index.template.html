@@ -1747,6 +1747,44 @@ button.set-unit { padding: 2px 2px; border: 0; background: none; color: inherit;
 .swap-more .link-btn:hover { color: var(--accent); }
 .swap-dot { color: var(--muted); }
 .swap-none { margin-bottom: 4px; }
+/* 바꾸기 창의 이름으로 찾기 — 비슷한 운동 셋 아래. 글자가 있으면 찾은 운동과 "직접 추가하기" */
+.swap-search-box { display: grid; gap: 8px; margin-top: 10px; }
+.swap-search-box .text-input, .custom-base-search, .custom-name, .custom-start { font-family: var(--sans); font-size: 16px; }
+.swap-found:empty { display: none; }
+
+/* ── 운동 직접 추가하기 ─────────────────────────── */
+/* 검색 결과 맨 아래 "‘입력’ 직접 추가하기 ›" — 찾은 것과 구분되게 점선 위 칸, 이름은 강조색 */
+.custom-create-wrap { margin-top: 2px; border-style: dashed; }
+.swap-found .custom-create { border-top-style: dashed; }
+.custom-create .name { color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
+.custom-label { display: flex; justify-content: space-between; align-items: baseline; }
+.custom-count { font-weight: 400; font-variant-numeric: tabular-nums; }
+.custom-name-problem:empty { display: none; }
+.custom-name-use:empty { display: none; }
+.custom-unsure .name { font-weight: 500; color: var(--muted); }
+.custom-unsure { min-height: 48px; }
+.custom-implements .chip[disabled] { opacity: .4; }
+.custom-inherit {
+  margin: 10px 0 4px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--ink);
+  font-family: var(--sans); font-size: 14px; line-height: 1.5;
+}
+.custom-base-row { grid-template-columns: auto minmax(0, 1fr); cursor: default; }
+.custom-base-row .plan-sets { order: -1; }
+.custom-start-field { margin-top: 6px; }
+.custom-back { margin-top: 6px; justify-self: center; border: 0; background: none; color: var(--muted); font-size: 14px; min-height: 44px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.custom-similar { margin: 8px 0 10px; }
+.custom-new { margin-top: 4px; }
+.custom-row .plan-sets { overflow-wrap: anywhere; }
+/* "비슷한 동작" — 내가 만든 운동은 제 그림이 없어 비슷한 운동의 그림 · 동작을 쓴다. 다른 기계라는 것을 그림 위에 말한다 */
+.focus-motion, .lift-thumb.alike { position: relative; }
+.alike-tag {
+  position: absolute; left: 6px; top: 6px; z-index: 2; pointer-events: none;
+  font-family: var(--sans); font-size: 11px; font-weight: 600; line-height: 1.3; white-space: nowrap;
+  padding: 2px 7px; border-radius: 999px; color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+}
+.stage-thumb .alike-tag { left: 4px; top: 4px; font-size: 10px; padding: 1px 5px; }
+.demo-alike .alike-tag { left: 10px; top: 10px; font-size: 12px; }
+.alike-note { margin-top: 6px; }
 /* 이 운동 설정 · PT 설정 — 둘째 줄은 글씨로(숫자 글꼴 아님) */
 .lift-settings .plan-sets, .pt-settings .plan-sets { font-family: inherit; font-size: 12.5px; }
 .pt-settings { margin-top: 12px; }
