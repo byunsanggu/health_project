@@ -88,6 +88,51 @@ export const LEAGUE_PROGRESS_WEEK_CAP = 60;
 /** 한 주 만점 = 400 + 40 × 7 + 60 = 740. 서버 표의 check(points between 0 and 740)와 같다 */
 export const LEAGUE_MAX_POINTS = LEAGUE_PROMISE_POINTS + LEAGUE_SET_DAY_CAP * 7 + LEAGUE_PROGRESS_WEEK_CAP;
 
+/* ── 그날까지 올릴 수 있는 점수 ───────────────────── */
+
+/**
+ * 한 주는 서울 시각으로 센다 — 서버의 league_current_week와 같다. 한국은 서머타임이 없어 늘 UTC+9다.
+ */
+export const LEAGUE_UTC_OFFSET_HOURS = 9;
+
+function timeOf(at: string | number | Date): number {
+  return at instanceof Date ? at.getTime() : typeof at === 'number' ? at : Date.parse(at);
+}
+
+/** 그 시각의 서울 날짜(YYYY-MM-DD) */
+export function leagueSeoulDate(at: string | number | Date): string {
+  const time = timeOf(at);
+  if (!Number.isFinite(time)) return '';
+  return new Date(time + LEAGUE_UTC_OFFSET_HOURS * 3_600_000).toISOString().slice(0, 10);
+}
+
+/**
+ * 그 주의 며칠째인가 — 서울 날짜로 월요일이 1, 일요일이 7. 주가 오기 전이면 1, 지난 주면 7로 붙든다.
+ * 서버의 league_points_ceiling과 같은 셈이다.
+ */
+export function leagueWeekDay(weekStart: string, at: string | number | Date): number {
+  const monday = Date.parse(mondayOf(weekStart) + 'T00:00:00Z');
+  const today = Date.parse(leagueSeoulDate(at) + 'T00:00:00Z');
+  if (!Number.isFinite(monday) || !Number.isFinite(today)) return 7;
+  const day = Math.round((today - monday) / 86_400_000) + 1;
+  return Math.max(1, Math.min(7, day));
+}
+
+/**
+ * 그 주 그 시각까지 올릴 수 있는 점수 — min(740, 400 + 40 × 며칠째 + 60).
+ *
+ * 약속 400은 통째로 둔다. 하루 두 번 운동한 날은 약속을 하루에 두 번 셀 수 있고(streak.ts workoutCount), 하루치 약속
+ * 점수는 약속 횟수(400 ÷ 주 몇 회)에 달렸는데 서버는 그 횟수를 모른다 — 횟수를 새로 보내지 않는다(폰을 떠나는 것을 늘리지
+ * 않는다). 세트는 하루 40점이라 지난 날만큼, 늘어난 세트 60점은 하루에 다 받을 수 있어 통째로. 그래서 월요일 500 · 화요일
+ * 540 · … · 일요일 740이다.
+ *
+ * 이것이 막는 것은 "월요일 아침에 740점"뿐이다. 고친 앱은 여전히 그날의 상한까지는 올릴 수 있다.
+ */
+export function leaguePointsCeiling(weekStart: string, at: string | number | Date): number {
+  const day = leagueWeekDay(weekStart, at);
+  return Math.min(LEAGUE_MAX_POINTS, LEAGUE_PROMISE_POINTS + LEAGUE_SET_DAY_CAP * day + LEAGUE_PROGRESS_WEEK_CAP);
+}
+
 export interface LeagueWeekInput {
   /** 지금까지의 운동 기록(오늘 한 것 포함). 지난번 세트를 찾을 때도 쓴다 */
   sessions: readonly SessionLog[];
@@ -105,12 +150,19 @@ export interface LeagueWeekInput {
   weekTargets?: Readonly<Record<string, number>>;
   /** 종목 표 — 없으면 기본 종목 표(머신 · 케이블 기록을 같은 헬스장끼리만 견줄 때 쓴다) */
   exercises?: ReadonlyMap<string, Exercise>;
+  /**
+   * 지금 시각(ISO 또는 ms). 주면 합계를 그 주 그 시각까지의 상한(leaguePointsCeiling)으로 자른다 — 서버가 같은 상한으로
+   * 자르므로, 폰이 먼저 맞춰 두면 정직한 폰은 서버에서 잘리는 일이 없다(폰 날짜와 서울 날짜가 어긋난 때도).
+   */
+  at?: string | number;
 }
 
 export interface LeaguePoints {
   weekStart: string;
   total: number;
   max: number;
+  /** 그 시각까지 올릴 수 있는 점수(at을 안 줬으면 max) — total은 이것을 넘지 않는다 */
+  ceiling: number;
   promise: {
     points: number;
     /** 그 주 운동 횟수(하루 두 번 운동한 날의 두 번째 프로그램 날까지, streak.ts workoutCount) */
@@ -227,12 +279,14 @@ export function leagueWeekPoints(input: LeagueWeekInput): LeaguePoints {
     }
   }
   const progressPoints = Math.min(LEAGUE_PROGRESS_WEEK_CAP, progressCount * LEAGUE_PROGRESS_POINTS);
-  const total = Math.min(LEAGUE_MAX_POINTS, promisePoints + setPoints + progressPoints);
+  const ceiling = input.at === undefined ? LEAGUE_MAX_POINTS : leaguePointsCeiling(monday, input.at);
+  const total = Math.min(ceiling, promisePoints + setPoints + progressPoints);
 
   return {
     weekStart: monday,
     total,
     max: LEAGUE_MAX_POINTS,
+    ceiling,
     promise: { points: promisePoints, workouts: week.days, credited, target },
     sets: { points: setPoints, count: setCount },
     progress: { points: progressPoints, count: progressCount },
@@ -445,4 +499,49 @@ export function leagueResultLines(result: LeagueResult): { title: string; sub: s
   if (result.held === 'protected') return { title: `${head} · 내려가지 않는 주라 그대로 ${after}입니다`, sub: '가볍게 하는 주 · 아픈 주 · 처음 참여한 주는 내려가지 않습니다.' };
   if (result.held === 'noPoints') return { title: `${head} · 그대로 ${after}입니다`, sub: '점수가 있어야 올라갑니다.' };
   return { title: `${head} · 그대로 ${after}입니다`, sub: '이번 주는 새 조에서 시작합니다.' };
+}
+
+/* ── 참여 권하기 ─────────────────────────────────── */
+
+/**
+ * 첫날부터 경쟁을 들이밀면 처음 온 사람이 겁먹고 떠난다. 그래서 리그는 **두 주 연속 약속을 지킨 뒤에** 한 번만 권한다 —
+ * 운동 끝 카드에 조용한 한 줄("2주 연속 약속을 지켰습니다 · 주간 리그 참여해 보기 ›")과 "괜찮습니다". 오늘 화면의 운동
+ * 전에는 아무것도 띄우지 않는다.
+ */
+export const LEAGUE_INVITE_WEEKS = 2;
+export const LEAGUE_INVITE_LINE_KO = `${LEAGUE_INVITE_WEEKS}주 연속 약속을 지켰습니다`;
+export const LEAGUE_INVITE_LINK_KO = '주간 리그 참여해 보기 ›';
+export const LEAGUE_INVITE_DISMISS_KO = '괜찮습니다';
+
+export interface LeagueInviteInput {
+  /** 약속 주 결과(streak.ts buildStreak().weeks) — 어느 순서든 */
+  weeks: readonly { weekStart: string; kept: boolean }[];
+  /** 이번 주 월요일 */
+  thisMonday: string;
+  /** 오늘 */
+  today: string;
+  /** 서버에 연결된 앱인가(빌드에 서버가 없으면 권하지 않는다 — 참여할 수 없다) */
+  server: boolean;
+  /** 이미 참여했는가 */
+  joined: boolean;
+  /** "괜찮습니다"를 눌렀거나 한 번 참여했는가 — 그러면 다시는 권하지 않는다 */
+  dismissed: boolean;
+  /** 권한 날(처음 운동 끝 카드에 띄운 날) — 그날만 띄운다. 한 번 권하면 다음 날부터는 안 띄운다 */
+  offeredOn?: string | null;
+}
+
+/**
+ * 지금 리그를 권할 때인가 — 리그 밖 사람이 끝난 지난 두 주에 모두 약속을 지켰으면(약속 카드와 같은 셈: 가볍게 하는 주는
+ * 그 주의 줄인 약속을 지켰으면 지킨 주, 쉼표로 살린 주는 지킨 주가 아니다) 한 번. 권하는 것은 한 날뿐이다.
+ */
+export function leagueInviteDue(input: LeagueInviteInput): boolean {
+  if (!input.server || input.joined || input.dismissed) return false;
+  if (input.offeredOn && input.offeredOn !== input.today) return false;
+  const monday = mondayOf(input.thisMonday);
+  for (let back = 1; back <= LEAGUE_INVITE_WEEKS; back += 1) {
+    const start = addDays(monday, -7 * back);
+    const week = input.weeks.find((item) => item.weekStart === start);
+    if (!week || !week.kept) return false;
+  }
+  return true;
 }

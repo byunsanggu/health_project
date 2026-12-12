@@ -147,3 +147,60 @@ export function nudgeHour(startHours: readonly number[]): number {
    */
   return Math.min(21, Math.max(6, hour));
 }
+
+/* ── 월요일 리그 결과 알림 ─────────────────────────── */
+
+/**
+ * 주간 리그(league.ts)의 지난주 결과는 월요일 0시 5분(서울)에 나온다. 알림을 이미 켠 리그 참가자에게만, 이 한 줄을 보낸다.
+ * 점수 · 순위 · 단계 · 메달은 싣지 않는다 — 잠금 화면은 옆 사람도 본다. 몸통에도 숫자가 없다.
+ */
+export const LEAGUE_NOTICE_TITLE = '지난주 리그 결과가 나왔습니다';
+export const LEAGUE_NOTICE_BODY = '기록 탭에서 볼 수 있습니다.';
+
+export interface LeagueNoticeInput {
+  /** 리그에 참여했는가 */
+  joined: boolean;
+  /**
+   * 이번에 예약할 운동 알림이 있는가(decideNudge가 보내기로 한 날이 있다). 한 기기에 다음 알림은 하나뿐이라(push_queue),
+   * 운동 알림이 있으면 그것이 먼저다 — 리그 알림은 건너뛴다. 운동 알림으로 앱을 열면 결과 카드도 보인다.
+   */
+  reminder: boolean;
+  /** 아파서 알림을 쉬는 중인가(decideNudge의 skip 'pain') — 그때는 리그 알림도 보내지 않는다 */
+  painQuiet: boolean;
+  /** 오늘(YYYY-MM-DD, 그 기기 달력) */
+  today: string;
+  /** 그 사람이 늘 알림을 받는 시각(nudgeHour) */
+  hour: number;
+}
+
+export type LeagueNoticeDecision =
+  | { send: true; date: string; hour: number; title: string; body: string }
+  | { send: false; skip: 'notJoined' | 'reminder' | 'pain' };
+
+function nextMonday(today: string): string {
+  const time = Date.parse(today + 'T00:00:00Z');
+  if (Number.isNaN(time)) return today;
+  const weekday = (new Date(time).getUTCDay() + 6) % 7;
+  return new Date(time + (7 - weekday) * 86_400_000).toISOString().slice(0, 10);
+}
+
+/**
+ * 리그 결과 알림을 걸 것인가 — 운동 알림을 밀어내지 않는다.
+ *
+ * 앱은 이번 주 안에서만 운동 알림을 고른다(다음 주가 되면 횟수 · 남은 날이 달라진다). 그래서 이번 주에 부를 날이 남아
+ * 있으면 그 알림을 걸고 리그 알림은 건너뛴다. 이번 주에 부를 날이 없을 때만(약속을 이미 지켰거나 남은 날이 없다) 다음
+ * 월요일, 그 사람의 늘 받던 시각에 이 한 줄을 건다. 다음 주 운동 알림은 그 주에 앱을 열면 다시 고른다 — 그 전에 미리 걸린
+ * 운동 알림은 없으니 밀어낼 것도 없다.
+ */
+export function leagueNotice(input: LeagueNoticeInput): LeagueNoticeDecision {
+  if (!input.joined) return { send: false, skip: 'notJoined' };
+  if (input.painQuiet) return { send: false, skip: 'pain' };
+  if (input.reminder) return { send: false, skip: 'reminder' };
+  return {
+    send: true,
+    date: nextMonday(input.today),
+    hour: Math.min(21, Math.max(6, Math.round(input.hour))),
+    title: LEAGUE_NOTICE_TITLE,
+    body: LEAGUE_NOTICE_BODY,
+  };
+}

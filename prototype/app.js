@@ -516,6 +516,9 @@
         friendCode: state.friendCode,
         // 주간 리그 — 서버에서 받아 둔 것(참여 · 별명 · 단계 · 메달 · 조 표 · 지난 결과). 이 폰에만
         league: state.league,
+        // 리그 참여 권하기 · 돌아보기를 본 것 — 이 폰에만
+        leagueInvite: state.leagueInvite,
+        recapSeen: state.recapSeen,
         voiceRate: state.voiceRate,
         ptRateByExercise: state.ptRateByExercise,
         restGuide: state.restGuide,
@@ -851,6 +854,8 @@
       state.friendName = settings.friendName || null;
       state.friendCode = settings.friendCode || null;
       state.league = cleanLeagueState(settings.league);
+      state.leagueInvite = cleanLeagueInvite(settings.leagueInvite);
+      state.recapSeen = cleanRecapSeen(settings.recapSeen);
       // 예전 기기 음성 시절 값(0.9 등)은 가장 가까운 칸으로
       state.voiceRate = nearestRate(settings.voiceRate || 1);
       state.ptRateByExercise = settings.ptRateByExercise || {};
@@ -1442,6 +1447,16 @@
      * 서버가 원본이고 이 폰은 받아 둔 것만(이 폰에만 — SHARED_SETTINGS에 넣지 않는다). 참여 안 했으면 null
      */
     league: null,
+    /*
+     * 리그 참여 권하기(엔진 league.ts leagueInviteDue) — { dismissed: "괜찮습니다"를 눌렀거나 한 번 참여함, offeredOn: 처음 권한 날 }.
+     * 이 폰에만. 없으면 null
+     */
+    leagueInvite: null,
+    /*
+     * 올해 · 지난달 돌아보기(엔진 recap.ts) — 돌아보기 열쇠('year:2026' · 'month:2026-11') → 오늘 화면 한 줄을 처음 띄운 날
+     * (YYYY-MM-DD), 또는 'seen'(열어 봤다 · 눌렀다). 이 폰에만
+     */
+    recapSeen: {},
     autoCountedFor: null,
     voiceRate: 1,
     /* 종목마다 PT 빠르기(말 · 세는 박자) — 없으면 voiceRate */
@@ -8111,6 +8126,11 @@
     } else if (restLine) {
       // 계획상 쉬는 요일 · 약속을 채운 날 — 목록은 그대로 두고(해도 된다) 걷기 · 스트레칭 두 칸
       screen.appendChild(restDayLine(null));
+    }
+    // 쉬는 날 — 돌아보기가 나왔으면 조용한 한 줄(돌아보기마다 한 번). 운동하는 날 시작 전에는 띄우지 않는다
+    if (restDay || restLine) {
+      var recapRow = recapTodayRow();
+      if (recapRow) screen.appendChild(recapRow);
     }
 
     renderWarnings();
@@ -16486,6 +16506,8 @@
         five ? el('p', { class: 'done-five', text: E.fiveMinuteDoneLine('short', state.todaySets.filter(function (set) { return !set.warmup && set.reps > 0; }).length) }) : null,
         next ? el('p', { class: 'done-next', text: next }) : null,
         leagueLine ? el('p', { class: 'league-done-line', text: leagueLine }) : null,
+        // 리그 밖 사람이 두 주 연속 약속을 지켰으면 한 번 — 조용한 한 줄과 링크(리그 한 줄과 같이 나오지 않는다)
+        leagueInviteNode(leagueLine),
         // 다음 도전 — 실제로 오르는 것이 있을 때만
         teaser ? el('p', { class: 'challenge-line done-challenge', text: teaser }) : null,
         // 한 시간 — 오늘을 닫은 시각에서 멈춘다(나중에 봐도 같은 분)
@@ -16541,6 +16563,9 @@
     // 이번 주를 다 채운 날에만 뜨는 한 줄
     var closedNudge = reportNudge();
     if (closedNudge) screen.appendChild(closedNudge);
+    // 돌아보기가 나왔으면 운동을 마친 뒤에 조용한 한 줄(돌아보기마다 한 번)
+    var recapRow = recapTodayRow();
+    if (recapRow) screen.appendChild(recapRow);
   }
 
   /** "다음 운동은 수요일 하체 A입니다." — 약속한 시각이 있으면 그 요일, 없으면 이번 주(또는 다음 주) 다음 계획일. */
@@ -18057,6 +18082,7 @@
         ]),
         next ? el('p', { class: 'done-next', text: next }) : null,
         leagueLine ? el('p', { class: 'league-done-line', text: leagueLine }) : null,
+        leagueInviteNode(leagueLine),
         offer ? el('div', { class: 'done-second' }, [
           el('button', { type: 'button', class: 'link-btn second-open', text: '오늘 한 번 더 운동하기', onclick: openSecondWorkout }),
         ]) : null,
@@ -18069,6 +18095,8 @@
     conditioningPlanNotes(false).forEach(function (node) { screen.appendChild(node); });
     var closedNudge = reportNudge();
     if (closedNudge) screen.appendChild(closedNudge);
+    var recapRow = recapTodayRow();
+    if (recapRow) screen.appendChild(recapRow);
   }
 
   /* ── 서킷 진행 ───────────────────────────────── */
@@ -22626,7 +22654,32 @@
       result: result,
       resultSeen: typeof raw.resultSeen === 'string' ? raw.resultSeen : null,
       sentKey: typeof raw.sentKey === 'string' ? raw.sentKey : null,
+      // 그동안의 주 결과(돌아보기의 리그 줄 — 메달 · 가장 높이 간 단계). 서버의 내 줄(league_results)에서 받아 둔 것, 최근 60주까지
+      results: Array.isArray(raw.results) ? raw.results.filter(function (item) {
+        return item && typeof item === 'object' && typeof item.weekStart === 'string';
+      }).slice(0, 60) : [],
     };
+  }
+
+  /** 저장된 리그 권하기 상태 — { dismissed, offeredOn }. 이상하면 null(아직 안 권했다) */
+  function cleanLeagueInvite(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    return {
+      dismissed: raw.dismissed === true,
+      offeredOn: typeof raw.offeredOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.offeredOn) ? raw.offeredOn : null,
+    };
+  }
+
+  /** 저장된 돌아보기 본 것 — 열쇠 → 날짜 · 'seen'만 남긴다 */
+  function cleanRecapSeen(raw) {
+    var out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    Object.keys(raw).forEach(function (key) {
+      var value = raw[key];
+      if (!/^(year:\d{4}|month:\d{4}-\d{2})$/.test(key)) return;
+      if (value === 'seen' || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value))) out[key] = value;
+    });
+    return out;
   }
 
   /** 서버의 지난 결과 → 엔진 모양(LeagueResult) */
@@ -22680,6 +22733,9 @@
       startDate: state.startedOn || undefined,
       weekTargets: state.weekTargets,
       exercises: index,
+      // 지금 시각 — 그 주 오늘까지 올릴 수 있는 점수(월요일 500 … 일요일 740)를 넘지 않게. 서버도 같은 상한으로 자른다
+      // (league_points_ceiling) — 폰이 먼저 맞추면 정직한 폰은 서버에서 잘리지 않는다(폰 날짜가 서울과 어긋난 때도)
+      at: Date.now(),
     });
   }
 
@@ -22759,15 +22815,40 @@
         return null;
       }
       var was = state.league || {};
+      // 다른 기기에서 참여했어도 — 참여한 사람에게는 다시 권하지 않는다
+      if (!state.leagueInvite || !state.leagueInvite.dismissed) {
+        state.leagueInvite = { dismissed: true, offeredOn: (state.leagueInvite && state.leagueInvite.offeredOn) || null };
+      }
       state.league = cleanLeagueState({
         joined: true, nickname: me.nickname, step: me.step,
         medals: { gold: me.gold, silver: me.silver, bronze: me.bronze },
         joinedAt: me.joinedAt, group: was.group, result: leagueResultFrom(me.lastResult),
-        resultSeen: was.resultSeen, sentKey: me.placed ? was.sentKey : null,
+        resultSeen: was.resultSeen, sentKey: me.placed ? was.sentKey : null, results: was.results,
       });
       persist();
       var placed = me.placed ? Promise.resolve(null) : Remote.leagueJoin(me.nickname);
-      return placed.then(function () { return leaguePush(!me.placed); }).then(loadLeagueWeek);
+      return placed.then(function () { return leaguePush(!me.placed); }).then(loadLeagueWeek).then(loadLeagueResults);
+    }, function () { return null; });
+  }
+
+  /**
+   * 그동안의 주 결과 — 돌아보기(올해 · 지난달)의 리그 줄에만 쓴다. 돌아보기가 보이는 날(12월 26일 ~ 1월 7일 · 매달 1 ~ 7일)에만
+   * 받는다. 서버의 내 줄(league_results, 내 것만 읽힌다)을 읽기만 하고, 새로 올리는 것은 없다.
+   */
+  function loadLeagueResults() {
+    if (!leagueJoined() || !E.recapWindow(state.todayDate) || typeof Remote.leagueResults !== 'function') return Promise.resolve(null);
+    return Remote.leagueResults().then(function (rows) {
+      if (!state.league || !Array.isArray(rows)) return null;
+      state.league.results = rows.map(function (row) {
+        return leagueResultFrom({
+          week: row.week_start, stepBefore: row.step_before, stepAfter: row.step_after,
+          rank: row.rank, groupSize: row.group_size, medal: row.medal, held: row.held,
+        });
+      }).filter(Boolean).slice(0, 60);
+      recapCache = null;
+      persist();
+      render();
+      return state.league.results;
     }, function () { return null; });
   }
 
@@ -22832,6 +22913,11 @@
         el('span', { class: 'league-part-note', text: part.note }),
       ]);
     })));
+    // 그날까지의 상한에 걸렸으면 그렇다고 — 내역의 합보다 점수가 작은 까닭(폰 날짜가 서울보다 앞선 때 같은 드문 경우)
+    if (points.total < points.promise.points + points.sets.points + points.progress.points) {
+      body.push(el('p', { class: 'hint-line league-ceiling', text:
+        '오늘까지는 ' + points.ceiling + '점까지만 셉니다 — 월요일 500점에서 하루에 40점씩 늘어납니다.' }));
+    }
     body.push(el('p', { class: 'league-medals', text: leagueMedalLine(league.medals) }));
     body.push(el('p', { class: 'hint-line league-private', text: '같은 조 사람에게는 별명 · 점수 · 약속(✓)만 보입니다. 운동 기록은 이 폰에만 있습니다.' }));
     return el('div', { class: 'sheet league-card' }, [
@@ -22901,6 +22987,45 @@
     var rows = leagueRowsNow(after);
     var me = rows ? rows.filter(function (row) { return row.me; })[0] : null;
     return E.leagueDoneLine(Math.max(0, after.total - before.total), after.total, me ? me.rank : null, me ? rows.length : null);
+  }
+
+  /**
+   * 리그 권하기 — 운동 끝 카드에 조용한 한 줄. 리그 밖 사람이 끝난 지난 두 주에 모두 약속을 지켰으면 한 번(엔진 leagueInviteDue).
+   * 첫날부터 경쟁을 들이밀지 않는다 — 오늘 화면의 운동 전에는 아무것도 없다. 서버가 없는 앱 · 이미 참여 · "괜찮습니다"를 눌렀거나
+   * 한 번 참여한 사람에게는 없다. 처음 띄운 날만 띄운다(한 번 권한다). 리그 한 줄(참여한 사람)과 같이 나오지 않는다.
+   */
+  function leagueInviteNode(leagueLine) {
+    if (leagueLine || !LIVE || !E.hasWorkout(todayDayLog())) return null;
+    var invite = state.leagueInvite || { dismissed: false, offeredOn: null };
+    var due = E.leagueInviteDue({
+      weeks: currentStreak().weeks,
+      thisMonday: state.monday,
+      today: state.todayDate,
+      server: typeof Remote !== 'undefined' && Remote.configured(),
+      joined: Boolean(state.league && state.league.joined),
+      dismissed: invite.dismissed,
+      offeredOn: invite.offeredOn,
+    });
+    if (!due) return null;
+    if (!invite.offeredOn) {
+      // 처음 띄운 날을 적는다 — 그날은 이 카드에 남고, 다음 날부터는 다시 권하지 않는다
+      state.leagueInvite = { dismissed: false, offeredOn: state.todayDate };
+      persist();
+    }
+    return el('div', { class: 'league-invite' }, [
+      el('p', { class: 'league-invite-line' }, [
+        el('span', { class: 'league-invite-text', text: E.LEAGUE_INVITE_LINE_KO + ' · ' }),
+        el('button', { type: 'button', class: 'link-btn league-invite-go', text: E.LEAGUE_INVITE_LINK_KO, onclick: openLeagueJoin }),
+      ]),
+      el('button', {
+        type: 'button', class: 'link-btn league-invite-no', text: E.LEAGUE_INVITE_DISMISS_KO,
+        onclick: function () {
+          state.leagueInvite = { dismissed: true, offeredOn: (state.leagueInvite && state.leagueInvite.offeredOn) || state.todayDate };
+          persist();
+          render();
+        },
+      }),
+    ]);
   }
 
   /**
@@ -23007,6 +23132,8 @@
                   joined: true, nickname: result.nickname || checked.value, step: result.step || 0,
                   medals: { gold: 0, silver: 0, bronze: 0 }, joinedAt: new Date().toISOString(),
                 });
+                // 한 번 참여했으면 운동 끝 카드에서 다시 권하지 않는다(그만둔 뒤에도)
+                state.leagueInvite = { dismissed: true, offeredOn: (state.leagueInvite && state.leagueInvite.offeredOn) || null };
                 persist();
                 pushLog('리그', '<b>' + (result.nickname || checked.value) + '</b>' + E.particle(result.nickname || checked.value, '으로/로') +
                   ' 주간 리그에 참여했습니다 — ' + E.leagueLabel(state.league.step) + '에서 시작합니다.');
@@ -23033,6 +23160,8 @@
   /** 리그를 이 폰에서 치운다 — 받아 둔 것을 지우고 리그 동의도 거둔다(서버 줄은 부른 쪽이 먼저 지웠다) */
   function leaveLeagueLocally() {
     state.league = null;
+    // 한 번 참여했던 사람에게는 운동 끝 카드에서 다시 권하지 않는다
+    state.leagueInvite = { dismissed: true, offeredOn: (state.leagueInvite && state.leagueInvite.offeredOn) || null };
     if (leagueConsented()) {
       var result = E.withdrawConsent(state.consentRecord || E.recordConsent(state.consent, todayISO()), 'league', todayISO());
       state.consent = result.record.given;
@@ -23106,12 +23235,7 @@
       var at = E.leadMinutesFor(promised.slot);
       first.setHours(Math.floor(at / 60), at % 60, 0, 0);
     } else {
-      var starts = state.history
-        .map(function (session) { return session.startedAt; })
-        .filter(Boolean)
-        .slice(-12)
-        .map(function (stamp) { return new Date(stamp).getHours(); });
-      first.setHours(E.nudgeHour(starts), 0, 0, 0);
+      first.setHours(usualNudgeHour(), 0, 0, 0);
     }
     if (first.getTime() - Date.now() < NUDGE_MIN_LEAD_MS) first.setDate(first.getDate() + 1);
 
@@ -23133,6 +23257,16 @@
       slots.push(at);
     }
     return slots;
+  }
+
+  /** 그 사람이 늘 알림을 받는 시각 — 최근 운동을 시작한 시각의 가운데 한 시간 전(nudge.ts nudgeHour, 기록이 적으면 18시) */
+  function usualNudgeHour() {
+    var starts = state.history
+      .map(function (session) { return session.startedAt; })
+      .filter(Boolean)
+      .slice(-12)
+      .map(function (stamp) { return new Date(stamp).getHours(); });
+    return E.nudgeHour(starts);
   }
 
   /** 그 날짜(YYYY-MM-DD) 기준으로 이번 주에 몇 번 나왔고 며칠 남았나. */
@@ -23184,6 +23318,7 @@
         return Math.max(worst, report.score || 0);
       }, 0);
       var slots = nudgeSlots();
+      var painQuiet = false;
 
       for (var i = 0; i < slots.length; i += 1) {
         var at = slots[i];
@@ -23205,7 +23340,21 @@
          * 아프거나 이번 주 약속을 이미 지켰으면 그 뒤 날을 봐도 같은
          * 답이다. 더 걸어 보지 않는다.
          */
+        if (decision.skip === 'pain') painQuiet = true;
         if (decision.skip === 'pain' || decision.skip === 'done') break;
+      }
+
+      /*
+       * 이번 주에 부를 운동 알림이 없을 때만 — 리그 참가자에게 다음 월요일, 늘 받던 시각에 "지난주 리그 결과가 나왔습니다"
+       * 한 줄(엔진 leagueNotice). 한 기기에 다음 알림은 하나라 운동 알림이 있으면 그것이 먼저다. 점수 · 순위 · 단계는 싣지 않는다.
+       */
+      var notice = E.leagueNotice({
+        joined: leagueJoined(), reminder: false, painQuiet: painQuiet, today: isoOf(new Date()), hour: usualNudgeHour(),
+      });
+      if (notice.send) {
+        var day = notice.date.split('-');
+        var when = new Date(Number(day[0]), Number(day[1]) - 1, Number(day[2]), notice.hour, 0, 0, 0);
+        return Remote.queueNudge(subscription, when.toISOString(), notice.title, notice.body);
       }
 
       /*
@@ -23234,7 +23383,8 @@
     var worst = state.pain.reduce(function (max, report) {
       return Math.max(max, report.score || 0);
     }, 0);
-    var key = [state.todayDate, state.todaySets.length > 0 || Boolean(secondPart()), worst, state.history.length].join('|');
+    // 리그에 들고 나면 다시 — 리그 결과 알림(다음 월요일)을 걸거나 거둔다
+    var key = [state.todayDate, state.todaySets.length > 0 || Boolean(secondPart()), worst, state.history.length, leagueJoined() ? 1 : 0].join('|');
     if (key === nudgeKey) return;
     nudgeKey = key;
 
@@ -23715,25 +23865,33 @@
   }
 
   function shareReport(report, canvas) {
-    if (!canvas || !canvas.toBlob) return copyReportText(report);
+    shareImage(canvas, '볼륨코치-' + report.to + '.png', E.reportText(report), '주간 리포트');
+  }
+
+  /**
+   * 그린 한 장을 보낸다 — 폰이면 공유 시트(카톡이 거기 있다), 아니면 내려받기. 이미지를 못 만들면 글로 복사한다.
+   * 주간 리포트와 올해 · 지난달 돌아보기가 같이 쓴다(label은 기록 창에 남길 이름).
+   */
+  function shareImage(canvas, name, text, label) {
+    if (!canvas || !canvas.toBlob) return copyShareText(text, label);
 
     canvas.toBlob(function (blob) {
-      if (!blob) return copyReportText(report);
-      var name = '볼륨코치-' + report.to + '.png';
+      if (!blob) return copyShareText(text, label);
       var file = null;
       try { file = new File([blob], name, { type: 'image/png' }); } catch (err) { void err; }
 
       // 폰이면 공유 시트가 뜬다 — 카톡이 거기 있다.
       if (file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-        navigator.share({ files: [file], text: E.reportText(report) })
-          .catch(function () { downloadBlob(blob, name); });
+        navigator.share({ files: [file], text: text })
+          .catch(function () { downloadBlob(blob, name, label); });
         return;
       }
-      downloadBlob(blob, name);
+      downloadBlob(blob, name, label);
     }, 'image/png');
   }
 
-  function downloadBlob(blob, name) {
+  function downloadBlob(blob, name, label) {
+    var what = label || '주간 리포트';
     /*
      * 미리보기(아티팩트 뷰어) 안에서는 보통의 다운로드 링크가 아무 일도
      * 하지 않는다. 거기서만 쓰는 저장 통로가 따로 있으므로, 있으면 그걸
@@ -23741,22 +23899,22 @@
      */
     if (window.claude && typeof window.claude.use === 'function') {
       window.claude.use('downloads').then(function (downloads) {
-        if (!downloads) return saveByLink(blob, name);
+        if (!downloads) return saveByLink(blob, name, what);
         downloads.save({ filename: name, data: blob }).then(function () {
-          pushLog('주간 리포트', '<b>' + name + '</b>으로 저장했습니다.');
+          pushLog(what, '<b>' + name + '</b>으로 저장했습니다.');
           renderLog();
         }, function () {
           // 사용자가 거절했거나 이 화면에서는 저장이 안 된다. 다시 묻지 않는다.
-          pushLog('주간 리포트', '저장하지 않았습니다. 글로 복사하는 길이 아래에 있습니다.');
+          pushLog(what, '저장하지 않았습니다. 글로 복사하는 길이 아래에 있습니다.');
           renderLog();
         });
-      }, function () { saveByLink(blob, name); });
+      }, function () { saveByLink(blob, name, what); });
       return;
     }
-    saveByLink(blob, name);
+    saveByLink(blob, name, what);
   }
 
-  function saveByLink(blob, name) {
+  function saveByLink(blob, name, label) {
     var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
@@ -23765,14 +23923,18 @@
     link.click();
     link.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-    pushLog('주간 리포트', '<b>' + name + '</b>으로 저장했습니다.');
+    pushLog(label || '주간 리포트', '<b>' + name + '</b>으로 저장했습니다.');
     renderLog();
   }
 
   function copyReportText(report) {
-    var text = E.reportText(report);
+    copyShareText(E.reportText(report), '주간 리포트');
+  }
+
+  /** 카톡에 붙여 넣을 글로 복사 — 이미지를 못 만드는 기기도 있다 */
+  function copyShareText(text, label) {
     var done = function () {
-      pushLog('주간 리포트', '글로 복사했습니다. 카톡에 붙여 넣으면 됩니다.');
+      pushLog(label || '주간 리포트', '글로 복사했습니다. 카톡에 붙여 넣으면 됩니다.');
       renderLog();
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -23792,6 +23954,176 @@
     area.select();
     try { document.execCommand('copy'); done(); } catch (err) { void err; }
     area.remove();
+  }
+
+  /* ── 올해 돌아보기 · 지난달 돌아보기 ─────────────── */
+
+  /*
+   * 엔진 recap.ts. 12월 26일 ~ 1월 7일에는 올해(끝나 가는 해 · 막 끝난 해), 2~12월 1 ~ 7일에는 바로 앞 달. 1월에는 올해 것만.
+   * 기록 탭 맨 위에 카드 한 장("2026년 돌아보기 ›"), 오늘 화면에는 운동을 마친 뒤나 쉬는 날에 조용한 한 줄을 돌아보기마다 한 번.
+   * 이 폰에서만 계산한다. 공유 이미지에는 돌아보기 줄들만 — 보내는 것은 사람이 직접 누를 때뿐이다.
+   */
+  var recapCache = null;
+
+  /** 오늘 보일 돌아보기(엔진 recapToday) — 기간이 아니거나 돌아볼 것이 없으면 null. 같은 기록이면 다시 셈하지 않는다 */
+  function recapNow() {
+    if (!LIVE || !state.todayDate || !E.recapWindow(state.todayDate)) return null;
+    var day = todayDayLog();
+    var worked = E.hasWorkout(day);
+    // 리그 줄은 참여한 사람에게만 — 그동안의 결과(서버의 내 줄에서 받아 둔 것)
+    var results = leagueJoined() && state.league ? state.league.results || [] : null;
+    var key = [state.todayDate, state.history.length, worked ? day.sets.length + ':' + day.circuit.length : '-',
+      results ? results.length : '-', trainingDays().length, state.startedOn || ''].join('|');
+    if (recapCache && recapCache.key === key) return recapCache.value;
+    var value = E.recapToday(worked ? state.history.concat([day]) : state.history, {
+      today: state.todayDate,
+      // 약속 카드와 같은 셈 — 주 횟수 · 시작한 날 · 덜어내는 주 · 밀린 주를 맞춘 주
+      target: trainingDays().length,
+      startDate: state.startedOn || undefined,
+      deloadWeeks: state.plan && state.plan.phase === 'deload' ? [state.monday] : [],
+      weekTargets: state.weekTargets,
+      index: index,
+      rirOffset: rirOptions().rirOffset || 0,
+      leagueResults: results,
+    });
+    recapCache = { key: key, value: value };
+    return value;
+  }
+
+  /** 기록 탭 맨 위 카드 — "2026년 돌아보기 ›" · 아래 한 줄은 운동한 날 */
+  function recapRecordCard() {
+    var recap = recapNow();
+    if (!recap) return null;
+    return el('button', { type: 'button', class: 'recap-card', 'aria-label': recap.title + ' 열기', onclick: openRecap }, [
+      el('span', { class: 'plan-main' }, [
+        el('span', { class: 'name recap-card-title', text: recap.title + ' ›' }),
+        el('span', { class: 'plan-sets recap-card-sub', text: recap.headline }),
+      ]),
+    ]);
+  }
+
+  /**
+   * 오늘 화면의 조용한 한 줄 — "2026년 돌아보기가 나왔습니다 ›". 돌아보기마다 한 번: 처음 띄운 날에만 보이고, 누르거나
+   * (기록 탭에서라도) 열어 보면 없어진다. 운동을 마친 뒤나 쉬는 날에만 부른다 — 운동하는 날 시작 단추 위에는 두지 않는다.
+   */
+  function recapTodayRow() {
+    var recap = recapNow();
+    if (!recap) return null;
+    var seen = (state.recapSeen || {})[recap.key];
+    if (seen === 'seen' || (seen && seen !== state.todayDate)) return null;
+    if (!seen) {
+      state.recapSeen = Object.assign({}, state.recapSeen || {});
+      state.recapSeen[recap.key] = state.todayDate;
+      persist();
+    }
+    return el('button', { type: 'button', class: 'recap-row', onclick: openRecap }, [
+      el('span', { class: 'recap-row-text', text: recap.title + '가 나왔습니다' }),
+      el('span', { class: 'detail', 'aria-hidden': 'true', text: '›' }),
+    ]);
+  }
+
+  /** 돌아보기 창 — 줄들 · 이미지로 저장 · 공유 · 글로 복사하기(주간 리포트와 같은 길) */
+  function openRecap() {
+    var recap = recapNow();
+    if (!recap) return;
+    state.recapSeen = Object.assign({}, state.recapSeen || {});
+    state.recapSeen[recap.key] = 'seen';
+    persist();
+    var body = [
+      el('div', { class: 'recap-sheet' }, [
+        el('p', { class: 'recap-headline', text: recap.headline }),
+        recap.lines.length ? el('div', { class: 'recap-lines', role: 'list' }, recap.lines.map(function (line) {
+          return el('div', { class: 'recap-line', role: 'listitem', 'data-line': line.key }, [
+            el('span', { class: 'recap-label', text: line.label }),
+            el('b', { class: 'recap-value', text: line.value }),
+            line.note ? el('span', { class: 'recap-note', text: line.note }) : null,
+          ]);
+        })) : null,
+        el('div', { class: 'report-actions recap-actions' }, [
+          el('button', {
+            type: 'button', class: 'finish recap-share', text: '이미지로 저장 · 공유',
+            onclick: function () { shareImage(drawRecapCard(recap, darkTheme()), '볼륨코치-' + recap.key.replace(':', '-') + '.png', E.recapText(recap), recap.title); },
+          }),
+          el('button', {
+            type: 'button', class: 'demo-open wide recap-copy', text: '글로 복사하기',
+            onclick: function () { copyShareText(E.recapText(recap), recap.title); },
+          }),
+        ]),
+        el('p', { class: 'asset-note', text:
+          '이미지와 글에는 위 줄들만 들어갑니다. 보낼 곳은 직접 고르시고, 여러 사람이 보는 곳에는 올리기 전에 한 번 더 생각해 보세요.' }),
+      ]),
+    ];
+    openModal(recap.title, null, body);
+  }
+
+  function darkTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'dark'
+      || (document.documentElement.getAttribute('data-theme') !== 'light'
+        && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+
+  /** 돌아보기 한 장 — 주간 리포트와 같은 크기 · 색. 제목 · 운동한 날 한 줄 · 줄들(덧말 없이)만 */
+  function drawRecapCard(recap, dark) {
+    var canvas = document.createElement('canvas');
+    canvas.width = CARD_W;
+    canvas.height = CARD_H;
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    var ink = dark ? '#e7e9ee' : '#14161b';
+    var muted = dark ? '#949bab' : '#656c7a';
+    var accent = dark ? '#8b87ff' : '#4540c9';
+    var line = dark ? '#2b3038' : '#d3d7de';
+    var sans = '"IBM Plex Sans KR", -apple-system, "Apple SD Gothic Neo", sans-serif';
+    var mono = '"IBM Plex Mono", ui-monospace, monospace';
+
+    ctx.fillStyle = dark ? '#0f1116' : '#faf9f5';
+    ctx.fillRect(0, 0, CARD_W, CARD_H);
+
+    var pad = 84;
+    var y = 118;
+    ctx.fillStyle = muted;
+    ctx.font = '400 30px ' + mono;
+    ctx.fillText('VOLUME COACH', pad, y);
+    y += 86;
+    ctx.fillStyle = ink;
+    ctx.font = '600 76px ' + sans;
+    ctx.fillText(recap.title, pad, y);
+
+    y += 96;
+    ctx.fillStyle = accent;
+    ctx.font = '600 52px ' + sans;
+    wrapText(ctx, recap.headline, pad, y, CARD_W - pad * 2, 66);
+    y += 66 * countLines(ctx, recap.headline, CARD_W - pad * 2) + 36;
+
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(CARD_W - pad, y); ctx.stroke();
+    y += 84;
+
+    recap.lines.forEach(function (row) {
+      if (y > CARD_H - 120) return;
+      ctx.fillStyle = muted;
+      ctx.font = '400 32px ' + sans;
+      ctx.fillText(row.label, pad, y);
+      y += 64;
+      ctx.fillStyle = ink;
+      ctx.font = '600 50px ' + sans;
+      wrapText(ctx, row.value, pad, y, CARD_W - pad * 2, 62);
+      y += 62 * countLines(ctx, row.value, CARD_W - pad * 2) + 54;
+    });
+    /*
+     * 줄이 적으면 아래가 텅 빈다 — 정사각형(1080)부터 주간 리포트 크기(1350)까지, 쓴 만큼만 남긴다.
+     */
+    var height = Math.max(CARD_W, Math.min(CARD_H, Math.ceil(y + 40)));
+    if (height === CARD_H) return canvas;
+    var fitted = document.createElement('canvas');
+    fitted.width = CARD_W;
+    fitted.height = height;
+    var fit = fitted.getContext('2d');
+    if (!fit) return canvas;
+    fit.drawImage(canvas, 0, 0);
+    return fitted;
   }
 
   /**
@@ -23815,6 +24147,9 @@
      * 최근 운동 셋 → 늘어난 그래프(같은 종목을 두 번 하면). 알림 카드는 한 번에 하나만, 닫으면 그 카드는 다시 안 뜬다.
      * 나머지(약속 시각 · 주간 리포트 · 친구 · 부위별 · 등급 · 일정 · 피로 · 다음 주 계획)는 아래 "자세히"에 접는다.
      */
+    // 올해 · 지난달 돌아보기 — 그 기간(12월 26일 ~ 1월 7일 · 매달 1 ~ 7일)에만 맨 위에 한 장
+    var recapCard = recapRecordCard();
+    if (recapCard) screen.appendChild(recapCard);
     screen.appendChild(streakCard(currentStreak(), true));
     var nudge = recordNudge();
     if (nudge) screen.appendChild(nudge);

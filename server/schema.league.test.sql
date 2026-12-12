@@ -142,21 +142,96 @@ select '[조 표] 내주는 칸 → ' || string_agg(parameter_name, ', ' order b
 from information_schema.parameters
 where specific_schema = 'public' and specific_name like 'league_my_week%' and parameter_mode = 'OUT';
 
--- 740을 넘기면 맞춰 넣는다 / 표에 직접 쓰면 표가 막는다
-select public.league_put_week(:'wk', 9999, true, false) as _ \gset
-select '[점수] 9999점을 올리면 → ' || points || case when points = 740 then '점(만점으로) ✓' else '점 ✗' end
+-- ──────────────────────────────────────────────────────────────
+-- 그날까지의 상한 — 월요일 500 … 일요일 740. 앱의 엔진과 같은 사례 표
+-- ──────────────────────────────────────────────────────────────
+--
+-- 아래 사례 표도 src/engine/__tests__/league.test.ts가 그대로 읽어 엔진(leaguePointsCeiling)에 돌린다.
+-- 꼴: (그 주 월요일, 시각, 상한). 시각의 +09는 서울, +00은 UTC다.
+create temp table ceiling_cases as
+select * from (values
+  -- ceiling:begin
+  ('2026-12-07', '2026-12-07 00:00:00+09', 500),
+  ('2026-12-07', '2026-12-07 09:00:00+09', 500),
+  ('2026-12-07', '2026-12-07 23:59:59+09', 500),
+  ('2026-12-07', '2026-12-06 15:00:00+00', 500),
+  ('2026-12-07', '2026-12-06 14:59:59+00', 500),
+  ('2026-12-07', '2026-12-01 12:00:00+09', 500),
+  ('2026-12-07', '2026-12-08 00:00:00+09', 540),
+  ('2026-12-07', '2026-12-07 15:00:00+00', 540),
+  ('2026-12-07', '2026-12-09 18:30:00+09', 580),
+  ('2026-12-07', '2026-12-10 07:00:00+09', 620),
+  ('2026-12-07', '2026-12-11 21:00:00+09', 660),
+  ('2026-12-07', '2026-12-12 12:00:00+09', 700),
+  ('2026-12-07', '2026-12-13 00:00:00+09', 740),
+  ('2026-12-07', '2026-12-13 23:59:59+09', 740),
+  ('2026-12-07', '2026-12-13 14:59:59+00', 740),
+  ('2026-12-07', '2026-12-14 09:00:00+09', 740),
+  ('2026-12-28', '2026-12-28 08:00:00+09', 500),
+  ('2026-12-28', '2027-01-01 10:00:00+09', 660),
+  ('2026-12-28', '2027-01-03 22:00:00+09', 740)
+  -- ceiling:end
+) as c(week, at, expected);
+
+select '[상한] 사례 ' || count(*) || '가지 → ' ||
+  case when bool_and(public.league_points_ceiling(c.week::date, c.at::timestamptz) = c.expected)
+    then '엔진과 같은 표 그대로 ✓' else '✗ 다른 사례가 있음' end
+from ceiling_cases c;
+select '[상한] ✗ ' || c.week || ' ' || c.at || ' → ' || public.league_points_ceiling(c.week::date, c.at::timestamptz) || ' (기대 ' || c.expected || ')'
+from ceiling_cases c
+where public.league_points_ceiling(c.week::date, c.at::timestamptz) <> c.expected;
+select '[상한] 월요일 740점 → ' || public.league_points_ceiling('2026-12-07', '2026-12-07 08:00:00+09') ||
+  case when public.league_points_ceiling('2026-12-07', '2026-12-07 08:00:00+09') = 500 then '점 ✓' else '점 ✗' end ||
+  ' · 일요일 740점 → ' || public.league_points_ceiling('2026-12-07', '2026-12-13 20:00:00+09') ||
+  case when public.league_points_ceiling('2026-12-07', '2026-12-13 20:00:00+09') = 740 then '점 ✓' else '점 ✗' end;
+
+-- 이번 주 — 오늘이 무슨 요일이든 league_put_week로 740점을 올리면 오늘의 상한으로 맞춰진다(거절하지 않는다)
+select public.league_points_ceiling(:'wk', now()) as today_cap,
+       ((now() at time zone 'Asia/Seoul')::date - :'wk'::date) + 1 as today_day \gset
+select public.league_put_week(:'wk', 740, true, false) as _ \gset
+select '[상한] 오늘(서울 ' || :'today_day' || '일째) 740점을 올리면 → ' || points ||
+  case when points = :'today_cap'::int then '점(오늘의 상한) ✓' else '점 ✗' end
 from public.league_weeks where week_start = :'wk';
+-- 9999점도 거절하지 않고 오늘의 상한으로(740도 넘지 않는다)
+select public.league_put_week(:'wk', 9999, true, false) as _ \gset
+select '[점수] 9999점을 올리면 → ' || points || case when points = :'today_cap'::int and points <= 740 then '점(오늘의 상한) ✓' else '점 ✗' end
+from public.league_weeks where week_start = :'wk';
+-- 표에 직접 update해도 같은 트리거가 맞춘다 — 틀(check)에 막혀 오류가 나지 않고, 상한으로 들어간다
+select public.league_put_week(:'wk', 120, true, false) as _ \gset
 do $$
+declare got integer;
 begin
-  begin
-    update public.league_weeks set points = 9999 where user_id = auth.uid();
-    raise notice '[점수] 표에 직접 9999점 → ✗ 들어감';
-  exception when check_violation then
-    raise notice '[점수] 표에 직접 9999점 → 막힘 ✓';
-  end;
+  update public.league_weeks set points = 9999 where user_id = auth.uid() and week_start = public.league_current_week();
+  select points into got from public.league_weeks where user_id = auth.uid() and week_start = public.league_current_week();
+  raise notice '[상한] 표에 직접 9999점 → %점 %', got,
+    case when got = public.league_points_ceiling(public.league_current_week(), now()) then '(오늘의 상한) ✓' else '✗' end;
+exception when others then
+  raise notice '[상한] 표에 직접 9999점 → ✗ 오류 %', sqlerrm;
 end
 $$;
 select public.league_put_week(:'wk', 120, true, false) as _ \gset
+
+-- 쓰는 길마다 같은 트리거 — 관리자 줄 고치기로 시각만 다르게 본다(테스트는 now()를 못 바꾼다)
+--   아직 오지 않은 다음 주(1일째 — 월요일과 같은 상한 500)에 740 → 500
+--   끝난 지난 주(7일째 — 일요일과 같은 상한 740)에 740 → 740 그대로
+set role service_role;
+insert into public.league_weeks (user_id, week_start, group_id, step, points)
+values ('11111111-1111-1111-1111-111111111111', (:'wk'::date + 7), gen_random_uuid(), 0, 0);
+update public.league_weeks set points = 740
+  where user_id = '11111111-1111-1111-1111-111111111111' and week_start = (:'wk'::date + 7);
+select '[상한] 1일째(월요일 상한) 줄에 740점 → ' || points || case when points = 500 then '점 ✓' else '점 ✗' end
+from public.league_weeks where user_id = '11111111-1111-1111-1111-111111111111' and week_start = (:'wk'::date + 7);
+delete from public.league_weeks
+  where user_id = '11111111-1111-1111-1111-111111111111' and week_start = (:'wk'::date + 7);
+insert into public.league_weeks (user_id, week_start, group_id, step, points)
+values ('22222222-2222-2222-2222-222222222222', (:'wk'::date - 14), gen_random_uuid(), 0, 0);
+update public.league_weeks set points = 740
+  where user_id = '22222222-2222-2222-2222-222222222222' and week_start = (:'wk'::date - 14);
+select '[상한] 7일째(일요일 상한) 줄에 740점 → ' || points || case when points = 740 then '점 그대로 ✓' else '점 ✗' end
+from public.league_weeks where user_id = '22222222-2222-2222-2222-222222222222' and week_start = (:'wk'::date - 14);
+delete from public.league_weeks
+  where user_id = '22222222-2222-2222-2222-222222222222' and week_start = (:'wk'::date - 14);
+reset role;
 
 -- ── RLS — 남의 줄 · 지난 주 · 조 · 단계는 못 고친다
 do $$
@@ -219,6 +294,15 @@ select '[RLS] 지난 주 점수 올리기 → ' ||
   case when public.league_put_week((:'wk'::date - 7), 500, true, false) then '✗ 올라감' else '안 올라감 ✓' end;
 select '[RLS] 지난 주 점수 → ' || points || case when points = 10 then '점 그대로 ✓' else '점 ✗' end
 from public.league_weeks where week_start = (:'wk'::date - 7);
+-- 표에 직접 써도 지난 주는 그대로다(상한이 740인 주라도 정책이 먼저 막는다)
+do $$
+declare changed integer;
+begin
+  update public.league_weeks set points = 500 where user_id = auth.uid() and week_start = public.league_current_week() - 7;
+  get diagnostics changed = row_count;
+  raise notice '[RLS] 지난 주 줄에 직접 500점 → %줄 바뀜 %', changed, case when changed = 0 then '✓' else '✗' end;
+end
+$$;
 
 -- ── 읽기 — 내 줄만. 남의 별명 · 점수는 조 표(함수)로만
 select '[RLS] 표에서 보이는 주 줄 → ' || count(*) || case when count(*) = 2 then '줄(내 것만) ✓' else '줄 ✗' end

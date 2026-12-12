@@ -6,9 +6,11 @@ import {
   LEAGUE_DIVISIONS, LEAGUE_MAX_POINTS, LEAGUE_STAGES, LEAGUE_STEP_COUNT, LEAGUE_TOP_STEP, LEAGUE_START_STEP,
   addLeagueMedal, beatsLastSet, clampLeagueStep, estimateLeagueRank, leagueDaysLeftLine, leagueDoneLine, leagueLabel,
   leagueOutcome, leaguePointsBreakdown, leagueRankLine, leagueResultLines, leagueStepOf, leagueStepParts, leagueWeekPoints,
-  leagueZoneLine, rankLeagueGroup,
+  leagueZoneLine, rankLeagueGroup, leaguePointsCeiling, leagueSeoulDate, leagueWeekDay, leagueInviteDue,
+  LEAGUE_INVITE_LINE_KO, LEAGUE_INVITE_LINK_KO, LEAGUE_INVITE_DISMISS_KO,
   type LeagueHeld, type LeagueMedal, type LeagueWeekInput,
 } from '../league.ts';
+import { buildStreak } from '../streak.ts';
 import type { SessionLog, SetLog } from '../types.ts';
 
 /* ── 기록 만들기 ── */
@@ -319,5 +321,135 @@ describe('리그 화면 문장', () => {
     assert.equal(down.title, '지난주 14위 · 한 단계 내려갑니다');
     assert.equal(down.sub, '전국 대회 · 브론즈에서 다시 합니다 — 약속을 지키면 내려가지 않습니다.');
     assert.equal(leagueResultLines({ ...base, rank: 1, stepBefore: 23, stepAfter: 23, medal: 'gold', held: 'top' }).title, '지난주 1위 · 금메달 · 레전드 · 골드를 지켰습니다');
+  });
+});
+
+/* ── 그날까지의 상한 ── */
+
+/** server/schema.league.test.sql의 상한 사례 표(-- ceiling:begin ~ -- ceiling:end) — 서버 함수와 같은 표다. */
+function sqlCeilingCases(): { week: string; at: string; expected: number }[] {
+  const text = readFileSync(new URL('../../../server/schema.league.test.sql', import.meta.url), 'utf8');
+  const block = text.split('-- ceiling:begin')[1]?.split('-- ceiling:end')[0] ?? '';
+  return block.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('(')).map((line) => {
+    const cells = line.replace(/^\(|\),?$/g, '').split(',').map((cell) => cell.trim().replace(/^'|'$/g, ''));
+    assert.equal(cells.length, 3, '사례 한 줄은 세 칸: ' + line);
+    // '2026-12-07 09:00:00+09' → ISO
+    const at = cells[1]!.replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00');
+    return { week: cells[0]!, at, expected: Number(cells[2]) };
+  });
+}
+
+describe('그날까지의 상한', () => {
+  it('서버(league_points_ceiling)의 사례 표와 하나도 다르지 않다', () => {
+    const cases = sqlCeilingCases();
+    assert.ok(cases.length >= 15, '사례 표를 못 읽었다: ' + cases.length);
+    for (const item of cases) {
+      assert.ok(Number.isFinite(Date.parse(item.at)), '시각을 못 읽었다: ' + item.at);
+      assert.equal(leaguePointsCeiling(item.week, item.at), item.expected, `${item.week} ${item.at}`);
+    }
+  });
+
+  it('월요일 500 · 하루에 40씩 · 일요일 740 — 엔진 상수로 만든다', () => {
+    const at = (date: string) => date + 'T12:00:00+09:00';
+    const days = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13'];
+    assert.deepEqual(days.map((date) => leaguePointsCeiling(MONDAY, at(date))), [500, 540, 580, 620, 660, 700, 740]);
+    assert.equal(leaguePointsCeiling(MONDAY, at('2026-12-13')), LEAGUE_MAX_POINTS);
+    assert.deepEqual(days.map((date) => leagueWeekDay(MONDAY, at(date))), [1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it('서울 날짜로 센다 — UTC 일요일 15시는 서울 월요일 0시, 주가 오기 전은 1일째, 지난 주는 7일째', () => {
+    assert.equal(leagueSeoulDate('2026-12-06T15:00:00Z'), '2026-12-07');
+    assert.equal(leagueSeoulDate('2026-12-06T14:59:59Z'), '2026-12-06');
+    assert.equal(leagueSeoulDate(Date.parse('2026-12-07T00:30:00+09:00')), '2026-12-07');
+    assert.equal(leagueWeekDay(MONDAY, '2026-11-30T09:00:00+09:00'), 1);
+    assert.equal(leagueWeekDay(MONDAY, '2027-01-04T09:00:00+09:00'), 7);
+    // 월요일이 아닌 날을 줘도 그 주 월요일로 센다
+    assert.equal(leaguePointsCeiling('2026-12-09', '2026-12-08T09:00:00+09:00'), 540);
+  });
+
+  it('지금 시각(at)을 주면 합계를 그날 상한으로 자른다 — 내역은 그대로, ceiling을 같이 준다', () => {
+    // 월요일 하루에 약속 1회(주 1회 약속) + 세트 20개 + 지난번보다 나아진 세트 4개 = 400 + 40 + 60 = 500
+    const before = day('2026-11-30', sets(4, 'barbell-bench-press', 60, 8));
+    const monday = day(MONDAY, [...sets(4, 'barbell-bench-press', 62.5, 8), ...sets(16, 'barbell-row', 50, 10)]);
+    const honest = leagueWeekPoints({ sessions: [before, monday], weekStart: MONDAY, target: 1, today: MONDAY, at: '2026-12-07T20:00:00+09:00' });
+    assert.equal(honest.ceiling, 500);
+    assert.equal(honest.total, 500, '정직한 월요일 만점은 상한과 같고 잘리지 않는다');
+    assert.equal(honest.promise.points + honest.sets.points + honest.progress.points, 500);
+    // 폰 날짜가 서울보다 앞선 폰(다음 날 0시 반) — 이틀치를 셌지만 서울은 아직 월요일이다 → 상한으로
+    const tuesday = day('2026-12-08', sets(20, 'barbell-row', 50, 10));
+    const ahead = leagueWeekPoints({ sessions: [before, monday, tuesday], weekStart: MONDAY, target: 1, today: '2026-12-08', at: '2026-12-07T20:30:00+09:00' });
+    assert.equal(ahead.promise.points + ahead.sets.points + ahead.progress.points, 540);
+    assert.equal(ahead.total, 500);
+    assert.equal(ahead.ceiling, 500);
+    // at이 없으면 예전 그대로(상한 740)
+    assert.equal(leagueWeekPoints({ sessions: [before, monday, tuesday], weekStart: MONDAY, target: 1, today: SUNDAY }).total, 540);
+    assert.equal(leagueWeekPoints({ sessions: [before, monday], weekStart: MONDAY, target: 1, today: SUNDAY }).ceiling, LEAGUE_MAX_POINTS);
+  });
+
+  it('정직한 폰은 잘리지 않는다 — 그날까지 기록만 있으면 어느 요일이든 합계 ≤ 그날 상한', () => {
+    const dates = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13'];
+    const twice = (date: string) => day(date, [...sets(15, 'barbell-row', 50, 10), ...sets(15, 'barbell-row', 52.5, 10).map((item) => ({ ...item, part: 2 as const }))], {
+      parts: [{ part: 1, kind: 'strength' }, { part: 2, kind: 'strength' }],
+    });
+    for (const target of [1, 2, 3, 5]) {
+      for (let at = 0; at < dates.length; at += 1) {
+        const history = [day('2026-11-30', sets(6, 'barbell-row', 40, 8)), ...dates.slice(0, at + 1).map(twice)];
+        const result = leagueWeekPoints({ sessions: history, weekStart: MONDAY, target, today: dates[at]!, at: dates[at] + 'T23:00:00+09:00' });
+        const raw = result.promise.points + result.sets.points + result.progress.points;
+        assert.ok(raw <= result.ceiling, `주 ${target}회 ${dates[at]} — ${raw}점 > 상한 ${result.ceiling}`);
+        assert.equal(result.total, raw);
+      }
+    }
+  });
+});
+
+/* ── 참여 권하기 ── */
+
+describe('리그 참여 권하기', () => {
+  // 오늘 2026-12-16(수) — 끝난 지난 두 주는 12-07 · 11-30
+  const THIS = '2026-12-14';
+  const weeks = (kept: Record<string, boolean>) => Object.entries(kept).map(([weekStart, ok]) => ({ weekStart, kept: ok }));
+  const base = { thisMonday: THIS, today: '2026-12-16', server: true, joined: false, dismissed: false };
+
+  it('끝난 지난 두 주를 모두 지켰으면 권한다 — 이번 주는 보지 않는다', () => {
+    assert.equal(leagueInviteDue({ ...base, weeks: weeks({ '2026-12-14': false, '2026-12-07': true, '2026-11-30': true }) }), true);
+    assert.equal(leagueInviteDue({ ...base, weeks: weeks({ '2026-12-07': true, '2026-11-30': false }) }), false);
+    assert.equal(leagueInviteDue({ ...base, weeks: weeks({ '2026-12-07': false, '2026-11-30': true }) }), false);
+    assert.equal(leagueInviteDue({ ...base, weeks: weeks({ '2026-12-07': true }) }), false, '한 주만 있으면 아니다');
+  });
+
+  it('서버 없는 앱 · 이미 참여 · "괜찮습니다"(또는 한 번 참여함)면 권하지 않는다', () => {
+    const two = weeks({ '2026-12-07': true, '2026-11-30': true });
+    assert.equal(leagueInviteDue({ ...base, weeks: two, server: false }), false);
+    assert.equal(leagueInviteDue({ ...base, weeks: two, joined: true }), false);
+    assert.equal(leagueInviteDue({ ...base, weeks: two, dismissed: true }), false);
+  });
+
+  it('한 번만 — 처음 띄운 날에만 띄우고, 다음 날부터는 안 띄운다', () => {
+    const two = weeks({ '2026-12-07': true, '2026-11-30': true });
+    assert.equal(leagueInviteDue({ ...base, weeks: two, offeredOn: '2026-12-16' }), true);
+    assert.equal(leagueInviteDue({ ...base, weeks: two, offeredOn: '2026-12-15' }), false);
+    assert.equal(leagueInviteDue({ ...base, weeks: two, offeredOn: null }), true);
+  });
+
+  it('약속 카드와 같은 셈 — 가볍게 하는 주는 줄인 약속을 지키면 지킨 주, 쉼표로 살린 주는 지킨 주가 아니다', () => {
+    const at = (dates: string[]) => dates.map((date) => day(date, sets(3)));
+    // 주 4회 — 11-30 주는 덜어내는 주(2회), 12-07 주는 4회
+    const sessions = at(['2026-11-30', '2026-12-02', '2026-12-07', '2026-12-08', '2026-12-10', '2026-12-11']);
+    const streak = buildStreak({ sessions, thisMonday: THIS, target: 4, deloadWeeks: ['2026-11-30'], today: '2026-12-16', lookbackWeeks: 4 });
+    assert.equal(leagueInviteDue({ ...base, weeks: streak.weeks }), true);
+    const noDeload = buildStreak({ sessions, thisMonday: THIS, target: 4, today: '2026-12-16', lookbackWeeks: 4 });
+    assert.equal(leagueInviteDue({ ...base, weeks: noDeload.weeks }), false, '덜어내는 주가 아니면 2회는 못 지킨 주');
+    // 넉 주를 지키고 한 주 빠진 사람 — 빠진 주는 쉼표로 살렸지만(연속은 이어진다) 지킨 주는 아니다
+    const long = at(['2026-11-02', '2026-11-04', '2026-11-06', '2026-11-09', '2026-11-11', '2026-11-13', '2026-11-16', '2026-11-18', '2026-11-20',
+      '2026-11-23', '2026-11-25', '2026-11-27', '2026-12-07', '2026-12-09', '2026-12-11']);
+    const forgiven = buildStreak({ sessions: long, thisMonday: THIS, target: 3, today: '2026-12-16', lookbackWeeks: 8 });
+    assert.equal(forgiven.weeks.find((week) => week.weekStart === '2026-11-30')?.forgiven, true);
+    assert.equal(leagueInviteDue({ ...base, weeks: forgiven.weeks }), false);
+  });
+
+  it('문구 — 한 줄 · 링크 · 괜찮습니다', () => {
+    assert.equal(`${LEAGUE_INVITE_LINE_KO} · ${LEAGUE_INVITE_LINK_KO}`, '2주 연속 약속을 지켰습니다 · 주간 리그 참여해 보기 ›');
+    assert.equal(LEAGUE_INVITE_DISMISS_KO, '괜찮습니다');
   });
 });

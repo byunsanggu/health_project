@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import {
   DEFAULT_HOUR, MAX_PER_WEEK, MIN_GAP_HOURS, PAIN_QUIET_SCORE,
-  decideNudge, nudgeHour,
+  decideNudge, nudgeHour, leagueNotice, LEAGUE_NOTICE_TITLE, LEAGUE_NOTICE_BODY,
 } from '../nudge.ts';
 import type { NudgeInput } from '../nudge.ts';
 
@@ -145,5 +145,36 @@ describe('언제 보낼 것인가', () => {
      */
     assert.ok(nudgeHour([5, 5, 5]) >= 6);
     assert.ok(nudgeHour([23, 23, 23]) <= 21);
+  });
+});
+
+describe('월요일 리그 결과 알림', () => {
+  const notice = (over: Partial<Parameters<typeof leagueNotice>[0]> = {}) =>
+    leagueNotice({ joined: true, reminder: false, painQuiet: false, today: '2026-12-10', hour: 18, ...over });
+
+  it('이번 주에 부를 운동 알림이 없으면 다음 월요일 · 늘 받던 시각에 건다', () => {
+    const got = notice();
+    assert.deepEqual(got, { send: true, date: '2026-12-14', hour: 18, title: '지난주 리그 결과가 나왔습니다', body: LEAGUE_NOTICE_BODY });
+    // 일요일 밤에 정해도 바로 다음 날 월요일, 월요일에 정하면 그다음 월요일(이번 월요일 결과는 이미 나왔다)
+    assert.equal((notice({ today: '2026-12-13' }) as { date: string }).date, '2026-12-14');
+    assert.equal((notice({ today: '2026-12-14' }) as { date: string }).date, '2026-12-21');
+    assert.equal((notice({ hour: 3 }) as { hour: number }).hour, 6, '밤중에 깨우지 않는다');
+  });
+
+  it('운동 알림을 밀어내지 않는다 — 걸 운동 알림이 있으면 건너뛴다', () => {
+    assert.deepEqual(notice({ reminder: true }), { send: false, skip: 'reminder' });
+  });
+
+  it('참여 안 했으면 · 아파서 알림을 쉬는 중이면 안 건다', () => {
+    assert.deepEqual(notice({ joined: false }), { send: false, skip: 'notJoined' });
+    assert.deepEqual(notice({ painQuiet: true }), { send: false, skip: 'pain' });
+  });
+
+  it('문구 — 제목은 그 한 줄, 몸통에 숫자가 없다(점수 · 순위 · 단계 · 메달 없음)', () => {
+    assert.equal(LEAGUE_NOTICE_TITLE, '지난주 리그 결과가 나왔습니다');
+    assert.ok(!/\d/.test(LEAGUE_NOTICE_BODY), LEAGUE_NOTICE_BODY);
+    for (const word of ['점', '위', '메달', '대회', '리그', '브론즈', '실버', '골드']) {
+      assert.ok(!LEAGUE_NOTICE_BODY.includes(word), '몸통에 결과 말: ' + word);
+    }
   });
 });

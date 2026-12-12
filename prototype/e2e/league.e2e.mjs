@@ -20,7 +20,7 @@ const OTHERS = [
 ];
 
 /** 가짜 서버 — 리그 함수는 실제 SQL과 같은 꼴로 답하고, 나머지(동기화 · 헬스장)는 비어 있다고 답한다 */
-function fakeServer() {
+export function fakeServer() {
   const server = {
     member: null, // { nickname, step, gold, silver, bronze, joinedAt }
     weeks: {}, // week → { points, kept, protected }

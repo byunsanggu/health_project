@@ -17,6 +17,9 @@
 -- 폰이 올리는 것은 넷: 주 · 점수 · 약속을 지켰는지 · 내려가지 않는 주인지. 마지막 것은 서버에만 두고
 -- 누구에게도 보이지 않습니다(가볍게 하는 주 · 아픈 주 · 처음 참여한 주 중 무엇인지는 보내지도 않습니다).
 --
+-- 점수는 그 주 그날(서울 날짜)까지 나올 수 있는 만큼만 받습니다(league_points_ceiling — 월요일 500 … 일요일 740).
+-- 넘게 올리면 거절하지 않고 그날 상한으로 맞춰 넣습니다. 막는 것은 주 초 부풀리기뿐입니다.
+--
 -- 판정(오르기 · 그대로 · 내려가기)은 league_outcome 하나가 합니다. 앱의 엔진(league.ts leagueOutcome)과
 -- **똑같아야** 하고, schema.league.test.sql의 사례 표로 둘을 같이 시험합니다.
 
@@ -130,6 +133,25 @@ as $$
   select date_trunc('week', now() at time zone 'Asia/Seoul')::date;
 $$;
 
+/*
+ * 그 주 그 시각까지 올릴 수 있는 점수 — 앱의 엔진(league.ts leaguePointsCeiling)과 똑같다.
+ *
+ *   며칠째 = 서울 날짜로 그 주 월요일이 1 … 일요일이 7(주가 오기 전이면 1, 지난 주면 7)
+ *   상한   = min(740, 400 + 40 × 며칠째 + 60)  — 월 500 · 화 540 · 수 580 · 목 620 · 금 660 · 토 700 · 일 740
+ *
+ * 약속 400은 통째로 둔다(하루 두 번 운동한 날은 약속을 두 번 셀 수 있고, 하루치 약속 점수는 약속 횟수에 달렸는데 서버는
+ * 그 횟수를 모른다 — 횟수를 보내게 하지 않는다). 세트 40은 하루치라 지난 날만큼, 늘어난 세트 60은 하루에 다 받을 수
+ * 있어 통째로. 이것이 막는 것은 "월요일 아침에 740점"이다 — 고친 앱이 그날의 상한까지 올리는 것은 못 막는다.
+ */
+create or replace function public.league_points_ceiling(week date, at timestamptz)
+returns integer
+language sql
+immutable
+set search_path = public
+as $$
+  select least(740, 400 + 40 * greatest(1, least(7, ((at at time zone 'Asia/Seoul')::date - week) + 1)) + 60);
+$$;
+
 drop policy if exists league_weeks_own_read on public.league_weeks;
 create policy league_weeks_own_read on public.league_weeks
   for select using (auth.uid() = user_id);
@@ -142,9 +164,18 @@ create policy league_weeks_own_write on public.league_weeks
   with check (auth.uid() = user_id and week_start = public.league_current_week());
 
 /*
- * 점수에 닿은 때는 서버가 적는다. 점수가 바뀔 때만 — 같은 점수를 다시 올렸다고 늦게 닿은 사람이 되면 안 된다.
- * 사람이 이 칸을 직접 적어도(칸 권한이 없어 막히지만) 여기서 덮는다. 한 번도 점수가 안 오른 줄은 비어 있다 —
- * league_rollover는 그런 사람을 다음 주 조에 넣지 않는다.
+ * 점수를 고치는 모든 길(league_put_week · 표에 직접 update)이 여기를 지난다.
+ *
+ * 1. 그날의 상한(league_points_ceiling)을 넘는 점수는 **상한으로 맞춘다** — 거절하지 않는다. 정직한 폰도 시계가
+ *    어긋나면(다른 나라 시간대 · 틀린 시계) 상한을 조금 넘을 수 있는데, 거절하면 약속 ✓ · 내려가지 않는 주까지 통째로
+ *    안 올라가고 앱은 다시 보내기를 되풀이한다. 맞춰 넣으면 정직한 몫은 그대로 들어가고 부풀린 몫만 버려진다.
+ *    740을 넘는 값을 맞춰 넣던 league_put_week와도 같은 태도다.
+ * 2. 점수에 닿은 때는 서버가 적는다. 점수가 바뀔 때만 — 같은 점수를 다시 올렸다고 늦게 닿은 사람이 되면 안 된다.
+ *    사람이 이 칸을 직접 적어도(칸 권한이 없어 막히지만) 여기서 덮는다. 한 번도 점수가 안 오른 줄은 비어 있다 —
+ *    league_rollover는 그런 사람을 다음 주 조에 넣지 않는다.
+ *
+ * 한 트리거 안에서 순서대로 한다(맞춘 점수로 바뀌었는지를 본다). 지난 주 줄은 상한이 740이라 맞출 것이 없고, 애초에
+ * 사람은 지난 주 줄을 고치지 못한다(아래 정책).
  */
 create or replace function public.league_weeks_stamp()
 returns trigger
@@ -152,6 +183,7 @@ language plpgsql
 set search_path = public
 as $$
 begin
+  new.points := least(new.points, public.league_points_ceiling(new.week_start, now()));
   if new.points is distinct from old.points then
     new.updated_at := now();
   else
@@ -291,8 +323,8 @@ $$;
 /*
  * 이번 주 점수 올리기 — 주 · 점수 · 약속을 지켰는지 · 내려가지 않는 주인지, 이 넷뿐이다.
  *
- * security invoker라 위의 정책이 그대로 막는다: 내 줄 · 이번 주만. 점수는 0..740으로 맞춘다(표의 check가
- * 한 번 더 본다).
+ * security invoker라 위의 정책이 그대로 막는다: 내 줄 · 이번 주만. 점수는 0..740으로 맞추고(표의 check가 한 번 더
+ * 본다), 그날의 상한(league_points_ceiling — 월요일 500 … 일요일 740)은 트리거가 맞춘다. 표에 직접 update해도 같다.
  */
 create or replace function public.league_put_week(week date, week_points integer, kept boolean, is_protected boolean)
 returns boolean
@@ -465,5 +497,6 @@ grant execute on function
   public.league_my_week(date),
   public.league_me(),
   public.league_current_week(),
-  public.league_outcome(integer, integer, integer, integer, boolean, boolean)
+  public.league_outcome(integer, integer, integer, integer, boolean, boolean),
+  public.league_points_ceiling(date, timestamptz)
   to authenticated;

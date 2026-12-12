@@ -757,6 +757,18 @@ var Remote = (function () {
   }
 
   /**
+   * 그동안의 내 주 결과(최근 60주) — 돌아보기의 리그 줄(메달 · 가장 높이 간 단계)에 쓴다. 표는 RLS로 내 줄만 읽힌다.
+   * 읽기만 한다 — 올라가는 것이 없다.
+   */
+  function leagueResults() {
+    if (!signedIn()) return Promise.resolve([]);
+    return withAuth(function () {
+      return request('/rest/v1/league_results?select=week_start,step_before,step_after,rank,group_size,medal,held' +
+        '&order=week_start.desc&limit=60');
+    }).then(function (rows) { return Array.isArray(rows) ? rows : []; });
+  }
+
+  /**
    * 다시 부를 시각과 할 말을 올린다.
    *
    * **판단은 앱이 이미 끝냈다.** 여기서 올라가는 것은 결론뿐이라, 서버는
@@ -926,6 +938,7 @@ var Remote = (function () {
     leaguePutWeek: leaguePutWeek,
     leagueMyWeek: leagueMyWeek,
     leagueMe: leagueMe,
+    leagueResults: leagueResults,
     queueNudge: queueNudge,
     cancelNudge: cancelNudge,
     freshen: freshen,
