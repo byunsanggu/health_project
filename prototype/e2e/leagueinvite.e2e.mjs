@@ -185,9 +185,13 @@ export default async function ({ page, url, out, shot }) {
   check(got.length > 0 && got[got.length - 1].nudge_title && got[got.length - 1].nudge_title !== '지난주 리그 결과가 나왔습니다',
     '부를 운동 알림이 있는데 리그 알림을 걸었습니다: ' + JSON.stringify(got));
   //    이번 주 월요일에도 했다 — 약속을 지켜 이번 주에 부를 날이 없다 → 다음 월요일(12/21) 늘 받던 시각(18시)에 리그 알림
+  //    (앞 화면이 닫히기 전에 걸어 둔 운동 알림 요청이 늦게 올 수 있다 — 새 화면이 마지막으로 건 것을 본다)
   mark = queued.length;
   await edit(page, url, { sessions: [session('2026-12-14', lift('barbell-bench-press', 60, 8, 3))] });
-  got = await waitQueue(mark);
+  await page.clock.fastForward(5000);
+  for (let i = 0; i < 80 && !queued.slice(mark).some((item) => item.nudge_title === '지난주 리그 결과가 나왔습니다'); i += 1) await page.waitForTimeout(100);
+  await page.waitForTimeout(500);
+  got = queued.slice(mark);
   const notice = got[got.length - 1] || {};
   check(notice.nudge_title === '지난주 리그 결과가 나왔습니다' && notice.nudge_body === '기록 탭에서 볼 수 있습니다.',
     '리그 알림 문구: ' + JSON.stringify(got));

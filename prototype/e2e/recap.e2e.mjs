@@ -144,6 +144,7 @@ export default async function ({ page, url, out, shot }) {
   }), '돌아보기 카드가 맨 위(이번 주 약속 카드 위)에 있지 않습니다');
   check(await page.locator('#screen .recap-card').count() === 1, '돌아보기 카드가 하나가 아닙니다');
   await shots('1-record-card', '#screen .recap-card');
+  await shots('1-record-screen');
 
   // 오늘 화면 — 운동하는 날이면 시작 전에는 한 줄이 없다(쉬는 날이면 있어도 된다)
   await tab(page, '오늘');
