@@ -4,6 +4,7 @@ import { normalizeFoodLog, type FoodEntry } from './foodLog.ts';
 import { TRAINING_STYLES } from './styles.ts';
 import { isRoutineShape } from './routine.ts';
 import { isCircuitResult } from './circuit.ts';
+import { isRestLearnShape, sanitizeRestLearn } from './restLearn.ts';
 import type { ConsentId } from './consent.ts';
 import type { GymBook, GymEntry } from './gyms.ts';
 import type { OnboardingAnswers, TrainingProgram } from './onboarding.ts';
@@ -40,6 +41,8 @@ export const BACKUP_SETTING_KEYS: readonly string[] = [
   'mistakeFlags', 'diet', 'customRoutine', 'repOverrides', 'topSet',
   // 직접 만든 운동 — 기록이 이 정의로 이름을 찾는다. 기록을 합치기만 하는 불러오기에서도 앱이 정의는 합친다
   'customExercises',
+  // 종목마다 실제로 쉰 시간 · 배운 휴식(restLearn.ts) — 이 폰에만 두지만 백업에는 싣는다
+  'restLearn',
 ];
 
 export interface Backup {
@@ -339,6 +342,8 @@ const SETTING_CHECKS: Record<string, (value: unknown) => boolean> = {
   customRoutine: isRoutineShape,
   // 모양은 아래 readSettings가 하나씩 고른다(sanitizeCustomExercises)
   customExercises: Array.isArray,
+  // 모양은 아래 readSettings가 하나씩 고른다(sanitizeRestLearn)
+  restLearn: isRestLearnShape,
 };
 
 function readSettings(raw: unknown): Record<string, unknown> {
@@ -354,6 +359,7 @@ function readSettings(raw: unknown): Record<string, unknown> {
     if (list.length > 0) out.customExercises = list;
     else delete out.customExercises;
   }
+  if (out.restLearn !== undefined) out.restLearn = sanitizeRestLearn(out.restLearn);
   return out;
 }
 

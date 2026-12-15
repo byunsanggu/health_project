@@ -1,4 +1,4 @@
-// 방금 적은 세트 5초 되돌리기 · 진행 탭의 운동 기록(누르면 그날 세트 · 지난날은 지우기)
+// 방금 적은 세트 되돌리기(쉬는 동안 "‹ 이전") · 진행 탭의 운동 기록(누르면 그날 세트 · 지난날은 지우기)
 import { check, onboard, startWorkout, tab, doneSet, openDetail, skipRest, stageMenu } from './lib.mjs';
 
 export default async function ({ page, url, shot }) {
@@ -7,19 +7,19 @@ export default async function ({ page, url, shot }) {
   await onboard(page);
   await startWorkout(page);
 
-  // 잘못 누른 세트 — 바로 되돌린다
+  // 잘못 누른 세트 — 쉬는 동안 이름 왼쪽 "‹ 이전"으로 그 세트로 바로 돌아간다(기록은 빠지고 휴식은 지운다)
   await doneSet(page);
-  const strip = page.locator('#solo-stage .undo-link');
-  check((await strip.textContent()).includes('방금 기록 되돌리기') && (await strip.getAttribute('aria-label')).includes('1세트'), '되돌리기 글자 링크가 없습니다');
+  const prev = page.locator('#solo-stage .stage-prev');
+  check((await prev.getAttribute('aria-label')) === '1세트로 돌아가기', '쉬는 중 "‹ 이전": ' + await prev.getAttribute('aria-label'));
   await shot('1-undo');
-  await strip.click();
+  await prev.click();
   check((await page.locator('.now-done').textContent()).includes('1세트'), '되돌렸는데 1세트가 아닙니다');
   check(await page.locator('#solo-stage .rest-now').count() === 0 && await page.locator('#rest-host').isHidden(), '되돌렸는데 휴식이 돕니다');
 
-  // 다시 적으면 5초 뒤 되돌리기 줄은 사라진다
+  // 다시 적으면 — "방금 기록 되돌리기" 글자 링크는 따로 없다("‹ 이전"이 같은 일을 한다)
   await doneSet(page);
+  check(await page.locator('#solo-stage .undo-link').count() === 0, '"방금 기록 되돌리기"가 남아 있습니다');
   await page.clock.runFor(5500);
-  check(await page.locator('#solo-stage .undo-link').count() === 0, '5초가 지났는데 되돌리기가 남았습니다');
   await skipRest(page);
   await doneSet(page);
 

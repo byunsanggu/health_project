@@ -1,4 +1,4 @@
-import { isUnloaded } from './exercises.ts';
+import { isTimed, isUnloaded } from './exercises.ts';
 import { particle } from './korean.ts';
 import type { Exercise } from './types.ts';
 
@@ -221,6 +221,20 @@ function toStep(seconds: number): number {
  * 그 비율을 띠에 옮긴다. 띠를 넓히면 간격도 같이 벌어진다.
  */
 const STEPS = 6;
+
+/**
+ * 종목 종류 — 아래 restFor가 휴식을 나누는 그대로다. 몸통 · 버티기(플랭크)는 가장 짧게, 한 근육만 쓰는 작은 운동,
+ * 무겁게 드는 큰 운동(6회 이하 · 근력 과정처럼 휴식을 늘리는 과정), 나머지 큰 운동. 사람에게서 배운 휴식이
+ * 내려가지 않는 바닥(restLearn.ts REST_FLOOR_SECONDS)이 이 종류마다 정해진다.
+ */
+export type RestKind = 'core' | 'isolation' | 'heavyCompound' | 'compound';
+
+export function restKind(exercise: Pick<Exercise, 'pattern' | 'measure'>, reps: number, multiplier?: number): RestKind {
+  if (exercise.pattern === 'core' || isTimed(exercise)) return 'core';
+  if (exercise.pattern === 'isolation') return 'isolation';
+  if (reps <= 6 || (multiplier !== undefined && multiplier > 1)) return 'heavyCompound';
+  return 'compound';
+}
 
 /** 큰 바벨 동작 · 허리 부담이 큰 동작 — 2분 30초부터. */
 function isBigLift(exercise: Exercise): boolean {

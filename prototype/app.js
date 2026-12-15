@@ -96,7 +96,7 @@
       // 알림(약속 · 다시 부르기)을 눌렀는데 앱이 이미 열려 있었다 — 곧장 오늘 운동으로
       if (data.type === 'go:start') { quickStart(); return; }
       if (data.type !== 'rest:action') return;
-      if (data.action === 'extend') extendRest(30);
+      if (data.action === 'extend') personExtendRest(30);
       else stopRest();
       render();
     });
@@ -482,6 +482,8 @@
         supersets: state.supersets,
         restBand: state.restBand,
         restOverrides: state.restOverrides,
+        // 종목마다 실제로 쉰 시간 · 배운 휴식(엔진 restLearn.ts) — 이 폰에만(SHARED_SETTINGS에 넣지 않는다 · 백업에는 싣는다)
+        restLearn: state.restLearn,
         extraLifts: state.extraLifts,
         voiceOn: state.voiceOn,
         tempo: state.tempo,
@@ -507,8 +509,8 @@
         skipToday: state.skipToday,
         // 오늘 컨디션 — 이 폰에만, 하루짜리
         dayFeel: state.dayFeel,
-        // 오늘 화면 간단히 / 자세히 · 첫날 한 장을 봤는가 · 다음 날로 넘기는 몸 상태(보통만) · 지난번 통증을 오늘 물었는가 — 이 폰에만
-        todayDetail: state.todayDetail,
+        // 첫날 한 장을 봤는가 · 다음 날로 넘기는 몸 상태(보통만) · 지난번 통증을 오늘 물었는가 — 이 폰에만.
+        // 오늘 화면 간단히 / 자세히(todayDetail)는 저장하지 않는다 — 앱을 열 때마다 간단히부터(restore)
         startSheetSeen: state.startSheetSeen,
         feelDefault: state.feelDefault,
         painAsk: state.painAsk,
@@ -578,6 +580,8 @@
         exerciseId: rest.exerciseId, exerciseName: rest.exerciseName, setNumber: rest.setNumber, next: rest.next,
         total: rest.total, endsAt: rest.endsAt, reason: rest.reason || '', adjusted: Boolean(rest.adjusted),
         frozenLeft: rest.frozenLeft == null ? null : rest.frozenLeft,
+        // 쉬는 시간 배우기 — 시작한 시각 · 적을 것 · 이번 휴식에 보이는 한 줄
+        startedAt: rest.startedAt || null, learn: rest.learn || null, learnNews: rest.learnNews || null,
       };
     }
     // 세는 중이거나 세다가 멈춘 세트 — PT의 개수 · 혼자 하는 버티기의 초
@@ -662,6 +666,9 @@
         exerciseId: rest.exerciseId, exerciseName: rest.exerciseName, setNumber: rest.setNumber, next: rest.next,
         total: rest.total, endsAt: rest.endsAt, reason: rest.reason, adjusted: Boolean(rest.adjusted),
         frozenLeft: frozen ? rest.frozenLeft : null,
+        startedAt: typeof rest.startedAt === 'number' ? rest.startedAt : null,
+        learn: rest.learn && typeof rest.learn.p === 'number' ? rest.learn : null,
+        learnNews: rest.learnNews && typeof rest.learnNews.seconds === 'number' ? rest.learnNews : null,
       };
       if (!frozen) {
         state.restTicker = setInterval(tickRest, 250);
@@ -825,6 +832,7 @@
       state.supersets = settings.supersets || [];
       state.restBand = settings.restBand || null;
       state.restOverrides = settings.restOverrides || {};
+      state.restLearn = E.sanitizeRestLearn(settings.restLearn);
       state.extraLifts = settings.extraLifts || [];
       state.voiceOn = Boolean(settings.voiceOn);
       state.tempo = settings.tempo || null;
@@ -847,7 +855,12 @@
       state.ptPrep = settings.ptPrep || null;
       state.skipToday = settings.skipToday || null;
       state.dayFeel = settings.dayFeel || null;
-      state.todayDetail = Boolean(settings.todayDetail);
+      /*
+       * 오늘 화면은 앱을 열 때마다 간단히 보기부터 — 한 번 자세히를 연 사람의 오늘 화면이 그 뒤로 날마다 자세히로 열렸다.
+       * 처음 여는 사람에게는 할 일 하나만 보이는 쪽이 쉽다. 앱을 켠 동안 탭을 오가는 것은 고른 그대로 둔다.
+       * 예전에 저장된 todayDetail 칸은 읽지 않는다(다음 저장에서 빠진다).
+       */
+      state.todayDetail = false;
       state.startSheetSeen = Boolean(settings.startSheetSeen);
       state.feelDefault = settings.feelDefault === 'ok' ? 'ok' : null;
       state.painAsk = settings.painAsk || null;
@@ -1384,6 +1397,8 @@
     restBand: null,
     /* 종목별로 직접 정한 휴식(초). { 종목id: 초 } */
     restOverrides: {},
+    /* 종목마다 실제로 쉰 시간 · 배운 휴식(엔진 restLearn.ts). { 종목id: { sessions, deltaSeconds, … } } — 이 폰에만 */
+    restLearn: {},
     /*
      * 오늘 따로 끼워 넣은 종목. [{ exerciseId, sets }]
      *
@@ -1883,7 +1898,11 @@
     state.soreness = (todayCheck && todayCheck.soreness) || 3;
 
     stopRest();
+    // 종목마다 지난 기록으로 쉬는 시간을 다시 본다(같은 날 다시 불러도 같다)
+    reviewRestLearnToday(today);
     if (newDay) {
+      // 날이 바뀌면 오늘 화면은 간단히 보기부터
+      state.todayDetail = false;
       state.todaySets = [];
       // 서킷 근력 파트 세트도 그날 것 — 이미 저장소의 그날 기록에 들어 있다
       state.circuitSets = [];
@@ -2910,6 +2929,8 @@
     var lift = state.lifts[liftIndex];
     var set = lift.sets[setIndex];
     var rule = { repRange: lift.repRange, targetRir: lift.targetRir };
+    // 쉬는 중에 같은 운동의 다음 세트를 먼저 끝냈다 — 사람이 휴식을 일찍 끝낸 것이다(쉬는 시간 배우기)
+    if (state.rest && state.rest.exerciseId === lift.exercise.id) noteRestEnd('person');
 
     set.rir = rir;
     set.done = true;
@@ -2938,6 +2959,13 @@
     // 되돌릴 때 이 항목만 정확히 빼려고 붙여 둔다. 같은 중량·반복이 여러 번
     // 나오므로 값으로 찾으면 엉뚱한 세트가 지워진다.
     set.logged = logged;
+    // 쉬는 시간 배우기 — 방금 끝난 휴식 뒤의 세트면(같은 운동) 그 휴식에 이 세트의 횟수 · 무게를 붙인다(줄인 휴식 뒤 횟수가 떨어졌는지)
+    if (state.restLearnNext) {
+      if (state.restLearnNext === lift.exercise.id) {
+        state.restLearn = E.noteRestNext(state.restLearn || {}, lift.exercise.id, state.todayDate, logged.reps, logged.weightKg);
+      }
+      state.restLearnNext = null;
+    }
 
     var next = lift.sets[setIndex + 1];
     // 무거운 세트 뒤는 원래 무게의 백오프다 — 2회 했다고 다음 세트를 깎지 않는다
@@ -3111,7 +3139,7 @@
 
     var timing = E.circuitTiming(
       members.map(function (item) { return item.lift.exercise; }),
-      E.restFor(restInput(lift, lift.sets[0] ? lift.sets[0].reps : 10, false)).seconds,
+      restRx(lift, lift.sets[0] ? lift.sets[0].reps : 10, false).seconds,
     );
     var label = E.groupLabel(group);
 
@@ -3172,9 +3200,31 @@
     return Boolean(state.answers && (state.answers.goals || []).indexOf('strength') >= 0);
   }
 
+  /**
+   * 이 세트 뒤의 휴식 — 계산(restFor)에 사람에게서 배운 것(엔진 restLearn.ts)을 얹는다. 휴식을 보여 주는 곳 · 타이머 · 시간
+   * 계산이 모두 이것을 쓴다(같은 종목이 화면마다 다른 숫자가 되지 않게).
+   * 직접 정한 휴식이 있으면 그 값 그대로(배운 것은 안 얹는다). 마지막 세트 뒤는 다음 운동으로 옮기는 시간이라 계산대로.
+   * learned에 계산한 초 · 바닥을 실어 둔다(휴식을 적을 때 쓴다).
+   */
+  function restRx(lift, reps, isLastSet) {
+    var input = restInput(lift, reps, isLastSet);
+    var rx = E.restFor(input);
+    if (isLastSet || input.overrideSeconds != null) return rx;
+    var floor = E.restLearnFloor(lift.exercise, reps, input.multiplier);
+    var learned = E.applyRestLearn(rx.seconds, (state.restLearn || {})[lift.exercise.id], floor);
+    var info = { computed: rx.seconds, floor: floor };
+    if (learned == null) return Object.assign({}, rx, { learn: info });
+    return Object.assign({}, rx, {
+      seconds: learned,
+      range: { min: Math.round(learned * 0.8), max: Math.round(learned * 1.3) },
+      reason: learned < rx.seconds ? '평소 쉬시는 만큼으로 줄인 휴식입니다' : '평소 더 쉬셔서 늘린 휴식입니다',
+      learn: Object.assign(info, { applied: true }),
+    });
+  }
+
   function startRest(lift, setIndex, override) {
     var isLast = setIndex === lift.sets.length - 1;
-    var prescription = E.restFor(restInput(lift, lift.sets[setIndex].reps, isLast));
+    var prescription = restRx(lift, lift.sets[setIndex].reps, isLast);
 
     /*
      * 슈퍼세트로 묶였으면 짝으로 넘어가는 동안만 쉰다. 한 바퀴를 마친
@@ -3200,6 +3250,18 @@
       total: seconds,
       endsAt: Date.now() + seconds * 1000,
       reason: reason,
+      // 실제로 쉰 시간을 재려고(쉬는 시간 배우기)
+      startedAt: Date.now(),
+      /*
+       * 쉬는 시간 배우기에 적을 것 — 같은 운동의 세트 사이 휴식만. 마지막 세트 뒤(다음 운동으로 옮기는 시간) · 슈퍼세트에서
+       * 짝으로 옮기는 시간 · 직접 정한 휴식은 적지 않는다(restRx가 learn을 안 붙인다).
+       */
+      learn: !override && prescription.learn ? {
+        p: seconds, c: prescription.learn.computed, f: prescription.learn.floor, plus: 0, minus: 0,
+        prevReps: lift.sets[setIndex].reps, prevKg: lift.sets[setIndex].weightKg,
+      } : null,
+      // 이 종목 휴식을 바꿨다는 한 줄 — 바뀐 뒤 처음 쉬는 이 휴식에 한 번
+      learnNews: takeRestNews(lift.exercise.id),
     };
 
     if (state.restTicker) clearInterval(state.restTicker);
@@ -3256,6 +3318,132 @@
     });
     refreshRest();
     saveLive();
+  }
+
+  /* ── 쉬는 시간 배우기(엔진 restLearn.ts) ─────────────
+     휴식 한 번이 끝날 때 정해 준 초와 실제로 쉰 초를 종목마다 적는다 — 사람이 끝냈든(바로 다음 세트 · 다음 세트 시작 ·
+     −30초로 0초 · 쉬는 중에 다음 세트를 먼저 끝냄) 시간이 다 됐든. 지운 휴식(‹ 이전 · 되돌리기 · 다음 운동 › · 운동
+     끝내기 · 아픈 데)은 적지 않는다 — 쉬다 만 것이지 쉰 시간이 아니다. 하루를 시작할 때 엔진이 지난 기록을 보고
+     그 종목 휴식을 줄이거나 늘리고(reviewRestLearnToday), 바뀐 것은 그 종목의 다음 휴식이나 끝 카드에 한 줄로 한 번 알린다.
+     이 폰에만 둔다(서버 설정 묶음에 안 올린다 · 백업에는 싣는다). */
+
+  /** 사람이 ±30초를 눌렀다 — 배우기에 센다(앱이 저절로 늘린 이동 시간은 세지 않는다). 줄여서 0초가 되면 사람이 끝낸 것 */
+  function personExtendRest(seconds) {
+    var rest = state.rest;
+    if (!rest) return;
+    if (rest.learn) {
+      if (seconds > 0) rest.learn.plus += 1;
+      else rest.learn.minus += 1;
+    }
+    if (seconds < 0 && restRemaining() + seconds <= 0) { endRestByPerson(); return; }
+    extendRest(seconds);
+  }
+
+  /** 사람이 휴식을 끝냈다 — 바로 다음 세트 · 다음 세트 시작 · 건너뛰기 · −30초로 0초. 적고 끝낸다 */
+  function endRestByPerson() {
+    if (!state.rest) return;
+    noteRestEnd('person');
+    stopRest();
+  }
+
+  /** 끝난 휴식을 적는다('person' 사람이 끝냈다 · 'timer' 시간이 다 됐다). 다음 세트를 끝내면 그 세트를 붙인다(completeSet) */
+  function noteRestEnd(by) {
+    var rest = state.rest;
+    var learn = rest && rest.learn;
+    if (!learn || !rest.startedAt || !state.todayDate) return;
+    rest.learn = null;
+    state.restLearn = E.noteRest(state.restLearn || {}, rest.exerciseId, state.todayDate, {
+      p: learn.p, c: learn.c, f: learn.f, a: Math.max(0, Math.round((Date.now() - rest.startedAt) / 1000)), by: by,
+      plus: learn.plus, minus: learn.minus, prevReps: learn.prevReps, prevKg: learn.prevKg,
+    });
+    state.restLearnNext = rest.exerciseId;
+  }
+
+  /** 이 종목 휴식을 바꿨다는 한 줄 — 아직 안 보여 준 것이면 꺼내고(이번 휴식에 보인다) 본 것으로 적는다 */
+  function takeRestNews(exerciseId) {
+    var entry = (state.restLearn || {})[exerciseId];
+    var news = entry && !entry.off && entry.news && !entry.news.seen ? entry.news : null;
+    if (!news) return null;
+    state.restLearn = Object.assign({}, state.restLearn);
+    state.restLearn[exerciseId] = Object.assign({}, entry, { news: Object.assign({}, news, { seen: true }) });
+    return { kind: news.kind, seconds: news.seconds };
+  }
+
+  /**
+   * 하루를 시작할 때 — 종목마다 지난 기록으로 휴식을 다시 본다(엔진 reviewRestLearn). 같은 날 다시 불러도 같다.
+   * 직접 정한 휴식이 있는 종목은 보지 않는다(정한 사람이 더 잘 안다).
+   */
+  function reviewRestLearnToday(today) {
+    var learn = state.restLearn || {};
+    var next = null;
+    Object.keys(learn).forEach(function (id) {
+      if (state.restOverrides[id] != null) return;
+      var review = E.reviewRestLearn(learn[id], today);
+      if (!review.change) return;
+      next = next || Object.assign({}, learn);
+      next[id] = review.entry;
+      var exercise = index.get(id);
+      if (exercise) pushLog('휴식', E.restLearnLine(exercise.name, review.change) + '.');
+    });
+    if (next) state.restLearn = next;
+  }
+
+  /** 바뀐 휴식 한 줄 — "레그 프레스는 쉬는 시간을 1분 30초로 줄였습니다 · 되돌리기"(되돌린 것은 되돌리기 없이) */
+  function restLearnRow(exerciseId, news, cls) {
+    var exercise = index.get(exerciseId);
+    if (!exercise || !news) return null;
+    return el('p', { class: 'rest-learn-line' + (cls ? ' ' + cls : '') }, [
+      el('span', { class: 'rest-learn-text', text: E.restLearnLine(exercise.name, news) }),
+      news.kind === 'undone' ? null : el('span', { class: 'rest-learn-sep', 'aria-hidden': 'true', text: ' · ' }),
+      news.kind === 'undone' ? null : el('button', {
+        type: 'button', class: 'link-btn rest-learn-undo', text: '되돌리기',
+        'aria-label': exercise.name + ' 쉬는 시간을 원래대로 되돌리기 — 이 운동은 더 맞추지 않습니다',
+        onclick: function () { undoRestLearn(exerciseId); },
+      }),
+    ]);
+  }
+
+  /** 끝 카드 — 아직 안 보여 준 "쉬는 시간을 바꿨습니다" 한 줄들. 보여 준 날은 그날 카드에 그대로 둔다 */
+  function restLearnDoneRows() {
+    var learn = state.restLearn || {};
+    var rows = [];
+    var copied = false;
+    Object.keys(learn).forEach(function (id) {
+      var entry = learn[id];
+      var news = entry && !entry.off ? entry.news : null;
+      if (!news || (news.seen && news.shownOn !== state.todayDate)) return;
+      if (!news.seen) {
+        if (!copied) { state.restLearn = Object.assign({}, learn); copied = true; }
+        state.restLearn[id] = Object.assign({}, entry, { news: Object.assign({}, news, { seen: true, shownOn: state.todayDate }) });
+      }
+      var row = restLearnRow(id, news, 'in-done');
+      if (row) rows.push(row);
+    });
+    return rows;
+  }
+
+  /** "되돌리기" — 배운 휴식을 지우고 그 종목은 더 맞추지 않는다. 지금 그 종목을 쉬는 중이면 남은 휴식도 원래대로 */
+  function undoRestLearn(exerciseId) {
+    var exercise = index.get(exerciseId);
+    state.restLearn = Object.assign({}, state.restLearn);
+    state.restLearn[exerciseId] = E.stopRestLearn(state.restLearn[exerciseId]);
+    var rest = state.rest;
+    if (rest && rest.exerciseId === exerciseId) {
+      rest.learnNews = null;
+      var learn = rest.learn;
+      rest.learn = null;
+      var diff = learn ? learn.c - learn.p : 0;
+      if (diff && restRemaining() + diff > 0) {
+        // 사람이 ±30초를 누른 것이 아니다 — "앞으로 이렇게 할까요?"를 묻지 않는다
+        var adjusted = rest.adjusted;
+        extendRest(diff);
+        if (state.rest) state.rest.adjusted = adjusted;
+      }
+    }
+    pushLog('휴식', '<b>' + (exercise ? exercise.name : '') + '</b> 쉬는 시간을 원래대로 되돌렸습니다. 이 운동은 더 맞추지 않습니다.');
+    persist();
+    render();
+    if (exercise) ptToast(exercise.name + ' 쉬는 시간을 원래대로 되돌렸습니다');
   }
 
   /**
@@ -3360,6 +3548,7 @@
       buzz([220, 120, 220]);
       // 화면이 켜진 채 끝났으면 Web Audio로 띵(음악을 멈추지 않는다). 꺼져 있었으면 알림음이 지금 울리는 중이다 — 끊지 않는다
       if (!pageHidden() && restSoundOn() && RestSound.chime) RestSound.chime();
+      noteRestEnd('timer');
       stopRest(true);
       renderLog();
     }
@@ -3513,12 +3702,12 @@
        */
       el('div', { class: 'rest-actions' }, [
         el('button', { type: 'button', class: 'rest-skip', text: '−30초',
-          title: '휴식을 30초 줄입니다', onclick: function () { extendRest(-30); } }),
+          title: '휴식을 30초 줄입니다', onclick: function () { if (ptOn() && restRemaining() <= 30) ptJump(); personExtendRest(-30); } }),
         el('button', { type: 'button', class: 'rest-skip rest-more', text: '+30초',
-          title: '휴식을 30초 늘립니다', onclick: function () { extendRest(30); } }),
+          title: '휴식을 30초 늘립니다', onclick: function () { personExtendRest(30); } }),
         el('button', { type: 'button', class: 'rest-skip', text: ptOn() ? '바로 시작' : '건너뛰기',
           // PT면 하던 말(방금 세트 이야기 · 이동 안내)도 끊는다 — 다음 세트 말이 그 뒤에 밀려 나오지 않게
-          title: '휴식을 끝내고 다음 세트로', onclick: function () { if (ptOn()) ptJump(); stopRest(); } }),
+          title: '휴식을 끝내고 다음 세트로', onclick: function () { if (ptOn()) ptJump(); endRestByPerson(); } }),
       ]),
     ]));
 
@@ -3530,6 +3719,9 @@
      */
     var fix = restFixRow();
     if (fix) host.appendChild(fix);
+    // 이 종목 휴식을 바꿨다는 한 줄(바뀐 뒤 처음 쉬는 이 휴식에 한 번)
+    var learned = state.rest.learnNews ? restLearnRow(state.rest.exerciseId, state.rest.learnNews, 'in-bar') : null;
+    if (learned) host.appendChild(learned);
 
     // 알림은 처음 설문(코치 · 알림)과 내 정보에서 켠다. 쉬는 중에 묻지 않는다.
   }
@@ -6969,7 +7161,7 @@
       ? (kg > 0 ? '맨몸에 ' + kg + 'kg을 더 달고' : '맨몸으로')
       : pairOfDumbbells(lift.exercise) ? '양손에 ' + kg + 'kg 덤벨을 하나씩 들고'
       : kg + 'kg으로';
-    var rest = E.restFor(restInput(lift, first ? first.reps : range.max, false)).seconds;
+    var rest = restRx(lift, first ? first.reps : range.max, false).seconds;
     var rir = state.plan.targetRir;
     openModal(lift.exercise.name, liftSummaryLine(lift), [
       el('p', { class: 'effort-big', text: count + '세트 = ' + count + '번에 나눠서 합니다.' }),
@@ -8182,7 +8374,8 @@
    *   3. 나머지 운동은 작은 그림 한 줄(누르면 동작 보기)
    *   4. 아래에 붙은 "운동 시작" — 화면에서 제일 눈에 띄는 것. 누르면 바로 시작한다(묻는 창이 없다)
    *   5. 약속 시각이 지났으면 그 아래 조용히 "5분만 하기"
-   * 세트 · 무게 · 줄마다 ⋯ · 순서 바꾸기 · 편집 · 유산소 · 다른 날로 바꾸기는 "자세히 보기" 안에 있다(고른 쪽을 기억한다).
+   * 세트 · 무게 · 줄마다 ⋯ · 순서 바꾸기 · 편집 · 유산소 · 다른 날로 바꾸기는 "자세히 보기" 안에 있다. 앱을 열 때 · 날이 바뀔 때 ·
+   * 운동을 마친 뒤에는 간단히 보기부터(앱을 켠 동안 탭을 오가는 것은 고른 그대로).
    * 시간 · 혼자/PT는 지난번 그대로 — 바꾸는 길은 제목 아래 한 줄. 내 선수 카드는 기록 탭 · 끝낸 화면에 있다.
    */
   function renderPlanList() {
@@ -10910,7 +11103,7 @@
   /** 이 종목의 휴식이 지금 몇 초인지 — 메뉴 줄에 그대로 쓴다. */
   function restOverrideHint(lift) {
     var fixed = state.restOverrides[lift.exercise.id];
-    var seconds = E.restFor(restInput(lift, lift.sets[0] ? lift.sets[0].reps : 10, false)).seconds;
+    var seconds = restRx(lift, lift.sets[0] ? lift.sets[0].reps : 10, false).seconds;
     return fixed != null
       ? '직접 정함 · ' + E.formatDurationKo(seconds)
       : '자동 ' + E.formatDurationKo(seconds) + ' · 직접 정할 수 있습니다';
@@ -12508,11 +12701,13 @@
       body.push(el('div', { class: 'list-label', text: '오늘 종목에 붙는 휴식' }));
       body.push(el('div', { class: 'summary-list' }, state.lifts.map(function (lift) {
         var fixed = state.restOverrides[lift.exercise.id];
-        var seconds = E.restFor(restInput(lift, lift.sets[0] ? lift.sets[0].reps : 10, false)).seconds;
+        var rx = restRx(lift, lift.sets[0] ? lift.sets[0].reps : 10, false);
+        var seconds = rx.seconds;
         return el('div', { class: 'rest-row' + (lift.exercise.id === focusExerciseId ? ' focus' : '') }, [
           el('span', { class: 'plan-main' }, [
             el('span', { class: 'name', text: lift.exercise.name }),
-            el('span', { class: 'plan-sets', text: fixed != null ? '직접 정함' : '자동' }),
+            // 쉬는 시간 배우기로 바꾼 종목 — 실제로 쉰 만큼으로 맞춘 값이라고 밝힌다
+            el('span', { class: 'plan-sets', text: fixed != null ? '직접 정함' : rx.learn && rx.learn.applied ? '자동 · 평소 쉬시는 만큼' : '자동' }),
           ]),
           el('span', { class: 'rest-value', text: E.formatDurationKo(seconds) }),
           el('button', {
@@ -13062,6 +13257,20 @@
     return '⇄ ' + mate.name + particleOf(mate.name, '과/와') + ' 번갈아 합니다. ';
   }
 
+  /** 혼자 운동 화면의 "‹ 이전" — { aria, run } 또는 null(세는 중 · 첫 운동인데 끝낸 세트가 없다) */
+  function soloBackTarget(liftIndex) {
+    if (state.counting) return null;
+    var target = E.backTarget({ lifts: backLifts(), current: liftIndex, restingFrom: restingLift(liftIndex), groups: state.supersets || [] });
+    if (!target || target.kind === 'skip') return null;
+    if (target.kind === 'set') return backSetAction(target.liftIndex, target.setIndex, liftIndex);
+    var prevAt = target.liftIndex;
+    var prevName = state.lifts[prevAt].exercise.name;
+    return {
+      aria: '이전 운동 ' + prevName + particleOf(prevName, '으로/로'),
+      run: function () { state.liftCursor = prevAt; render(); screen.scrollTop = 0; },
+    };
+  }
+
   /** 다 한 종목 다음에 갈 곳 — 바로 다음 종목, 마지막이면 남은 세트가 있는 첫 종목. */
   function stageNextLift(liftIndex) {
     if (liftIndex + 1 < state.lifts.length) return liftIndex + 1;
@@ -13152,18 +13361,17 @@
     var pic = stillPic(lift.exercise, 120);
     pic.classList.add('stage-thumb');
     /*
-     * ‹ 이전 — 앞 운동으로(PT와 같은 자리, 이름 왼쪽). 남은 세트가 있으면 그 세트부터, 다 했으면 그 운동을 보여 줘서 자세히의
-     * 세트 칸으로 고친다(한 세트를 다시 열거나 지우지 않는다). 세는 중(버티기 시계 포함)에는 없다.
+     * ‹ 이전 — PT와 같은 자리(이름 왼쪽) · 같은 차례(엔진 backTarget): 이 운동(쉬는 중이면 방금 세트를 끝낸 운동 · 슈퍼세트면
+     * 묶음)에 끝낸 세트가 있으면 마지막으로 끝낸 세트로 돌아가 다시 한다(기록은 빠지고 안내의 "되돌리기"로 되살린다).
+     * 없으면 앞 운동으로 — 그 운동을 보여 준다(다 했으면 한 번 더 누르면 그 운동의 마지막 세트로). 세는 중(버티기 시계 포함)에는 없다.
      */
-    var prevAt = liftIndex - 1;
+    var back = soloBackTarget(liftIndex);
     var nameNode = el('h2', { class: 'stage-name', text: lift.exercise.name });
-    if (prevAt >= 0 && state.lifts[prevAt] && !state.counting) {
-      var prevName = state.lifts[prevAt].exercise.name;
+    if (back) {
       stage.appendChild(el('div', { class: 'stage-name-row' }, [
         el('button', {
           type: 'button', class: 'focus-prev stage-prev', text: '‹ 이전',
-          'aria-label': '이전 운동 ' + prevName + particleOf(prevName, '으로/로'),
-          onclick: function () { state.liftCursor = prevAt; render(); screen.scrollTop = 0; },
+          'aria-label': back.aria, title: back.aria, onclick: back.run,
         }),
         nameNode,
       ]));
@@ -13191,7 +13399,7 @@
       var remaining = restRemaining();
       stage.appendChild(el('div', { class: 'stage-rest' }, [
         el('button', { type: 'button', class: 'stage-adjust', text: '−30초',
-          title: '휴식을 30초 줄입니다', onclick: function () { extendRest(-30); } }),
+          title: '휴식을 30초 줄입니다', onclick: function () { personExtendRest(-30); } }),
         el('button', {
           type: 'button', class: 'stage-clock', title: '휴식 길이를 바꿉니다',
           onclick: function () { openRestSettings(state.rest && state.rest.exerciseId); },
@@ -13200,7 +13408,7 @@
           el('b', { id: 'rest-remaining', text: E.formatDuration(remaining) }),
         ]),
         el('button', { type: 'button', class: 'stage-adjust', text: '+30초',
-          title: '휴식을 30초 늘립니다', onclick: function () { extendRest(30); } }),
+          title: '휴식을 30초 늘립니다', onclick: function () { personExtendRest(30); } }),
       ]));
     } else if (live) {
       stage.appendChild(live);
@@ -13252,15 +13460,15 @@
     // 5. 안내 한 줄
     if (rest) {
       stage.appendChild(el('p', { class: 'stage-line', role: 'status', text: '쉬는 중입니다. 다음은 ' + rest.next + '입니다.' }));
-      if (state.undo && Date.now() < state.undo.until) {
-        stage.appendChild(el('button', {
-          type: 'button', class: 'link-btn undo-link', text: '방금 기록 되돌리기',
-          'aria-label': state.undo.label + ' 기록 되돌리기',
-          onclick: function () { if (state.undo) undoLastSet(); else render(); },
-        }));
-      }
+      /*
+       * "방금 기록 되돌리기"(5초) 글자 링크는 뺐다 — 쉬는 동안 이름 왼쪽의 "‹ 이전"이 같은 일을 한다(방금 끝낸 세트로
+       * 돌아가 기록을 빼고 휴식을 끝낸다). 5초가 지나도 되고, 마음이 바뀌면 안내의 "되돌리기"로 기록을 그대로 되살린다.
+       * 운동 화면 밖(목록)의 아래 휴식 막대에는 "‹ 이전"이 없어서 그쪽 "되돌리기"는 그대로 둔다.
+       */
       var fix = restFixRow();
       if (fix) stage.appendChild(fix);
+      var learnedLine = rest.learnNews ? restLearnRow(rest.exerciseId, rest.learnNews, 'in-stage') : null;
+      if (learnedLine) stage.appendChild(learnedLine);
     } else if (set && !live) {
       var aim = set.targetReps || lift.repRange;
       var line = stagePairText(lift) + stopLine(lift, aim, set);
@@ -13289,7 +13497,7 @@
     if (rest) {
       dock = el('button', {
         type: 'button', class: 'stage-go rest-now', text: '바로 다음 세트',
-        title: '쉬는 시간을 끝내고 바로 다음 세트로', onclick: function () { stopRest(); },
+        title: '쉬는 시간을 끝내고 바로 다음 세트로', onclick: function () { endRestByPerson(); },
       });
     } else if (set && !live) {
       if (inputMode() === 'none') {
@@ -13475,7 +13683,7 @@
     return rows.map(function (row) {
       if (row.cls === 'ls-reps') return E.repLabel(lift.repRange);
       if (row.cls === 'ls-rest') {
-        return '쉬는 시간 ' + E.formatDurationKo(E.restFor(restInput(lift, lift.sets[0] ? lift.sets[0].reps : 10, false)).seconds);
+        return '쉬는 시간 ' + E.formatDurationKo(restRx(lift, lift.sets[0] ? lift.sets[0].reps : 10, false).seconds);
       }
       return (inPounds(lift.exercise.id) ? 'lb' : 'kg') + ' 단위';
     }).join(' · ');
@@ -14174,7 +14382,7 @@
       lifts: state.lifts.slice(from).map(function (lift, i) {
         var open = lift.sets.filter(function (set) { return !set.done; });
         var first = open[0] || lift.sets[0];
-        var restSeconds = E.restFor(restInput(lift, first ? first.reps : 10, false)).seconds;
+        var restSeconds = restRx(lift, first ? first.reps : 10, false).seconds;
         var work = E.repSeconds(tempoOf(lift.exercise)) * (first ? first.targetReps.max : 10);
         return {
           name: lift.exercise.name,
@@ -14560,7 +14768,7 @@
       var end = (repTimes.length ? repTimes[repTimes.length - 1].at : beforeAt) + 0.7;
       var isLast = k === lift.sets.length - 1;
       var reps = set.targetReps.max;
-      var rest = E.restFor(restInput(lift, reps, isLast)).seconds;
+      var rest = restRx(lift, reps, isLast).seconds;
       var next = lift.sets[k + 1];
       doneCount += 1;
       var after = E.afterSetLines({
@@ -15213,7 +15421,8 @@
       view.go = paused ? resume : {
         text: !ref ? '휴식 끝내기' : switching ? '다음 운동 시작' : '다음 세트 시작', cls: 'rest-now',
         // 하던 말(방금 운동 이야기 · 이동 안내 · 쉬는 동안 한마디)을 끊고 넘어간다 — 새 세트 말이 그 뒤로 밀리지 않게
-        run: function () { ptUnpauseQuiet(); ptJump(); stopRest(); },
+        // 사람이 휴식을 끝낸 것 — 쉬는 시간 배우기에 적는다
+        run: function () { ptUnpauseQuiet(); ptJump(); endRestByPerson(); },
       };
       /*
        * 다음 › — 다음 세트는 채운 버튼이 이미 시작하니, 쉬는 동안에는 "다음 운동 ›"(이 운동 남은 세트를 건너뛴다).
@@ -15228,9 +15437,26 @@
           run: function () { ptSkipLift(restLift); },
         };
       }
-      // +30초 — 그림 위 휴식 숫자에 붙은 작은 단추(코치가 "휴식 시간 옆 30초"라고 한다). 아래 줄은 버튼 셋까지
-      view.chip = paused ? null : el('button', { type: 'button', class: 'focus-chip rest-more', text: '+30초', 'aria-label': '30초 추가',
-        title: '휴식을 30초 늘립니다', onclick: function () { extendRest(30); } });
+      /*
+       * −30초 · +30초 — 그림 위 휴식 숫자에 붙은 작은 단추 둘. 아래 줄은 버튼 셋까지. "휴식이 2분이 아니라 더 안 필요할
+       * 수도 있어" — 줄이는 쪽도 같은 자리에 둔다. 30초 안쪽이 남았으면 −30초는 휴식을 끝낸다("다음 세트 시작"과 같다).
+       * 코치가 처음 쉴 때 "더 쉬고 싶으면 휴식 시간 옆의 30초를 누르세요"라고 하는 것은 +30초다 — 더하기 표시가 붙은
+       * 오른쪽 단추라 "더 쉬고 싶으면"과 함께 들으면 헷갈리지 않는다(말은 그대로 둔다).
+       */
+      view.chip = paused ? null : el('div', { class: 'focus-chips' }, [
+        el('button', {
+          type: 'button', class: 'focus-chip rest-less', text: '−30초', 'aria-label': '30초 줄이기',
+          title: '휴식을 30초 줄입니다 — 30초 안쪽이 남았으면 휴식을 끝내고 다음 세트로',
+          onclick: function () {
+            if (restRemaining() <= 30) { ptUnpauseQuiet(); ptJump(); }
+            personExtendRest(-30);
+          },
+        }),
+        el('button', { type: 'button', class: 'focus-chip rest-more', text: '+30초', 'aria-label': '30초 추가',
+          title: '휴식을 30초 늘립니다', onclick: function () { personExtendRest(30); } }),
+      ]);
+      // 이 종목 휴식을 바꿨다는 한 줄(바뀐 뒤 처음 쉬는 이 휴식에 한 번)
+      if (state.rest.learnNews) view.learn = restLearnRow(state.rest.exerciseId, state.rest.learnNews, 'in-focus');
     } else if (phase === 'prep' && pt && pt.prep) {
       var prep = pt.prep;
       var waitingPrep = prep.index < 0;
@@ -15404,7 +15630,7 @@
       view.line = null;
       view.last = null;
     }
-    // ‹ 이전 — 방금 건너뛴 세트(되살린다) · 없으면 앞 운동(남은 세트로, 다 했으면 그 세트 고치기). 세는 중에는 없다
+    // ‹ 이전 — 방금 건너뛴 세트(되살린다) · 지금 운동의 끝낸 세트(다시 한다) · 없으면 앞 운동(남은 세트로, 다 했으면 그 세트 고치기). 세는 중에는 없다
     var back = editable && !backSets && (phase === 'count' || phase === 'ready' || phase === 'rest' || phase === 'warm') ? ptBackTarget(liftPos) : null;
 
     // 1. 위 한 줄 — 목록 · 몇 번째 운동(그 아래 운동한 시간) · ⋯
@@ -15472,6 +15698,7 @@
       ]) : nameNode,
       view.line,
       view.last ? el('p', { class: 'focus-last', text: view.last }) : null,
+      view.learn || null,
     ]));
 
     // 4. 자막 한 줄 — 코치가 방금 한 말(누르면 다 보인다). 그 자리에 맞춘 무게 · 멈춘 까닭 · 처음 세트 안내가 먼저
@@ -15545,7 +15772,7 @@
   /**
    * PT 화면의 ⋯ — 세트 하는 동안 늘 보일 필요는 없는 것 전부. 창 제목 아래에 운동한 시간.
    * o.swap(쉬는 중 · 몸 풀기 · 세트 준비) · o.dropWarm · o.skipWarm · o.skipPrep · o.hurt · o.finish는 그 단계에서만.
-   * 휴식 줄이기는 없다 — 화면의 채운 버튼(다음 세트 시작)이 휴식을 바로 끝낸다. 늘리기는 휴식 숫자 옆 +30초.
+   * 휴식 줄이기 · 늘리기는 여기 없다 — 휴식 숫자 옆 −30초 · +30초, 바로 끝내기는 화면의 채운 버튼(다음 세트 시작).
    * 세트 고치기는 여기 없다 — 화면의 "1세트 / 3세트"(워밍업 중에는 "워밍업 1/2")를 누르면 열린다(focusSetsHead).
    * 메인 화면에서 고치면 다 고쳐지는데 같은 것을 ⋯에 또 둘 까닭이 없다.
    */
@@ -15759,7 +15986,7 @@
   }
 
   /** 되돌리기 — 건너뛰기 전 그 자리로. 세던 세트면 센 개수부터 잇고, 준비 중이었으면 세트 전 말부터, 쉬던 중이면 남은 휴식부터. */
-  function ptRestore(snap) {
+  function ptRestore(snap, note) {
     if (!state.started || !ptOn()) return;
     if (snap.lifts.some(function (item) { return state.lifts.indexOf(item.lift) < 0; })) return;
     ptUnpauseQuiet();
@@ -15769,7 +15996,7 @@
     state.todayExtras = snap.extras;
     state.liftCursor = snap.cursor;
     state.coachSaid = snap.said;
-    pushLog('되돌리기', '건너뛴 것을 되돌렸습니다.');
+    pushLog('되돌리기', note || '건너뛴 것을 되돌렸습니다.');
     if (snap.rest) {
       state.rest = Object.assign({}, snap.rest.copy, { endsAt: Date.now() + snap.rest.left * 1000, frozenLeft: null, talkEnds: 0 });
       state.restTicker = setInterval(tickRest, 250);
@@ -15792,19 +16019,26 @@
   }
 
   /**
-   * "‹ 이전"이 갈 곳 — { aria, run }. 없으면 null.
+   * "‹ 이전"이 갈 곳 — { aria, run }. 없으면 null. 차례는 엔진 backTarget(setBack.ts):
    *   1. 방금 건너뛴 세트(다음 › · 다음 운동 ›) — 그 뒤로 끝낸 세트가 없을 때만 되살린다(끝낸 세트를 말없이 지우지 않게).
-   *   2. 앞 운동 — 남은 세트가 있으면 그 세트로(ptJumpTo), 다 했으면 그 운동의 세트 고치기를 이 화면에 연다(한 세트를 다시 열지 않는다).
+   *   2. 지금 운동(쉬는 중이면 방금 세트를 끝낸 운동 · 슈퍼세트면 묶음)에 끝낸 세트가 있으면 마지막으로 끝낸 세트로 — 그 세트를
+   *      다시 한다(backToSet). 쉬는 중이면 휴식을 지우고 방금 세트로.
+   *   3. 앞 운동 — 남은 세트가 있으면 그 세트로(ptJumpTo), 다 했으면 그 운동의 세트 고치기를 이 화면에 연다(한 세트를 다시 열지 않는다).
    */
   function ptBackTarget(liftPos) {
     var skip = state.ptLastSkip;
-    if (skip && skip.done === state.todaySets.length &&
-      skip.snap.lifts.every(function (item) { return state.lifts.indexOf(item.lift) >= 0; })) {
+    var skipOk = Boolean(skip && skip.done === state.todaySets.length &&
+      skip.snap.lifts.every(function (item) { return state.lifts.indexOf(item.lift) >= 0; }));
+    var target = E.backTarget({
+      lifts: backLifts(), current: liftPos, restingFrom: restingLift(liftPos), groups: state.supersets || [], skipPending: skipOk,
+    });
+    if (!target) return null;
+    if (target.kind === 'skip') {
       return { aria: '건너뛴 ' + skip.label + ' 되돌리기', run: function () { state.ptLastSkip = null; ptRestore(skip.snap); } };
     }
-    var prev = liftPos - 1;
-    var lift = prev >= 0 ? state.lifts[prev] : null;
-    if (!lift) return null;
+    if (target.kind === 'set') return backSetAction(target.liftIndex, target.setIndex, liftPos);
+    var prev = target.liftIndex;
+    var lift = state.lifts[prev];
     var name = lift.exercise.name;
     if (liftOpen(lift)) return { aria: '이전 운동 ' + name + particleOf(name, '으로/로') + ' — 남은 세트부터', run: function () { ptJumpTo(prev); } };
     var last = -1;
@@ -15813,6 +16047,130 @@
       aria: '이전 운동 ' + name + ' — 한 세트 고치기',
       run: function () { state.ptSets = { liftIndex: prev, pick: Math.max(0, last), back: true }; renderFocus(); },
     };
+  }
+
+  /** "‹ 이전"이 보는 오늘 세트 — 세트마다 끝냈는가 · 끝낸 순서(오늘 기록에서 그 기록의 자리, 기록이 없으면 -1) */
+  function backLifts() {
+    return state.lifts.map(function (lift) {
+      return {
+        exerciseId: lift.exercise.id,
+        sets: lift.sets.map(function (set) {
+          return { done: Boolean(set.done), order: set.done && set.logged ? state.todaySets.indexOf(set.logged) : -1 };
+        }),
+      };
+    });
+  }
+
+  /**
+   * 쉬는 중이면 그 휴식을 부른 운동(방금 세트를 끝낸 운동)의 자리 — 아니면 null. 쉬는 동안 그 운동을 다른 운동으로 바꿨으면
+   * (바꿔 넣은 운동이 지금 화면) 그 휴식은 바꾸기 전 운동 것이라 보지 않는다 — "‹ 이전"은 앞 운동(바꾸기 전 운동)을 먼저 보여 준다.
+   */
+  function restingLift(shown) {
+    var at = state.rest ? liftAt(state.rest.exerciseId) : -1;
+    if (at < 0) return null;
+    if (shown === at + 1 && swappedFromPrevious(shown)) return null;
+    return at;
+  }
+
+  /** "2세트로 돌아가기" — 화면에 뜬 운동과 다른 운동의 세트(쉬며 다음 운동을 보는 중 · 슈퍼세트 짝)면 이름을 붙인다 */
+  function backSetAction(liftIndex, setIndex, shownIndex) {
+    var lift = state.lifts[liftIndex];
+    var label = setNo(lift, setIndex) + '세트';
+    return {
+      aria: (liftIndex !== shownIndex ? lift.exercise.name + ' ' : '') + label + '로 돌아가기',
+      run: function () { backToSet(liftIndex, setIndex); },
+    };
+  }
+
+  /**
+   * "‹ 이전" — 끝낸 세트로 돌아간다(PT · 혼자 같다). 그 세트가 다시 지금 세트가 되고(무게 · 횟수는 적었던 그대로 채워 둔다)
+   * 그 기록은 오늘 기록에서 빠진다. 쉬던 중이면 그 휴식은 지운다(쉰 시간으로 적지 않는다). PT는 있던 세트 시작 말부터 다시 센다.
+   * 아래 안내 "2세트를 다시 합니다 · 되돌리기"는 빠진 기록을 그대로(같은 기록 · 같은 자리) 되살린다 — 동기화 · 백업 ·
+   * 되돌리기가 어긋나지 않게. 쉬던 중이었으면 남은 휴식도 되살린다.
+   */
+  function backToSet(liftIndex, setIndex) {
+    var lift = state.lifts[liftIndex];
+    var set = lift && lift.sets[setIndex];
+    if (!set || !set.done || !set.logged) return;
+    var at = state.todaySets.indexOf(set.logged);
+    if (at < 0) return;
+    var pt = ptOn() && state.started;
+    var label = setNo(lift, setIndex) + '세트';
+    var snap = {
+      pt: pt ? ptSnapshot() : null,
+      lift: lift, set: set, setIndex: setIndex, at: at, label: label,
+      logged: set.logged, rir: set.rir, reps: set.reps, weightKg: set.weightKg,
+      decision: lift.decision, cursor: state.liftCursor, warmupDone: lift.warmupDone,
+      rest: !pt && state.rest ? { copy: Object.assign({}, state.rest), left: restRemaining() } : null,
+    };
+    if (pt) {
+      ptUnpauseQuiet();
+      ptJump();
+      ptHalt();
+    } else {
+      stopRest();
+    }
+    // 5초 되돌리기 · 건너뛴 것 되살리기 · 휴식 뒤 세트 적기는 이 세트 뒤의 일이라 접는다
+    state.undo = null;
+    if (state.undoTimer) clearTimeout(state.undoTimer);
+    state.undoTimer = null;
+    state.ptLastSkip = null;
+    state.restLearnNext = null;
+    state.todaySets.splice(at, 1);
+    set.logged = null;
+    set.done = false;
+    set.rir = undefined;
+    // 워밍업은 이미 지났다 — 첫 세트로 돌아가도 워밍업부터 다시 하지 않는다
+    lift.warmupDone = true;
+    updateDecision(lift);
+    state.liftCursor = liftIndex;
+    pushLog('앞 세트로', '<b>' + lift.exercise.name + '</b> ' + label + '를 다시 합니다 — 적었던 기록은 뺐습니다.');
+    if (pt) {
+      // 그 세트 시작 말(있던 말)부터 다시 — "말했음" 표시를 지운다
+      delete state.coachSaid[liftIndex + ':' + setIndex + ':before'];
+      ptStartSet(liftIndex, setIndex, null);
+    }
+    persist();
+    render();
+    if (!pt) screen.scrollTop = 0;
+    ptToast(label + '를 다시 합니다', '되돌리기', function () { undoBackToSet(snap); });
+  }
+
+  /** 안내의 "되돌리기" — "‹ 이전"으로 뺀 기록을 그대로 되살린다. 그 사이에 그 세트를 다시 끝냈으면 할 것이 없다 */
+  function undoBackToSet(snap) {
+    var lift = snap.lift;
+    var set = snap.set;
+    if (state.lifts.indexOf(lift) < 0 || lift.sets[snap.setIndex] !== set || set.done || state.todaySets.indexOf(snap.logged) >= 0) return;
+    var pt = Boolean(snap.pt) && ptOn() && state.started;
+    if (pt) {
+      ptUnpauseQuiet();
+      ptJump();
+      ptHalt();
+    } else {
+      stopRest();
+    }
+    set.done = true;
+    set.rir = snap.rir;
+    set.reps = snap.reps;
+    set.weightKg = snap.weightKg;
+    set.logged = snap.logged;
+    state.todaySets.splice(Math.min(snap.at, state.todaySets.length), 0, snap.logged);
+    lift.decision = snap.decision;
+    lift.warmupDone = snap.warmupDone;
+    state.liftCursor = snap.cursor;
+    // 쉬던 중이었으면 남은 휴식부터, 다음 세트 준비 중이었으면 그 세트 준비부터(ptRestore)
+    if (pt) { ptRestore(snap.pt, '<b>' + lift.exercise.name + '</b> ' + snap.label + ' 기록을 되살렸습니다.'); return; }
+    pushLog('되돌리기', '<b>' + lift.exercise.name + '</b> ' + snap.label + ' 기록을 되살렸습니다.');
+    if (snap.rest && snap.rest.left > 0) {
+      state.rest = Object.assign({}, snap.rest.copy, { endsAt: Date.now() + snap.rest.left * 1000, frozenLeft: null });
+      if (state.restTicker) clearInterval(state.restTicker);
+      state.restTicker = setInterval(tickRest, 250);
+      acquireWakeLock();
+      if (state.restAlerts !== false) notifyWorker({ type: 'rest:start', endsAt: state.rest.endsAt, body: '휴식이 끝났습니다.' });
+      renderRest();
+    }
+    persist();
+    render();
   }
 
   /** "다음 ›" — 이번 본세트를 적지 않고 건너뛰고 다음 세트의 준비로. 이 운동의 마지막 세트였으면 다음 운동으로. */
@@ -17074,6 +17432,8 @@
     var cardioMinutes = cardioPart ? state.cardioToday.reduce(function (sum, entry) { return sum + (entry.minutes || 0); }, 0) : 0;
     // 주간 리그에 참여했으면 한 줄 — "리그 +38점 · 15명 중 4위"(운동 전에는 오늘 화면에 리그 카드를 두지 않는다)
     var leagueLine = leagueDoneText();
+    // 쉬는 시간을 바꿨다는 한 줄 — 그 종목 휴식에서 아직 못 보여 준 것만(바꿀 때마다 한 번)
+    var restLearnRows = restLearnDoneRows();
     screen.appendChild(el('div', { class: 'sheet done-card' }, [
       el('div', { class: 'sheet-body' }, [
         el('h2', { class: 'done-title', text: five ? '오늘도 나왔습니다.' : '오늘 운동을 마쳤습니다.' }),
@@ -17087,6 +17447,7 @@
         leagueInviteNode(leagueLine),
         // 다음 도전 — 실제로 오르는 것이 있을 때만
         teaser ? el('p', { class: 'challenge-line done-challenge', text: teaser }) : null,
+        restLearnRows.length ? el('div', { class: 'done-rest-learn' }, restLearnRows) : null,
         // 한 시간 — 오늘을 닫은 시각에서 멈춘다(나중에 봐도 같은 분)
         state.sessionStartedAt && !cardioPart ? el('p', { class: 'hint-line done-time', text:
           Math.max(1, Math.round(elapsedSeconds() / 60)) + '분 동안 ' + state.todaySets.length + '세트를 했습니다.' }) : null,
@@ -17192,6 +17553,8 @@
         el('button', { type: 'button', class: 'finish quiet', text: '그만하기', onclick: function () {
           stopRest();
           state.started = false;
+          // 운동을 그만두면 오늘 화면은 다시 간단히 보기부터
+          state.todayDetail = false;
           state.ptRun = null;
           // 시계도 되돌린다 — 다음에 시작할 때 오늘 그만둔 시간까지 운동 시간에 들어가면 안 된다.
           state.sessionStartedAt = null;
@@ -17225,6 +17588,8 @@
     // PT가 스트레칭까지 끝내며 이미 멈춰 둔 시각이 있으면 그대로 — "오늘 마치기"를 몇 분 뒤에 눌러도 끝 시각이 밀리지 않는다
     if (!sessionFrozen()) state.sessionEndedAt = Date.now();
     state.started = false;
+    // 운동을 마치면 오늘 화면은 다시 간단히 보기부터
+    state.todayDetail = false;
     stopRest();
     modal.close();
     // 대회 당일에 운동을 마쳤으면 시즌을 그 자리에서 닫는다 — 대회 당일 화면이 바로 뜬다
@@ -19097,6 +19462,70 @@
     render();
   }
 
+  /**
+   * 근력 파트의 "‹ 이전" — 가장 최근에 끝낸 세트(두세 동작을 번갈아 하는 한 바퀴 안에서)로 돌아가 다시 한다. 그 세트가 다시
+   * 지금 세트가 되고(무게 · 횟수는 적었던 그대로) 기록은 오늘 기록에서 빠진다. 쉬던 중이면 그 휴식은 지운다.
+   * 안내의 "되돌리기"는 같은 기록을 같은 자리에 되살리고 남은 휴식도 되살린다. 말은 새로 하지 않는다.
+   */
+  function circuitStrengthBack() {
+    var run = state.circuitRun;
+    var st = run && run.strength;
+    var entry = st && st.log[st.log.length - 1];
+    if (!entry || run.phase !== 'strength') return;
+    var strength = run.session.strength;
+    var at = -1;
+    strength.order.forEach(function (pair, k) { if (pair[0] === entry.lift && pair[1] === entry.set) at = k; });
+    var lift = strength.lifts[entry.lift];
+    if (at < 0 || !lift) return;
+    var sets = state.circuitSets || [];
+    var record = sets[entry.ref] || null;
+    var snap = {
+      run: run, entry: entry, record: record, ref: entry.ref, at: st.at, back: at, logLength: st.log.length,
+      weight: st.weights[entry.lift], reps: st.reps[entry.lift],
+      restLeft: st.resting && st.restEndsAt ? Math.max(0, st.restEndsAt - Date.now()) : 0,
+    };
+    stopSpeech();
+    st.log.pop();
+    if (record) state.circuitSets = sets.slice(0, entry.ref).concat(sets.slice(entry.ref + 1));
+    st.at = at;
+    st.weights[entry.lift] = entry.weightKg;
+    st.reps[entry.lift] = entry.reps;
+    st.resting = false;
+    st.restEndsAt = null;
+    st.beeped = 99;
+    var label = (entry.set + 1) + '세트';
+    pushLog('서킷', '근력 파트 <b>' + lift.name + '</b> ' + label + '를 다시 합니다 — 적었던 기록은 뺐습니다.');
+    recordTodaySession();
+    persist();
+    render();
+    ptToast(lift.name + ' ' + label + '를 다시 합니다', '되돌리기', function () { circuitStrengthUndoBack(snap); });
+  }
+
+  /** 근력 파트 "‹ 이전"의 되돌리기 — 그 사이에 그 세트를 다시 끝냈거나 근력 파트를 떠났으면 할 것이 없다 */
+  function circuitStrengthUndoBack(snap) {
+    var run = state.circuitRun;
+    var st = run && run.strength;
+    if (run !== snap.run || !st || run.phase !== 'strength' || st.at !== snap.back || st.log.length !== snap.logLength - 1) return;
+    if (snap.record) {
+      var sets = state.circuitSets || [];
+      var at = Math.min(snap.ref, sets.length);
+      state.circuitSets = sets.slice(0, at).concat([snap.record], sets.slice(at));
+    }
+    st.log.push(snap.entry);
+    st.at = snap.at;
+    st.weights[snap.entry.lift] = snap.weight;
+    st.reps[snap.entry.lift] = snap.reps;
+    if (snap.restLeft > 0) {
+      st.resting = true;
+      st.restEndsAt = Date.now() + snap.restLeft;
+      st.beeped = 99;
+    }
+    pushLog('서킷', '근력 파트 기록을 되살렸습니다.');
+    recordTodaySession();
+    persist();
+    render();
+  }
+
   /** 근력 파트 끝(또는 건너뛰기) — 동작 연습(있으면) · 본 운동 앞 10초로 */
   function circuitStrengthFinish() {
     var run = state.circuitRun;
@@ -20085,6 +20514,16 @@
           : strengthThen !== '본 운동' ? '다음 · ' + strengthThen : '다음 · 본 운동 ' + session.main.title;
         view.go = paused ? resume : { text: '세트 끝', cls: 'circuit-set-done', aria: '세트 끝 — ' + lift.name + ' ' + amount + '로 기록합니다', run: circuitStrengthSetDone };
       }
+      // ‹ 이전 — 근력 파트에서 끝낸 세트가 있으면 가장 최근 것(번갈아 하는 한 바퀴 안에서)으로 돌아가 다시 한다(PT · 혼자와 같은 자리)
+      var backEntry = !paused ? st.log[st.log.length - 1] : null;
+      if (backEntry && strength.lifts[backEntry.lift]) {
+        var backName = strength.lifts[backEntry.lift].name;
+        var backLabel = (backEntry.set + 1) + '세트';
+        view.back = {
+          aria: (backEntry.lift !== pair[0] ? backName + ' ' : '') + backLabel + '로 돌아가기',
+          run: circuitStrengthBack,
+        };
+      }
       if (!paused) {
         var afterStrength = circuitNextBeforeMain(run);
         view.skip = afterStrength !== '본 운동'
@@ -20265,12 +20704,16 @@
       ]),
     ]));
 
-    // 4. 이름 · 분량 · 강도
+    // 4. 이름 · 분량 · 강도 — 근력 파트는 이름 왼쪽에 "‹ 이전"(끝낸 세트가 있을 때)
+    var circuitName = el('h2', { class: 'focus-name' }, [
+      view.kicker ? el('span', { class: 'focus-pos', text: view.kicker }) : null,
+      el('span', { class: 'focus-name-text', text: view.name }),
+    ]);
     focusHost.appendChild(el('div', { class: 'focus-head' }, [
-      el('h2', { class: 'focus-name' }, [
-        view.kicker ? el('span', { class: 'focus-pos', text: view.kicker }) : null,
-        el('span', { class: 'focus-name-text', text: view.name }),
-      ]),
+      view.back ? el('div', { class: 'focus-head-row' }, [
+        el('button', { type: 'button', class: 'focus-prev circuit-prev', text: '‹ 이전', 'aria-label': view.back.aria, title: view.back.aria, onclick: view.back.run }),
+        circuitName,
+      ]) : circuitName,
       view.line,
     ]));
     if (view.chips) focusHost.appendChild(view.chips);

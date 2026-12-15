@@ -88,6 +88,8 @@ export * from './shortSession.ts';
 export * from './quickStart.ts';
 export * from './schedule.ts';
 export * from './rest.ts';
+export * from './restLearn.ts';
+export * from './setBack.ts';
 export * from './restSound.ts';
 export * from './restAlarm.ts';
 export * from './warmup.ts';

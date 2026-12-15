@@ -1,6 +1,7 @@
 // PT에서 되돌아가기 · 운동 안의 목록.
 //   · "다음 ›"으로 세트를 건너뛰면 아래에 "1세트 건너뜀 · 되돌리기", 이름 왼쪽에 조용한 "‹ 이전" — 누르면 건너뛴 세트가 지금 세트로 돌아온다.
-//   · 건너뛴 것이 없으면 "‹ 이전"은 앞 운동으로 — 남은 세트가 있으면 그 세트부터, 다 했으면 그 운동의 세트 고치기(한 세트를 다시 열지 않는다).
+//   · 건너뛴 것이 없고 지금 운동에 끝낸 세트가 있으면 그 세트로(prevset.e2e). 없으면 "‹ 이전"은 앞 운동으로 — 남은 세트가 있으면
+//     그 세트부터, 다 했으면 그 운동의 세트 고치기(한 세트를 다시 열지 않는다).
 //     건너뛴 뒤에 세트를 끝냈으면 건너뛴 것을 되살리지 않는다(끝낸 세트를 말없이 지우지 않게). 세는 중에는 없다. 아래 버튼은 셋 그대로.
 //   · "‹ 목록"은 오늘 화면으로 나가지 않고 운동 안의 목록 창 — 나가는 길은 그 창의 "오늘 화면으로 나가기".
 import { begin, check, choosePt, focusPhase, onboard, ptGo, restGuideOff, runUntil, skipPrep, skipWarm } from './lib.mjs';
@@ -69,7 +70,7 @@ export default async function ({ page, url, shot }) {
   check(await page.locator('#focus .focus-prev').count() === 0, '되돌린 뒤에도 "‹ 이전"이 남았습니다');
 
   // 3) 세는 중에는 없다 → 한 세트 하고 쉬는 동안 "다음 운동 ›"(남은 세트 건너뛰기) → 다음 운동 첫 세트까지 끝내면
-  //    건너뛴 것은 되살리지 않고, "‹ 이전"은 앞 운동(다 했다)의 세트 고치기
+  //    건너뛴 것은 되살리지 않고 "‹ 이전"은 방금 끝낸 1세트로. 그 1세트로 돌아가면(끝낸 세트가 없다) 앞 운동(다 했다)의 세트 고치기
   await untilRep(page);
   check(await page.locator('#focus .focus-prev').count() === 0, '세는 중인데 "‹ 이전"이 있습니다');
   await ptGo(page, '세트 완료');
@@ -86,6 +87,10 @@ export default async function ({ page, url, shot }) {
   await ptGo(page, '세트 완료');
   await runUntil(page, 'rest', { maxMs: 60000, stepMs: 500 });
   const back = page.locator('#focus .focus-prev');
+  check((await back.getAttribute('aria-label')) === '1세트로 돌아가기', '쉬는 중 "‹ 이전": ' + await back.getAttribute('aria-label'));
+  await back.click();
+  await page.clock.runFor(300);
+  check(await focusPhase(page) === 'count' && await text(page, '#focus .focus-name-text') === second, '1세트로 돌아가지 않았습니다');
   check((await back.getAttribute('aria-label')) === '이전 운동 ' + first + ' — 한 세트 고치기', '앞 운동 "‹ 이전": ' + await back.getAttribute('aria-label'));
   await back.click();
   await page.locator('#focus .pt-sets').waitFor();
@@ -99,7 +104,7 @@ export default async function ({ page, url, shot }) {
   // 4) ‹ 목록 — 운동 안의 목록 창(오늘 화면으로 나가지 않는다). 남은 운동을 누르면 그 운동으로, 그다음 "‹ 이전"은 남은 세트가 있는 앞 운동으로
   await page.locator('#focus .focus-back').click();
   await page.locator('dialog[open] .focus-list').waitFor();
-  check(await focusPhase(page) === 'rest', '"‹ 목록"을 눌렀는데 운동 화면을 떠났습니다');
+  check(await focusPhase(page) === 'count', '"‹ 목록"을 눌렀는데 운동 화면을 떠났습니다');
   check(await text(page, 'dialog[open] .focus-list-leave') === '오늘 화면으로 나가기', '목록 창에 나가는 길이 없습니다');
   const states = (await page.locator('dialog[open] .focus-list-state').allTextContents()).map((t) => t.trim());
   check(states[0] === '완료' && states[1] === '지금' && states.slice(2).every((s) => s === '남음'), '목록 상태: ' + states.join(' · '));

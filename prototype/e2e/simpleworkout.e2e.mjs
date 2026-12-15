@@ -1,5 +1,5 @@
 // 혼자 운동 화면(간단히) — 360×740 한 화면에 스크롤 없이, 채운 버튼은 하나. 큰 무게 숫자를 치면 기구 무게로 맞추고,
-//   세트를 마치면 같은 화면이 쉬는 시간으로 바뀐다(아래 막대 없이). "바로 다음 세트" · "방금 기록 되돌리기"(5초) ·
+//   세트를 마치면 같은 화면이 쉬는 시간으로 바뀐다(아래 막대 없이). "바로 다음 세트" · 이름 왼쪽 "‹ 이전"(방금 세트로) ·
 //   "자세히 보기 ›"(세트 표, 고른 쪽을 기억) · 종목을 다 하면 "다음 운동: …"
 import { check, doneSet, onboard, openDetail, skipRest, startWorkout } from './lib.mjs';
 
@@ -56,20 +56,22 @@ export default async function ({ page, url, shot }) {
   check((await restGo.textContent()).trim() === '바로 다음 세트', '쉬는 중 버튼: ' + await restGo.textContent());
   check(await page.locator('#solo-stage .now-done').count() === 0, '쉬는 중에 완료 버튼이 남았습니다');
   check(await restGo.evaluate((b) => getComputedStyle(b).backgroundColor !== getComputedStyle(document.documentElement).getPropertyValue('--accent')), '쉬는 중 버튼이 채운 버튼입니다');
-  check(await page.locator('#solo-stage .undo-link').count() === 1, '방금 기록 되돌리기가 없습니다');
+  // 방금 기록 되돌리기는 이름 왼쪽 "‹ 이전"(방금 세트로 돌아간다) — 따로 된 글자 링크는 없다. 5초가 지나도 남는다
+  check(await page.locator('#solo-stage .stage-prev').getAttribute('aria-label') === '1세트로 돌아가기', '쉬는 중에 "‹ 이전"(1세트로)이 없습니다');
+  check(await page.locator('#solo-stage .undo-link').count() === 0, '"방금 기록 되돌리기" 글자 링크가 남아 있습니다');
   await shot('3-rest');
   await page.clock.runFor(5500);
-  check(await page.locator('#solo-stage .undo-link').count() === 0, '5초가 지났는데 되돌리기가 남았습니다');
+  check(await page.locator('#solo-stage .stage-prev').count() === 1, '5초가 지나니 "‹ 이전"이 사라졌습니다');
 
   // 바로 다음 세트
   await restGo.click();
   check((await page.locator('.now-done').textContent()).includes('2세트 완료'), '바로 다음 세트 뒤 버튼: ' + await page.locator('.now-done').textContent());
   check((await saved(page)).length === 1, '1세트 기록이 없습니다');
 
-  // 되돌리기 — 방금 2세트를 지우고 2세트 화면으로
+  // ‹ 이전 — 방금 2세트를 지우고 2세트 화면으로
   await page.locator('.now-done').click();
   check((await saved(page)).length === 2, '2세트 기록이 없습니다');
-  await page.locator('#solo-stage .undo-link').click();
+  await page.locator('#solo-stage .stage-prev').click();
   check((await saved(page)).length === 1, '되돌렸는데 기록이 남았습니다');
   check((await page.locator('.now-done').textContent()).includes('2세트 완료'), '되돌린 뒤 2세트가 아닙니다');
 

@@ -4018,6 +4018,19 @@ button.stage-line { text-decoration: underline dotted var(--line); text-underlin
 .recap-value { font-size: 16.5px; font-weight: 600; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
 .recap-note { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
 .recap-sheet .asset-note { margin: 0; }
+/* PT 휴식 숫자에 붙은 −30초 · +30초 — 배지 안의 작은 단추 둘(배지는 눌리지 않고 이것만 눌린다) */
+.focus-chips { pointer-events: auto; align-self: stretch; display: flex; gap: 6px; margin-top: 6px; }
+.focus-chips .focus-chip { flex: 1 1 0; min-width: 0; margin-top: 0; padding: 0 8px; white-space: nowrap; }
+.focus-stage.with-sets .focus-badge .focus-chips { align-self: center; margin: 0 0 0 4px; }
+.focus-stage.with-sets .focus-badge .focus-chips .focus-chip { margin: 0; }
+/* 쉬는 시간을 바꿨다는 조용한 한 줄 — 그 종목 휴식(PT · 혼자 · 아래 휴식 막대)이나 끝 카드에 바꿀 때마다 한 번. "되돌리기"는 글 안의 링크 */
+.rest-learn-line { margin: 4px 0 0; font-family: var(--sans); font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.rest-learn-line .rest-learn-undo { display: inline; margin: -12px 0; padding: 12px 0; border: 0; background: none; color: var(--accent); font-family: var(--sans); font-size: 13.5px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.rest-learn-line.in-bar { margin: 0; padding: 0 13px 9px; font-size: 12.5px; }
+.rest-learn-line.in-bar .rest-learn-undo { font-size: 12.5px; }
+.rest-learn-line.in-stage { margin: 2px 0 0; }
+.done-rest-learn { display: grid; gap: 4px; margin: -4px 0 12px; }
+.done-rest-learn .rest-learn-line { margin: 0; color: var(--ink); }
 </style>
 
 <div class="wrap">
