@@ -6566,6 +6566,18 @@
     return day.sets.length > 0 || day.cardio.length > 0 || day.circuit.length > 0;
   }
 
+  /**
+   * 오늘 기록을 하나도 안 남기고 뺐다(‹ 이전 · 되돌리기로 마지막 세트를 뺐다) — 저장된 오늘 기록도 지운 것으로 적는다.
+   * 오늘 기록 쓰기(recordTodaySession)는 빈 날을 쓰지 않아서, 그대로 두면 뺀 세트가 저장소 · 동기화 · 백업에 남았다.
+   * 다시 적으면(안내의 되돌리기 · 다음 세트) 같은 기록 id로 되살아난다. 뺀 자리에서만 부른다 — 다시 켜는 중처럼 오늘 세트를
+   * 아직 안 붙인 때 부르면 안 된다.
+   */
+  function dropEmptyToday() {
+    if (!state.todayDate || dayHasRecord(todayDayLog())) return;
+    var existing = storage.load().sessions.filter(function (item) { return !item.deleted && item.date === state.todayDate; })[0];
+    if (existing) storage.removeSession(existing.id);
+  }
+
   /** 오늘 근력 세트(서킷 근력 파트 빼고) — 두 번째 운동 중이면 첫 운동 것까지 */
   function todayStrengthSets() {
     var parts = secondPart();
@@ -16157,6 +16169,7 @@
     set.logged = null;
     set.done = false;
     set.rir = undefined;
+    dropEmptyToday();
     // 워밍업은 이미 지났다 — 첫 세트로 돌아가도 워밍업부터 다시 하지 않는다
     lift.warmupDone = true;
     updateDecision(lift);
@@ -17514,6 +17527,8 @@
     }
     set.done = false;
     set.rir = undefined;
+    // 마지막 남은 기록을 뺐으면 저장된 오늘 기록도 지운 것으로(안 그러면 뺀 세트가 저장소에 남는다)
+    dropEmptyToday();
     persist();
     render();
   }
@@ -19627,6 +19642,7 @@
     var label = (entry.set + 1) + '세트';
     pushLog('서킷', '근력 파트 <b>' + lift.name + '</b> ' + label + '를 다시 합니다 — 적었던 기록은 뺐습니다.');
     recordTodaySession();
+    dropEmptyToday();
     persist();
     render();
     ptToast(lift.name + ' ' + label + '를 다시 합니다', '되돌리기', function () { circuitStrengthUndoBack(snap); });

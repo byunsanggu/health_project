@@ -150,6 +150,16 @@ export default async function ({ page, url, shot }) {
   check(await page.locator('.circuit-feel-btn[data-feel="hard"]').getAttribute('aria-pressed') === 'true', '힘들었어요가 눌리지 않았습니다');
   check(/쉬고/.test(await said(page)), '쉬는 시간 안내 말이 없습니다');
   await shot('2b-strength-rest');
+  // ‹ 이전 — 근력 파트도 PT · 혼자와 같은 자리. 방금 세트로 돌아가면 쉬기는 지우고 기록은 빠지고, 안내의 되돌리기로 그대로
+  const back = page.locator('#focus .circuit-prev');
+  check(await back.count() === 1 && /1세트로 돌아가기$/.test(await back.getAttribute('aria-label')), '근력 파트 쉬는 중 "‹ 이전": ' + await back.getAttribute('aria-label').catch(() => '없음'));
+  check(await page.locator('#focus .set-chips .set-chip').count() >= 2, '근력 파트에 세트 띠가 없습니다');
+  await back.click();
+  check(!(await text(page, '#focus .focus-cap')).includes('쉬기') && await storedCircuitSets(page) === 0, '"‹ 이전"이 방금 세트로 돌아가지 않았습니다');
+  check((await text(page, '.focus-pos')).startsWith('근력 파트 · 전체 1 /'), '"‹ 이전" 뒤 차례: ' + await text(page, '.focus-pos'));
+  check(/1세트를 다시 합니다$/.test(await text(page, '#pt-toast span')), '근력 파트 "‹ 이전" 안내: ' + await text(page, '#pt-toast span'));
+  await page.locator('#pt-toast .undo-btn').click();
+  check((await text(page, '#focus .focus-cap')).includes('쉬기') && await storedCircuitSets(page) === 1, '되돌리기로 근력 파트 기록 · 쉬기가 돌아오지 않았습니다');
   await page.clock.runFor(61000);
   check(!(await text(page, '#focus .focus-cap')).includes('쉬기'), '1분이 지났는데 아직 쉬는 중입니다');
   // 위 줄은 두 종목을 번갈아 하는 전체 차례("전체 2 / 8") — 큰 배지(이 종목 몇 번째 세트 "1/4")와 다른 숫자라고 밝힌다

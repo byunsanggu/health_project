@@ -11,6 +11,12 @@ import { begin, check, choosePt, doneSet, focusPhase, freshStorage, onboard, ptG
 
 const settings = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem('volume-coach.proto.state') || '{}').settings || {}));
 const saved = async (page) => (await settings(page)).todaySets || [];
+/** 저장소의 오늘 기록(동기화 · 백업이 읽는 것)의 세트 — 지운 것으로 적힌 기록은 빼고 */
+const stored = (page) => page.evaluate(() => {
+  const all = JSON.parse(localStorage.getItem('volume-coach.proto.state') || '{}').sessions || [];
+  const day = all.filter((item) => !item.deleted && item.date === '2026-12-07')[0];
+  return day ? day.sets.length : 0;
+});
 const text = async (page, selector) => ((await page.locator(selector).first().textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
 const aria = (page, selector) => page.locator(selector).first().getAttribute('aria-label');
 const seconds = (clock) => { const [m, s] = clock.split(':').map(Number); return m * 60 + s; };
@@ -122,6 +128,7 @@ async function pt(page, shot) {
   check((await setChips(page)).label.startsWith('1세트 /'), '지금 세트가 1세트가 아닙니다: ' + (await setChips(page)).label);
   check(Number(await weight.inputValue()) === kg, '1세트 무게가 적었던 그대로가 아닙니다: ' + await weight.inputValue());
   check((await saved(page)).length === 0, '1세트 기록이 남았습니다');
+  check(await stored(page) === 0, '저장소의 오늘 기록에 1세트가 남았습니다(동기화 · 백업)');
   check((await setChips(page)).states === strip0.states, '"‹ 이전" 뒤 세트 띠가 처음 그대로가 아닙니다: ' + (await setChips(page)).states);
   check(await text(page, '#pt-toast span') === '1세트를 다시 합니다' && await text(page, '#pt-toast .undo-btn') === '되돌리기', '안내: ' + await text(page, '#pt-toast'));
   check(await page.locator('#focus .focus-dock button').count() === docks, '아래 버튼 줄이 늘었습니다');
@@ -131,6 +138,7 @@ async function pt(page, shot) {
   await page.locator('#pt-toast .undo-btn').click();
   await page.clock.runFor(300);
   check(JSON.stringify(await saved(page)) === JSON.stringify(one), '되살린 기록이 같지 않습니다: ' + JSON.stringify(await saved(page)));
+  check(await stored(page) === 1, '되살린 1세트가 저장소의 오늘 기록에 없습니다');
   check(await focusPhase(page) === 'rest', '되돌렸는데 쉬는 화면이 아닙니다');
   check(Math.abs(seconds(await text(page, '#focus-rest-time')) - restLeft) <= 2, '남은 휴식이 그대로가 아닙니다');
 
@@ -143,7 +151,7 @@ async function pt(page, shot) {
   await prev.click();
   await page.clock.runFor(300);
   check((await setChips(page)).states.startsWith('done now next'), '2세트로 돌아간 뒤 세트 띠: ' + (await setChips(page)).states);
-  check((await setChips(page)).label.startsWith('2세트 /') && (await saved(page)).length === 1, '2세트로 돌아가지 않았습니다');
+  check((await setChips(page)).label.startsWith('2세트 /') && (await saved(page)).length === 1 && await stored(page) === 1, '2세트로 돌아가지 않았습니다');
   check(await prev.getAttribute('aria-label') === '1세트로 돌아가기', '한 번 더 "‹ 이전": ' + await prev.getAttribute('aria-label'));
   await prev.click();
   await page.clock.runFor(300);
