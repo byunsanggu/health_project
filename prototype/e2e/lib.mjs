@@ -446,6 +446,31 @@ export async function ptDetail(page) {
   if (await toggle.count() && await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
 }
 
+/**
+ * 운동 화면(PT #focus · 혼자 #solo-stage)의 세트 띠 — 칸마다 상태(done · now · next · skipped)와 숫자.
+ * { states: 'done now next', now: 지금 칸 번호(1부터, 없으면 0), total: 칸 수, texts: ['50×6', …], label: '2세트 / 3세트' }
+ */
+export async function setChips(page, root = '#focus') {
+  return page.evaluate((scope) => {
+    const strip = document.querySelector(scope + ' .set-chips');
+    if (!strip) return null;
+    const chips = [...strip.querySelectorAll('.set-chip')];
+    const state = (chip) => ['done', 'now', 'next', 'skipped'].find((name) => chip.classList.contains(name)) || '';
+    const now = chips.findIndex((chip) => state(chip) === 'now') + 1;
+    return {
+      states: chips.map(state).join(' '), now, total: chips.length,
+      texts: chips.map((chip) => chip.textContent.replace(/\s+/g, '')),
+      label: now ? now + '세트 / ' + chips.length + '세트' : '',
+    };
+  }, root);
+}
+
+/** PT 화면 자세히의 "세트 고치기"(한 세트 더 · 덜 · 무게 · 개수) — 자세히를 열고 누른다 */
+export async function ptSetsEdit(page) {
+  await ptDetail(page);
+  await page.locator('#focus .focus-detail .focus-sets-open').click();
+}
+
 /** PT 화면에서 글자 하나 — 없으면 ''(기다리지 않는다). 예: focusText(page, '.focus-pos') → "다음 운동" */
 export function focusText(page, selector) {
   return page.evaluate((sel) => document.querySelector('#focus ' + sel)?.textContent || '', selector);

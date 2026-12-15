@@ -4,7 +4,7 @@
 //     그 세트부터, 다 했으면 그 운동의 세트 고치기(한 세트를 다시 열지 않는다).
 //     건너뛴 뒤에 세트를 끝냈으면 건너뛴 것을 되살리지 않는다(끝낸 세트를 말없이 지우지 않게). 세는 중에는 없다. 아래 버튼은 셋 그대로.
 //   · "‹ 목록"은 오늘 화면으로 나가지 않고 운동 안의 목록 창 — 나가는 길은 그 창의 "오늘 화면으로 나가기".
-import { begin, check, choosePt, focusPhase, onboard, ptGo, restGuideOff, runUntil, skipPrep, skipWarm } from './lib.mjs';
+import { begin, check, choosePt, focusPhase, onboard, ptGo, restGuideOff, runUntil, setChips, skipPrep, skipWarm } from './lib.mjs';
 
 const text = async (page, selector) => ((await page.locator(selector).first().textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
 
@@ -42,7 +42,7 @@ export default async function ({ page, url, shot }) {
   // 첫 운동 · 건너뛴 것 없음 — 돌아갈 곳이 없다
   check(await page.locator('#focus .focus-prev').count() === 0, '첫 운동인데 "‹ 이전"이 있습니다');
   const docks = await dockCount(page);
-  const setLabel = await text(page, '#focus .focus-sets-open');
+  const setLabel = (await setChips(page)).label;
 
   // 1) 다음 › — 아래에 "1세트 건너뜀 · 되돌리기", 이름 왼쪽에 "‹ 이전"(아래 버튼 줄은 셋 그대로)
   await page.locator('#focus .focus-skip').click();
@@ -66,7 +66,7 @@ export default async function ({ page, url, shot }) {
   // 2) ‹ 이전 — 건너뛴 세트가 지금 세트로
   await prev.click();
   await page.clock.runFor(300);
-  check(await text(page, '#focus .focus-sets-open') === setLabel, '되돌렸는데 세트가 그대로가 아닙니다: ' + setLabel + ' → ' + await text(page, '#focus .focus-sets-open'));
+  check((await setChips(page)).label === setLabel, '되돌렸는데 세트가 그대로가 아닙니다: ' + setLabel + ' → ' + (await setChips(page)).label);
   check(await page.locator('#focus .focus-prev').count() === 0, '되돌린 뒤에도 "‹ 이전"이 남았습니다');
 
   // 3) 세는 중에는 없다 → 한 세트 하고 쉬는 동안 "다음 운동 ›"(남은 세트 건너뛰기) → 다음 운동 첫 세트까지 끝내면

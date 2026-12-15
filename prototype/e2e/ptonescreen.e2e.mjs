@@ -5,7 +5,7 @@
 //   · 처음 하는 종목의 첫 세트 전 — 간단히에 한 줄, 자세히에 자리 잡기 순서(기계 세팅 적는 칸은 없다).
 //   · + 워밍업은 "워밍업 1/2"(세트 고치기)에서.
 //   · 세트를 건너뛰면 화면 · 코치 말 · 세트 고치기 칸의 번호가 같다("3세트"). 예전 목록 화면은 "1세트"였다.
-import { leaveFocus, begin, check, choosePt, focusPhase, focusText, onboard, ptGo, ptMenu, ptPause, restGuideOff, runUntil, startWorkout, tab } from './lib.mjs';
+import { leaveFocus, begin, check, choosePt, focusPhase, focusText, onboard, ptGo, ptMenu, ptPause, restGuideOff, runUntil, startWorkout, tab, ptSetsEdit, setChips } from './lib.mjs';
 
 // 예전 목록 화면(PT의 "자세히")에만 있던 것들
 const CLASSIC = ['.progress-head', '.pt-toggle', '.set-track', '.set-strip', '.set-box', '.pt-panel', '.pt-go', '.pt-focus-back',
@@ -90,8 +90,9 @@ export default async function ({ page, url, shot }) {
   await both(page, shot, '2-detail-setup');
   await closeDetail(page);
 
-  // 4) + 워밍업 — "워밍업 1/2"(준비 중이면 "1세트 / 3세트")를 누르면 세트 고치기 칸에 + 워밍업 · − 워밍업
-  await page.locator('#focus .focus-sets-open').click();
+  // 4) + 워밍업 — "워밍업 1/2"를 누르면(준비 중이면 자세히의 "세트 고치기") 세트 고치기 칸에 + 워밍업 · − 워밍업
+  if (await page.locator('#focus .focus-what .focus-sets-open').count()) await page.locator('#focus .focus-what .focus-sets-open').click();
+  else { await ptSetsEdit(page); }
   const warmAdd = page.locator('#focus .pt-sets .pt-warm-add');
   check(await warmAdd.count() === 1, '세트 고치기 칸에 + 워밍업이 없습니다');
   const before = Number(((await focusText(page, '.pt-warm-foot .pt-sets-label')).match(/\d+/) || ['0'])[0]);
@@ -118,8 +119,9 @@ export default async function ({ page, url, shot }) {
   await noClassic(page, '휴식');
 
   // 6) "‹ 목록" — 운동 안의 목록 창(지금 · 남음 · 완료). 세트 고치기를 열었다 닫고 눌러도 운동 화면 그대로
-  await page.locator('#focus .focus-sets-open').click().catch(() => {});
-  if (await page.locator('#focus .pt-sets .focus-fix').count()) await page.locator('#focus .pt-sets .focus-fix').click();
+  await page.locator('#focus button.set-chip.done').first().click();
+  check(await page.locator('#focus .pt-sets').count() === 1, '세트 띠의 끝낸 칸을 눌렀는데 세트 고치기가 안 열립니다');
+  await page.locator('#focus .pt-sets .focus-fix').click();
   await page.locator('#focus .focus-back').click();
   check(await page.locator('dialog[open] .focus-list').count() === 1, '"‹ 목록"이 목록 창을 안 엽니다');
   check(await focusPhase(page) === 'rest', '"‹ 목록"을 눌렀는데 운동 화면을 떠났습니다: ' + await focusPhase(page));
@@ -180,7 +182,9 @@ export default async function ({ page, url, shot }) {
   check(Number(skipped[1]) === 3 && skipped[2] === total, '건너뛴 뒤 화면 번호: ' + skipped[0]);
   const said = await focusText(page, '#focus-say');
   check(said.includes('3세트'), '코치 말이 3세트가 아닙니다: ' + said);
-  await page.locator('#focus .focus-sets-open').click();
+  // 세트 띠 — 건너뛴 2세트는 흐리게 줄 그은 칸, 3세트가 지금
+  check((await setChips(page)).states.split(' ').slice(0, 3).join(' ') === 'done skipped now', '건너뛴 뒤 세트 띠: ' + (await setChips(page)).states);
+  await ptSetsEdit(page);
   const chips = await page.locator('#focus .pt-sets .pt-set-chip b').allTextContents();
   check(chips.some((text) => text.startsWith('3세트')) && !chips.some((text) => text.startsWith('2세트')), '세트 고치기 칸 번호: ' + chips.join(' / '));
   await page.locator('#focus .focus-fix', { hasText: '확인' }).click();

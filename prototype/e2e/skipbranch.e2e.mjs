@@ -50,7 +50,9 @@ export default async function ({ page, url, shot }) {
   check(stored?.some((item) => item.days === 14), '2주로 저장되지 않았습니다: ' + JSON.stringify(stored));
   // 앱을 다시 열어도 뺀 종목은 빠져 있다
   await page.reload();
-  await page.waitForSelector('.plan-row');
+  await page.waitForSelector('.today-more');
+  // 다시 켜면 오늘 화면은 간단히 보기부터 — 자세히 안의 것을 보려면 연다
+  await todayDetail(page);
   check(!(await names(page)).includes(before[1]), '다시 여니 뺀 종목이 돌아왔습니다');
   const afterExclude = await names(page);
   check(afterExclude.length === before.length - 1 && !afterExclude.includes(before[1]), `뺐는데 다른 종목이 생겼습니다: ${afterExclude.join(', ')}`);

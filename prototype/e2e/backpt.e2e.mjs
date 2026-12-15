@@ -39,6 +39,8 @@ export default async function ({ page, url, shot }) {
   // 취소한 것이 저장됐다 — 다시 켜도 "운동 시작", 몸 풀기는 "시작 전"
   await page.reload();
   await page.waitForSelector('.start-cta');
+  // 다시 켜면 오늘 화면은 간단히 보기부터 — 몸 풀기 줄을 보려면 자세히를 연다
+  await todayDetail(page);
   check((await page.locator('.start-cta').textContent()) === '운동 시작', '취소하고 다시 켰더니 버튼이: ' + await page.locator('.start-cta').textContent());
   check((await page.locator('.warm-sheet .warm-status').textContent()).startsWith('시작 전'), '취소하고 다시 켰더니 몸 풀기 줄이: ' + await page.locator('.warm-sheet .warm-status').textContent());
 
@@ -69,6 +71,7 @@ export default async function ({ page, url, shot }) {
   check(saved && saved.index + 1 === Number(status.split('/')[0]) && !saved.done, '몸 풀기 자리가 저장되지 않았습니다: ' + JSON.stringify(saved));
   // 목록에 나와 보면 그대로 "N/M 하다 멈춤"
   if (await focusPhase(page) !== null) await back(page);
+  await todayDetail(page);
   const after = (await page.locator('.warm-sheet .warm-status').textContent()).trim();
   check(after === status, '다시 켠 뒤 몸 풀기 줄이: ' + after);
   await begin(page);

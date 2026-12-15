@@ -655,6 +655,8 @@
         exerciseId: cardio.exerciseId, minutes: Number(cardio.minutes) || 20,
         zone: typeof cardio.zone === 'string' ? cardio.zone : 'steady', before: Boolean(cardio.before),
       };
+      // 적던 유산소는 오늘 › 자세히 안에 있다 — 다시 열 때 간단히 보기부터 열면 적던 것이 숨는다. 그때만 자세히로 연다
+      state.todayDetail = true;
     }
     var five = fiveMinToday();
     if (five && live.fiveMinMs > (five.activeMs || 0)) five.activeMs = live.fiveMinMs;
@@ -13257,6 +13259,18 @@
     return '⇄ ' + mate.name + particleOf(mate.name, '과/와') + ' 번갈아 합니다. ';
   }
 
+  /**
+   * 세트 띠의 끝낸 칸을 눌렀다 — 자세히를 열고 세트 표의 그 줄로 간다(그 줄의 숫자 칸에서 바로 고친다). 지금 세트는 그대로.
+   */
+  function openStageSet(setIndex) {
+    if (!stageDetailOpen()) setStageDetail(true);
+    var row = document.querySelector('#solo-stage .set-strip .set-box[data-set="' + setIndex + '"]');
+    if (!row) return;
+    // 숫자 칸에 손을 대지는 않는다(자판이 올라와 줄을 가린다) — 그 줄을 보이게 하고 테두리로 짚기만
+    row.classList.add('picked');
+    if (row.scrollIntoView) row.scrollIntoView({ block: 'center' });
+  }
+
   /** 혼자 운동 화면의 "‹ 이전" — { aria, run } 또는 null(세는 중 · 첫 운동인데 끝낸 세트가 없다) */
   function soloBackTarget(liftIndex) {
     if (state.counting) return null;
@@ -13387,11 +13401,17 @@
     if (set && set.technique && E.TECHNIQUES && E.TECHNIQUES[set.technique]) {
       tags.push('이번 세트 · ' + techPlain(E.TECHNIQUES[set.technique]).name);
     }
+    /*
+     * 세트 띠 — 이 운동의 세트 전부(끝낸 세트는 ✓와 한 숫자 · 지금 세트는 테두리 · 남은 세트). 예전의 점 ○○○ · "1세트 / 3세트"
+     * 자리다("1세트 / 3세트"는 화면 읽기용으로 남긴다). 끝낸 칸을 누르면 자세히의 세트 표가 열리고 그 줄로 간다(거기서 고친다).
+     */
     stage.appendChild(el('div', { class: 'stage-sets' }, [
-      el('span', { class: 'stage-dots', 'aria-hidden': 'true' }, sets.map(function (one, k) {
-        return el('i', { class: one.done ? 'done' : k === cursor ? 'now' : '' });
-      })),
-      el('span', { class: 'stage-set-label', text: set ? (cursor + 1) + '세트 / ' + sets.length + '세트' : sets.length + '세트 모두 끝' }),
+      setChipStrip({
+        lift: lift, current: cursor,
+        reps: function (one) { return one.reps; },
+        open: function (i) { openStageSet(i); },
+      }),
+      el('span', { class: 'stage-set-label sr-only', text: set ? (cursor + 1) + '세트 / ' + sets.length + '세트' : sets.length + '세트 모두 끝' }),
     ].concat(tags.map(function (text) { return el('span', { class: 'top-tag', text: text }); }))));
 
     // 4. 큰 숫자 — 쉬는 중이면 남은 시간, 세는 중이면 센 숫자, 아니면 무게 · 횟수
@@ -13895,7 +13915,7 @@
               },
             });
           })());
-      rows.push(el('div', { class: 'set-box' + (set.done ? ' done' : now ? ' now' : ''), 'aria-current': now ? 'step' : null }, cells));
+      rows.push(el('div', { class: 'set-box' + (set.done ? ' done' : now ? ' now' : ''), 'aria-current': now ? 'step' : null, 'data-set': String(order) }, cells));
     });
     var open = sets.filter(function (set) { return !set.done; }).length;
     rows.push(el('div', { class: 'set-adds' }, [
@@ -15349,7 +15369,7 @@
       if (lastSessionLine(ref.lift)) view.more.push(el('p', { class: 'focus-next focus-last-all', text: lastSessionLine(ref.lift) }));
       view.more = view.more.concat(focusSetupBits(ref.lift));
       view.more.push(el('p', { class: 'focus-next', text: nextUpLine(ref.liftIndex, ref.setIndex) }));
-      view.more.push(focusSetChips(ref.liftIndex, rep === 0));
+      view.more.push(focusSetsEdit(ref.liftIndex, ref.setIndex, rep === 0));
       menu.hurt = function () { ptHurt(ref.liftIndex, ref.setIndex); };
       // 다른 운동으로 바꾸기 — 세기 전(준비)에만. 세는 중에는 없다
       if (!(rep > 0)) menu.swap = function () { openSwapSheet(ref.liftIndex); };
@@ -15413,7 +15433,9 @@
       // 방금 적은 세트 — 몇 개로 적혔는지 보고, 틀렸으면 고친다
       var logged = justLoggedBox();
       if (logged) view.more.push(logged);
-      if (restLift >= 0) view.more.push(focusSetChips(restLift, true));
+      // 쉬고 나서 할 세트가 같은 운동이면 세트는 위 띠에 있다 — 여기는 세트 고치기 하나. 다음 운동으로 가는 휴식이면 방금 운동의 세트 칸
+      if (restLift >= 0 && ref && ref.liftIndex === restLift) view.more.push(focusSetsEdit(restLift, ref.setIndex, true));
+      else if (restLift >= 0) view.more.push(focusSetChips(restLift, true));
       menu.title = nextLift ? nextLift.exercise.name : menu.title;
       menu.hurt = ref ? function () { hurtWhileResting(ref.liftIndex, ref.setIndex); } : null;
       // 쉬는 동안 — 쉬고 나서 할 운동을 바꾼다(남은 휴식은 옮겨 가는 시간으로)
@@ -15518,6 +15540,8 @@
       var openSets = warmEditable && first >= 0 ? function () { openPtSets(warm.liftIndex, first); } : null;
       view.line = nextWarm ? focusWarmLine(warm.liftIndex, warm.index + 1, warmTotal, true, true, openSets)
         : focusWarmLine(warm.liftIndex, warm.index, warmTotal, leading, false, openSets);
+      // 위에 이 운동의 본세트 띠(워밍업은 띠에 없다 — 자세히의 워밍업 목록에)
+      if (lift && first >= 0) view.line = el('div', { class: 'focus-set-block' }, [ptSetChips(warm.liftIndex, first, warmEditable), view.line]);
       // 처음 하는 종목이면 자리 잡기 · 기계 세팅이 먼저 — 안전바 · 패드를 맞추고 워밍업을 한다
       view.more = view.more.concat(focusSetupBits(lift));
       // 워밍업 체크 — 다 센 것은 ✓, 지금 하는 것은 굵게
@@ -15536,7 +15560,7 @@
       if (first >= 0) {
         view.more.push(el('p', { class: 'focus-next', text: '다음 · ' + setNo(lift, first) + '세트 ' + loadText(lift, lift.sets[first].weightKg) +
           ' × ' + repsText(lift.sets[first].targetReps, lift.exercise) }));
-        view.more.push(focusSetChips(warm.liftIndex, warmEditable));
+        view.more.push(focusSetsEdit(warm.liftIndex, first, warmEditable));
       }
       menu.dropWarm = warmEditable ? function () { ptDropWarmups(warm.liftIndex); } : null;
       menu.skipWarm = function () { ptUnpauseQuiet(); stopSpeech(); skipWarmup(warm.liftIndex); };
@@ -15571,7 +15595,7 @@
       var readyMachines = machineRow(ref.lift, ref.liftIndex);
       if (readyMachines) view.more.push(readyMachines);
       view.more.push(el('p', { class: 'focus-next', text: nextUpLine(ref.liftIndex, ref.setIndex) }));
-      view.more.push(focusSetChips(ref.liftIndex, true));
+      view.more.push(focusSetsEdit(ref.liftIndex, ref.setIndex, true));
       menu.hurt = function () { ptHurt(ref.liftIndex, ref.setIndex); };
       menu.swap = function () { openSwapSheet(ref.liftIndex); };
       view.go = {
@@ -15835,7 +15859,20 @@
   }
 
 
-  /** 자세히 안의 세트 칸 — "1세트 ✓ 60kg × 8회". 고칠 수 있는 때 누르면 그 세트가 골라진 채로 세트 고치기. */
+  /**
+   * 자세히의 "세트 고치기" — 한 세트 더 · 덜, 남은 세트 무게 · 횟수(세트 고치기 칸을 지금 세트가 골라진 채로 연다).
+   * 세트마다의 칸은 이름 아래 세트 띠에 있다(같은 것을 자세히에 또 두지 않는다). 세는 중에는 없다.
+   */
+  function focusSetsEdit(liftIndex, pick, canEdit) {
+    if (!canEdit || !state.lifts[liftIndex]) return null;
+    return el('button', {
+      type: 'button', class: 'focus-demo focus-sets-open', text: '세트 고치기 · 한 세트 더 · 덜',
+      'aria-label': '세트 고치기 — 한 세트 더 · 덜, 무게 · 개수',
+      onclick: function () { openPtSets(liftIndex, pick); },
+    });
+  }
+
+  /** 자세히 안의 세트 칸 — "1세트 ✓ 60kg × 8회"(다음 운동으로 가는 휴식에서 방금 운동의 세트). 고칠 수 있는 때 누르면 그 세트가 골라진 채로 세트 고치기. */
   function focusSetChips(liftIndex, canEdit) {
     var lift = state.lifts[liftIndex];
     if (!lift) return null;
@@ -16397,8 +16434,85 @@
     return node;
   }
 
+  /*
+   * 세트 띠 — 운동 화면(PT · 혼자 · 서킷 근력 파트)에 이 운동의 본세트 전부를 작은 칸 하나씩. "한 화면에 세트 다 보이는 건
+   * 어때? 자세히 보기보다는" — 몇 세트 중 몇 번째인지, 앞 세트를 몇으로 했는지를 자세히를 열지 않고 본다.
+   *   끝낸 세트: 흐리게, ✓와 실제로 한 숫자 · 지금 세트: 테두리 · 건너뛴 세트: 흐리게 줄 긋기 · 남은 세트: 그대로
+   * 숫자는 "50×6"(버티기 "30초" · 맨몸 "6회"). 끝낸 칸을 누르면 그 세트 고치기(o.open) — 지금 칸 · 남은 칸은 눌러도
+   * 아무 일이 없다(다른 세트로 건너뛰지 않는다). 워밍업은 띠에 없다(자세히에). 여섯 칸까지 360px 한 줄에 들어가고,
+   * 넘으면 옆으로 밀린다 — 지금 칸이 보이게 둔다(keepChipInView).
+   *   o: { lift, current(지금 세트 자리 · 없으면 -1), reps(set) → 보여 줄 횟수, open(i) 끝낸 칸을 눌렀을 때(없으면 못 누른다),
+   *        cells(직접 만든 칸들 — 서킷 근력 파트), label(띠 이름) }
+   */
+  function setChipStrip(o) {
+    var lift = o.lift;
+    var cells = o.cells;
+    if (!cells) {
+      cells = [];
+      var byNo = {};
+      lift.sets.forEach(function (one, i) { byNo[setNo(lift, i)] = i; });
+      var total = setTotal(lift);
+      for (var no = 1; no <= total; no += 1) {
+        var at = byNo[no];
+        var set = at === undefined ? null : lift.sets[at];
+        cells.push(set ? {
+          no: no, index: at, kg: set.weightKg, reps: set.done ? set.reps : o.reps(set),
+          state: set.done ? 'done' : at === o.current ? 'now' : 'next',
+        } : { no: no, index: -1, state: 'skipped' });
+      }
+    }
+    var timed = isHold(lift.exercise);
+    var nowChip = null;
+    // 다섯 칸 넘게 · "62.5×10"처럼 긴 숫자면 글자를 조금 좁힌다 — 360px 한 줄에 여섯 칸이 들어가게
+    var longest = 0;
+    cells.forEach(function (cell) {
+      if (cell.state !== 'skipped') longest = Math.max(longest, (cell.kg > 0 && !timed ? String(kgShown(lift, cell.kg)).length + 1 : 1) + String(cell.reps).length);
+    });
+    var row = el('div', {
+      class: 'set-chips' + (cells.length > 6 ? ' many' : '') + (cells.length >= 5 && longest >= 7 ? ' dense' : ''), role: 'group',
+      'aria-label': (o.label || lift.exercise.name) + ' 세트 ' + cells.length + '개',
+    }, cells.map(function (cell) {
+      if (cell.state === 'skipped') {
+        return el('span', { class: 'set-chip skipped', 'aria-label': cell.no + '세트 — 건너뜀' }, [
+          el('span', { class: 'set-chip-word', text: '건너뜀' }),
+        ]);
+      }
+      var parts = timed ? [el('b', { text: String(cell.reps) }), el('span', { class: 'set-chip-word', text: '초' })]
+        : !(cell.kg > 0) ? [el('b', { text: String(cell.reps) }), el('span', { class: 'set-chip-word', text: '회' })]
+        : [el('b', { text: String(kgShown(lift, cell.kg)) }), el('span', { class: 'set-chip-x', text: '×' }), el('b', { text: String(cell.reps) })];
+      var full = cell.no + '세트 ' + (timed ? cell.reps + '초' : loadText(lift, cell.kg) + ' × ' + cell.reps + countUnit(lift.exercise));
+      var done = cell.state === 'done';
+      var canOpen = done && typeof o.open === 'function';
+      // 끝낸 칸의 ✓는 CSS(.set-chip.done::after) — 칸 폭을 쓰지 않게 모서리에
+      var kids = parts;
+      var chip = canOpen ? el('button', {
+        type: 'button', class: 'set-chip done', 'data-set': String(cell.index),
+        'aria-label': full + ' — 했음, 눌러서 고치기',
+        onclick: function () { o.open(cell.index); },
+      }, kids) : el('span', {
+        class: 'set-chip ' + cell.state, 'data-set': String(cell.index),
+        'aria-label': full + (done ? ' — 했음' : cell.state === 'now' ? ' — 지금' : ''),
+        'aria-current': cell.state === 'now' ? 'step' : null,
+      }, kids);
+      if (cell.state === 'now') nowChip = chip;
+      return chip;
+    }));
+    if (nowChip && cells.length > 6) keepChipInView(row, nowChip);
+    return row;
+  }
+
+  /** 띠가 옆으로 밀리면(일곱 칸부터) 지금 칸이 보이게 — 화면에 붙은 뒤에 맞춘다(세로로는 움직이지 않는다) */
+  function keepChipInView(row, chip) {
+    setTimeout(function () {
+      if (!row.isConnected) return;
+      var left = chip.offsetLeft - row.offsetLeft;
+      var want = left - (row.clientWidth - chip.offsetWidth) / 2;
+      row.scrollLeft = Math.max(0, want);
+    }, 0);
+  }
+
   /**
-   * 한 줄 맨 앞 "1세트 / 3세트 · "(워밍업이면 "워밍업 1/2 · "). open이 있으면(준비 중 · 쉬는 동안 · 워밍업 사이) 누르면 세트 고치기 —
+   * 워밍업 한 줄 맨 앞 "워밍업 1/2 · "(본세트는 위 세트 띠가 보여 준다). open이 있으면(준비 중 · 워밍업 사이) 누르면 세트 고치기 —
    * 한 세트 더 · 덜, 무게 · 개수. 글자는 그대로 두고 점선 밑줄만(조용히). 세는 중에는 글자만 — 누를 수 없다는 말도 없다.
    */
   function focusSetsHead(text, label, open) {
@@ -16413,21 +16527,28 @@
     ]);
   }
 
+  /**
+   * 세트 한 줄 — 위에 이 운동의 세트 띠(setChipStrip: 끝낸 · 지금 · 건너뛴 · 남은 세트), 아래에 지금 세트의 큰 숫자
+   * "50 kg × 6 회"(준비 중 · 쉬는 동안에는 눌러서 친다). 예전의 "2세트 / 5세트 ·"는 띠가 보여 준다 — 화면 읽기용으로만 남긴다.
+   * 끝낸 칸을 누르면 그 세트 고치기(고칠 수 있는 때만 — 쉬는 중 · 준비 중 · 워밍업 사이).
+   */
   function focusSetLine(liftIndex, setIndex, editable) {
     var lift = state.lifts[liftIndex];
     var set = lift && lift.sets[setIndex];
     if (!set) return null;
     // 건너뛴 세트가 있으면 번호는 원래 자리 그대로(setNo) — "2세트 / 3세트"
     var where = setNo(lift, setIndex) + '세트 / ' + setTotal(lift) + '세트';
-    var head = focusSetsHead(where + ' · ', where, editable && !set.done ? function () { openPtSets(liftIndex, setIndex); } : null);
+    var head = el('span', { class: 'sr-only focus-what-head', text: where + ' · ' });
+    var strip = ptSetChips(liftIndex, set.done ? -1 : setIndex, editable);
     var unit = countUnit(lift.exercise);
     var unloaded = !(set.weightKg > 0) && E.isUnloaded(lift.exercise);
     if (!editable || set.done) {
-      return el('div', { class: 'focus-what' }, [head, el('span', { class: 'pt-weight-text', text: loadText(lift, set.weightKg) + ' × ' + set.targetReps.max + unit })]);
+      return el('div', { class: 'focus-set-block' }, [strip,
+        el('div', { class: 'focus-what' }, [head, el('span', { class: 'pt-weight-text', text: loadText(lift, set.weightKg) + ' × ' + set.targetReps.max + unit })])]);
     }
     var wKey = 'w:' + liftIndex + ':' + setIndex;
     var rKey = 'r:' + liftIndex + ':' + setIndex;
-    return el('div', { class: 'focus-what' }, [
+    return el('div', { class: 'focus-set-block' }, [strip, el('div', { class: 'focus-what' }, [
       head,
       unloaded ? el('span', { class: 'pt-weight-text', text: loadText(lift, set.weightKg) }) : focusNum({
         key: wKey, cls: 'pt-weight-input focus-in', value: kgShown(lift, set.weightKg),
@@ -16441,7 +16562,17 @@
         label: setNo(lift, setIndex) + '세트 목표 ' + (unit === '초' ? '초' : '횟수'),
         onCommit: function (raw) { ptCommitCount(liftIndex, setIndex, raw, rKey); },
       }),
-    ]);
+    ])]);
+  }
+
+  /** PT 세트 띠 — 끝낸 칸을 누르면 그 세트 고치기(그 세트가 골라진 채로). 고칠 수 없는 때(세는 중)는 칸만 보인다 */
+  function ptSetChips(liftIndex, current, editable) {
+    var lift = state.lifts[liftIndex];
+    return setChipStrip({
+      lift: lift, current: current,
+      reps: function (one) { return one.targetReps ? one.targetReps.max : one.reps; },
+      open: editable ? function (i) { openPtSets(liftIndex, i); } : null,
+    });
   }
 
   /** 워밍업 한 줄 — "워밍업 1/3 · 27.5kg × 5회". 준비 중(지금 워밍업) · 워밍업 사이(다음 워밍업)에는 무게를 눌러 친다. */
@@ -20513,6 +20644,20 @@
         view.next = nextLift ? '다음 · ' + nextLift.name + ' ' + circuitWeightText(nextLift, st.weights[nextPair[0]]) + ' × ' + st.reps[nextPair[0]] + '회'
           : strengthThen !== '본 운동' ? '다음 · ' + strengthThen : '다음 · 본 운동 ' + session.main.title;
         view.go = paused ? resume : { text: '세트 끝', cls: 'circuit-set-done', aria: '세트 끝 — ' + lift.name + ' ' + amount + '로 기록합니다', run: circuitStrengthSetDone };
+      }
+      // 세트 띠 — 지금 동작의 세트만(번갈아 하는 짝 동작은 그 차례에). 끝낸 세트는 적은 숫자, 남은 세트는 지금 숫자
+      if (liftEx) {
+        var stripCells = [];
+        for (var sk = 0; sk < lift.sets; sk += 1) {
+          var logged = st.log.filter(function (entry) { return entry.lift === pair[0] && entry.set === sk; })[0];
+          stripCells.push(logged
+            ? { no: sk + 1, index: sk, kg: logged.weightKg, reps: logged.reps, state: 'done' }
+            : { no: sk + 1, index: sk, kg: weight, reps: reps, state: sk === pair[1] ? 'now' : 'next' });
+        }
+        view.line = el('div', { class: 'focus-set-block' }, [
+          setChipStrip({ lift: { exercise: liftEx }, cells: stripCells, label: lift.name }),
+          view.line,
+        ]);
       }
       // ‹ 이전 — 근력 파트에서 끝낸 세트가 있으면 가장 최근 것(번갈아 하는 한 바퀴 안에서)으로 돌아가 다시 한다(PT · 혼자와 같은 자리)
       var backEntry = !paused ? st.log[st.log.length - 1] : null;

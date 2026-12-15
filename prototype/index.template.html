@@ -4031,6 +4031,35 @@ button.stage-line { text-decoration: underline dotted var(--line); text-underlin
 .rest-learn-line.in-stage { margin: 2px 0 0; }
 .done-rest-learn { display: grid; gap: 4px; margin: -4px 0 12px; }
 .done-rest-learn .rest-learn-line { margin: 0; color: var(--ink); }
+/*
+ * 세트 띠 — 운동 화면(PT · 혼자 · 서킷 근력 파트) 이름 아래 이 운동의 본세트 전부. 숫자는 고정폭(mono), 한글(회 · 초 · 건너뜀)은 sans.
+ * 끝낸 칸 흐리게 + ✓(누르면 그 세트 고치기) · 지금 칸 테두리 · 건너뛴 칸 흐리게 줄 긋기 · 남은 칸 그대로.
+ * 여섯 칸까지 360px 한 줄에 나눠 들어가고(칸마다 84px까지), 일곱 칸부터는 옆으로 민다(지금 칸이 보이게 앱이 맞춘다).
+ */
+.set-chips { display: flex; gap: 4px; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 2px 1px; }
+.set-chips::-webkit-scrollbar { display: none; }
+.set-chip { position: relative; flex: 1 1 0; min-width: 0; max-width: 84px; display: inline-flex; align-items: center; justify-content: center; gap: 1px; height: 34px; margin: 0; padding: 0 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; letter-spacing: -.04em; line-height: 1; white-space: nowrap; overflow: hidden; }
+.set-chip b { font-weight: 700; }
+.set-chip-x { color: var(--muted); font-weight: 600; }
+.set-chip-word { font-family: var(--sans); font-size: 13px; font-weight: 600; letter-spacing: 0; }
+.set-chip.done { border-color: var(--line-soft); background: var(--surface-2); color: var(--muted); }
+.set-chip.done b { font-weight: 600; }
+.set-chip.done::after { content: '✓'; position: absolute; top: 1px; right: 3px; font-family: var(--sans); font-size: 10px; font-weight: 700; line-height: 1; color: var(--zone-ok, var(--accent)); }
+.set-chip.now { border: 2px solid var(--accent); background: var(--accent-soft); color: var(--ink); }
+.set-chip.skipped { border-style: dashed; color: var(--muted); opacity: .6; text-decoration: line-through; }
+.set-chips.many .set-chip { flex: 0 0 auto; min-width: 52px; max-width: none; padding: 0 6px; }
+.set-chips.dense .set-chip { padding: 0 1px; font-size: 12px; letter-spacing: -.06em; }
+button.set-chip { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button.set-chip:active { background: var(--line-soft); }
+button.set-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.focus-set-block { display: grid; gap: 6px; min-width: 0; }
+.stage-sets .set-chips { flex: 1 1 100%; }
+/* 키 작은 폰(360×640 등) — 세트 띠가 들어간 만큼 혼자 운동 화면의 그림을 조금 줄인다(아래 버튼은 늘 붙어 있다) */
+@media (max-height: 700px) {
+  .stage-pic .stage-thumb { height: 92px; }
+}
+/* 띠의 끝낸 칸을 눌러 연 세트 표의 그 줄 */
+.set-box.picked { box-shadow: 0 0 0 2px var(--accent); }
 </style>
 
 <div class="wrap">

@@ -1,6 +1,6 @@
 // PT에서도 무게를 바꾼다 — 쉬는 동안 다음 세트 무게를 − / + 로(그 기구에서 만들 수 있는 무게로), 숫자를 누르면 직접.
 //   바꾸면 다음 세트가 그 무게로 적히고, 자세히의 세트 칸에도 그 무게가 보이고, 코치가 바뀐 무게를 말한다. 세는 중에는 보기만.
-import { begin, check, choosePt, onboard, runUntil, skipPrep, ptDetail, ptGo, ptMenu } from './lib.mjs';
+import { begin, check, choosePt, onboard, runUntil, skipPrep, ptGo, ptMenu, setChips } from './lib.mjs';
 
 const reps = async (page) => {
   const text = await page.locator('#focus-num').textContent().catch(() => '');
@@ -99,11 +99,9 @@ export default async function ({ page, url, shot }) {
   await page.clock.runFor(2000);
   await shot('1-rest-weight');
 
-  // 자세히의 세트 칸에도 그 무게(PT는 집중 화면 하나 — 따로 보는 목록 화면이 없다)
-  await ptDetail(page);
-  const shown = await page.evaluate((w) => [...document.querySelectorAll('#focus .focus-detail .focus-set-chip')]
-    .some((chip) => chip.textContent.includes(w + 'kg')), want);
-  check(shown, '세트 칸에 바꾼 무게가 안 보입니다');
+  // 이름 아래 세트 띠에도 그 무게(PT는 집중 화면 하나 — 따로 보는 목록 화면이 없다)
+  const shown = ((await setChips(page)) || { texts: [] }).texts.some((chip) => chip.startsWith(want + '×'));
+  check(shown, '세트 띠에 바꾼 무게가 안 보입니다: ' + JSON.stringify(await setChips(page)));
 
   // 다음 세트를 그 무게로 하고 적는다 — 코치도 그 무게를 말한다
   const from = await page.evaluate(() => window.__said.length);

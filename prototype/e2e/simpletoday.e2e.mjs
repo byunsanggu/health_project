@@ -2,7 +2,7 @@
 //   "자세히 보기 ›"(고른 쪽을 기억) · 아래에 붙은 "운동 시작". 운동 시작(바로 시작) → 몸 풀기 건너뛰기 → 1세트까지 세 번.
 //   "약 50분 · 혼자 · 바꾸기 ›"(오늘 조정)에서 바꾼 것은 목록에 바로 반영된다. 지난번에 아프다고 했으면 오늘 화면에서 바로 묻는다.
 //   끝난 날은 카드 한 장(다음 운동 · 마무리 스트레칭 · 글자 링크), 이번 주를 다 채운 날은 쉬는 날 글.
-import { adjustToday, check, onboard, todayDetail } from './lib.mjs';
+import { adjustToday, check, onboard, tab, todayDetail } from './lib.mjs';
 
 const DAY = 24 * 3600 * 1000;
 const logSet = (page) => page.locator('.now-done').or(page.getByRole('button', { name: /^1세트 완료/ })).first();
@@ -66,17 +66,24 @@ export default async function ({ page, url, shot }) {
   await closeDialogs(page);
   await shot('1-simple');
 
-  // 2) 자세히 보기 — 세트 · ⋯ · 순서 바꾸기 · 편집 · 유산소 · 다른 날로 바꾸기. 고른 쪽을 기억한다
+  // 2) 자세히 보기 — 세트 · ⋯ · 순서 바꾸기 · 편집 · 유산소 · 다른 날로 바꾸기. 앱을 켠 동안 탭을 오가도 고른 쪽 그대로,
+  //    다시 켜면 간단히 보기부터("초반 시작하고 자세히 보기보다는 간단히 보기가 먼저여야 사람이 쉬울 듯")
   await todayDetail(page);
   check(await page.locator('.plan-row .row-menu').count() === names.length, '자세히에 줄마다 ⋯이 없습니다');
   check(await page.locator('.plan-row .plan-sets').count() === names.length, '자세히에 세트 · 무게 줄이 없습니다');
   for (const sel of ['.list-order', '.list-edit', '.extras-toggle', '.day-switch']) check(await page.locator(sel).count() === 1, '자세히에 없습니다: ' + sel);
   await shot('2-detail');
+  await tab(page, '기록');
+  await tab(page, '오늘');
+  check(await page.locator('.today-more').getAttribute('aria-expanded') === 'true', '탭을 오갔더니 자세히가 접혔습니다');
   await page.reload();
   await page.waitForSelector('.today-more');
-  check(await page.locator('.today-more').getAttribute('aria-expanded') === 'true', '다시 켜니 자세히가 접혔습니다');
-  await page.locator('.today-more').click();
-  check(await page.locator('.row-menu').count() === 0, '간단히로 안 돌아갑니다');
+  check(await page.locator('.today-more').getAttribute('aria-expanded') === 'false', '다시 켰는데 자세히로 열립니다');
+  check(await page.locator('.row-menu').count() === 0, '다시 켰는데 자세히가 보입니다');
+  check(!('todayDetail' in ((await page.evaluate(() => JSON.parse(localStorage.getItem('volume-coach.proto.state') || '{}').settings)) || {})), '자세히 · 간단히를 아직 저장합니다');
+  await shot('2b-reload-simple');
+  // 자세히를 열어 둔 채 다음 날이 되어도 간단히 보기부터
+  await todayDetail(page);
 
   // 3) 시작 전 — 제목 아래 시간 · 코치 줄(오늘 조정)에서 보통 · 어깨 4를 골라 둔다(고른 몸 상태는 다음 날의 기본)
   await page.locator('button.today-plan').click();
@@ -103,8 +110,10 @@ export default async function ({ page, url, shot }) {
   check(await page.locator('.streak-card, .preview-card').count() === 0, '끝난 화면에 카드가 여럿입니다');
   await shot('3-done');
 
-  // 5) 다음 날 — 지난번 통증을 오늘 화면에서 바로 묻는다. 몸 상태는 지난번(보통) 그대로
+  // 5) 다음 날 — 오늘 화면은 간단히 보기부터. 지난번 통증을 오늘 화면에서 바로 묻는다. 몸 상태는 지난번(보통) 그대로
   await nextDay(page);
+  check(await page.locator('.today-more').getAttribute('aria-expanded') === 'false', '다음 날인데 자세히로 열립니다');
+  await shot('4a-next-day-simple');
   check((await page.locator('.pain-ask').textContent()).includes('어깨'), '지난번 통증을 묻지 않습니다');
   check((await page.locator('.today-adjust').textContent()).includes('몸 보통'), '지난번 몸 상태(보통)가 기본이 아닙니다');
   await shot('4-pain-ask');

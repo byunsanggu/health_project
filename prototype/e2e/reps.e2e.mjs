@@ -63,6 +63,8 @@ export default async function ({ page, url, shot }) {
   }, secondId);
   await page.reload();
   await page.waitForSelector('.tabbar [role="tab"]');
+  // 다시 켜면 오늘 화면은 간단히 보기부터 — 자세히 안의 것을 보려면 연다
+  await todayDetail(page);
   const tip = page.locator('.rep-suggest');
   check(await tip.count() === 1, '처방보다 늘 많이 했는데 묻지 않습니다');
   check((await tip.textContent()).includes(second) && (await tip.textContent()).includes('12~20회'), '제안: ' + await tip.textContent());
@@ -72,6 +74,8 @@ export default async function ({ page, url, shot }) {
   const before = await rowReps(page, second);
   await page.reload();
   await page.waitForSelector('.tabbar [role="tab"]');
+  // 다시 켜면 오늘 화면은 간단히 보기부터 — 자세히 안의 것을 보려면 연다
+  await todayDetail(page);
   check(await rowReps(page, second) === before, '답하지 않았는데 처방이 바뀌었습니다');
 
   // 그대로 두기 — 다시 묻지 않는다
@@ -79,6 +83,8 @@ export default async function ({ page, url, shot }) {
   check(await page.locator('.rep-suggest').count() === 0, '그대로 두기 뒤에도 묻습니다');
   await page.reload();
   await page.waitForSelector('.tabbar [role="tab"]');
+  // 다시 켜면 오늘 화면은 간단히 보기부터 — 자세히 안의 것을 보려면 연다
+  await todayDetail(page);
   check(await page.locator('.rep-suggest').count() === 0, '다시 켜니 또 묻습니다');
   check(await rowReps(page, second) === before, '그대로 두기인데 처방이 바뀌었습니다');
 }

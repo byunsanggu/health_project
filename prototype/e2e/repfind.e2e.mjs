@@ -53,6 +53,8 @@ export default async function ({ page, url, shot }) {
   });
   await page.reload();
   await page.waitForSelector('.tabbar [role="tab"]');
+  // 다시 켜면 오늘 화면은 간단히 보기부터 — 자세히 안의 것을 보려면 연다
+  await todayDetail(page);
   const tip = page.locator('.rep-suggest-style');
   check(await tip.count() === 1, '여러 종목을 늘 많이 했는데 스타일을 묻지 않습니다');
   check(await page.locator('.rep-suggest').count() === 1, '종목마다 따로 또 묻습니다');
