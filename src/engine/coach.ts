@@ -340,6 +340,8 @@ export interface BeforeSetInput {
    * 해 놓고 세트 앞에서 끝까지 가자고 하면 둘 다 안 믿는다.
    */
   restrained?: boolean;
+  /** 들은 말 기록 — 있으면 각오 · 중간 한마디를 순번 대신 아직 안 들은 말에서 고른다(freshPick) */
+  fresh?: FreshLines | null;
 }
 
 /** 끝까지 밀지 않는 날의 각오 — 기운은 그대로, "끝까지 · 마지막인 것처럼"은 뺀다. */
@@ -399,6 +401,122 @@ export const RESOLVE: ByStyle<readonly string[]> = {
 /** 돌려 쓰기. 같은 자리에서 같은 말이 연달아 나오지 않게 순번으로 고른다. */
 function pick<T>(lines: readonly T[], at: number): T {
   return lines[Math.abs(Math.round(at)) % lines.length] as T;
+}
+
+/* ── 돌려 쓰기 — 들은 말을 기억한다 ───────────────── */
+
+/**
+ * 들은 말 기록 — 표 이름("push:tough") → 그 표에서 들은 줄 번호(오래된 것부터).
+ *
+ * 순번(at)으로만 고르면 운동마다 같은 자리에서 같은 말이 나온다 — 1세트는 늘 첫 줄, 2세트는 늘 둘째 줄.
+ * 몇 번 하면 다음 말이 뭔지 외우게 되고, 그때부터 코치 말이 지루해진다. 그래서 들은 말을 기억해 두고
+ * 한 바퀴를 다 듣기 전에는 같은 말을 다시 하지 않는다. 순서는 날 · 운동마다 바뀐다(씨앗).
+ *
+ * 이 폰에만 둔다(서버 · 백업에 안 싣는다) — 운동 기록이 아니라 코치가 한 말의 순번이다.
+ */
+export type HeardLog = Record<string, number[]>;
+
+/** 새 말 고르기 재료 — 들은 말 기록(고르면 여기에 적는다)과 날 · 운동마다 바뀌는 씨앗. */
+export interface FreshLines {
+  heard: HeardLog;
+  seed: number;
+}
+
+/** 기록에 남기는 표 수 — 넘으면 오래 안 쓴 표부터 버린다(세트 중 자세 한마디는 종목마다 표가 따로다). */
+export const HEARD_MAX_TABLES = 160;
+/** 표 하나에 남기는 번호 수 — 가장 긴 표(쉬는 동안 한마디)보다 넉넉히. */
+const HEARD_MAX_LINES = 64;
+
+function textHash(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
+function mix32(value: number): number {
+  let h = value >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+/** 씨앗 — 같은 날 같은 운동이면 같은 값, 날이나 운동(시작한 시각)이 바뀌면 다른 값. */
+export function freshSeed(date: string | null | undefined, session?: string | number | null): number {
+  return textHash(`${date ?? ''}|${session ?? ''}`);
+}
+
+/**
+ * 한 바퀴를 다 들으면 막 들은 몇 줄(표의 3분의 1)은 다음 바퀴에서 빠진다 — 바퀴가 바뀌는 자리에서
+ * 방금 들은 말이 바로 또 나오지 않게. 그 몇 줄은 그 바퀴가 끝난 뒤에 다시 나온다.
+ */
+function carryOver(n: number): number {
+  return n < 2 ? 0 : Math.min(n - 1, Math.max(1, Math.floor(n / 3)));
+}
+
+/**
+ * 표에서 새 말 하나 — 이번 바퀴에 아직 안 들은 줄 가운데서(가장 오래전에 들은 무리) 고르고, 그 무리 안에서는
+ * 씨앗으로 가른다. 같은 씨앗 · 같은 기록이면 늘 같은 줄이 나온다(테스트 · 화면 꺼짐 소리 파일이 미리 맞춰 볼 수 있다).
+ * 고른 줄은 기록에 적는다 — fresh.heard를 바꾼다.
+ *
+ * fresh가 없으면 예전처럼 순번(at)으로 고른다(소리 조각 목록 · 미리 보기). avoid는 피할 줄 — 다 피할 줄이면 무시한다.
+ */
+export function freshPick<T>(
+  key: string,
+  lines: readonly T[],
+  fresh: FreshLines | null | undefined,
+  at = 0,
+  avoid?: (line: T) => boolean,
+): T {
+  const n = lines.length;
+  if (!fresh || !fresh.heard || n < 2) return pick(lines, at);
+  const log: number[] = [];
+  const raw = fresh.heard[key];
+  for (const index of Array.isArray(raw) ? raw : []) {
+    // 표가 줄었으면 없는 번호는 버린다. 같은 번호는 마지막 것만
+    if (!Number.isInteger(index) || index < 0 || index >= n) continue;
+    const seen = log.indexOf(index);
+    if (seen >= 0) log.splice(seen, 1);
+    log.push(index);
+  }
+  // 한 바퀴를 다 들었다 — 막 들은 몇 줄만 남기고 새 바퀴
+  if (log.length >= n) log.splice(0, log.length - carryOver(n));
+  const recent = new Set(log);
+  let pool = Array.from({ length: n }, (_, index) => index).filter((index) => !recent.has(index));
+  if (avoid) {
+    const kept = pool.filter((index) => !avoid(lines[index] as T));
+    if (kept.length > 0) pool = kept;
+  }
+  const base = mix32(fresh.seed ^ textHash(key)) ^ mix32(Math.imul(log.length + 1, 0x9e3779b1) + (log[log.length - 1] ?? 0xffff));
+  let chosen = pool[0]!;
+  let best = Infinity;
+  for (const index of pool) {
+    const score = mix32(base + Math.imul(index + 1, 0x85ebca6b));
+    if (score < best) {
+      best = score;
+      chosen = index;
+    }
+  }
+  log.push(chosen);
+  // 막 쓴 표를 맨 뒤로 — 표가 많아지면 오래 안 쓴 표부터 버린다
+  delete fresh.heard[key];
+  fresh.heard[key] = log;
+  const keys = Object.keys(fresh.heard);
+  for (let i = 0; i < keys.length - HEARD_MAX_TABLES; i += 1) delete fresh.heard[keys[i]!];
+  return lines[chosen] as T;
+}
+
+/** 저장해 둔 들은 말 기록을 다듬는다 — 모양이 틀리면 버리고, 너무 크면 줄인다. */
+export function cleanHeardLog(raw: unknown): HeardLog {
+  const out: HeardLog = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const entries = Object.entries(raw as Record<string, unknown>)
+    .filter(([key, value]) => key.length > 0 && key.length <= 120 && Array.isArray(value));
+  for (const [key, value] of entries.slice(-HEARD_MAX_TABLES)) {
+    out[key] = (value as unknown[])
+      .filter((index): index is number => typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < 1000)
+      .slice(-HEARD_MAX_LINES);
+  }
+  return out;
 }
 
 function load(weightKg: number, pounds?: boolean): string {
@@ -500,7 +618,10 @@ export function beforeSetLines(input: BeforeSetInput): string[] {
 
   const resolvePool = held ? HOLD_RESOLVE[style] : calmDown ? CONTROLLED_RESOLVE[style] : RESOLVE[style];
   const middlePool = held ? HOLD_MIDDLE[style] : calmDown ? CONTROLLED_MIDDLE[style] : MIDDLE[style];
-  const resolve = (at: number): string => pick(resolvePool, at);
+  // 들은 말 기록의 표 이름 — 버티기 · 무리 안 하는 날 · 여느 날의 표가 따로다
+  const kind = held ? 'hold' : calmDown ? 'calm' : 'push';
+  const resolve = (at: number, avoid?: (line: string) => boolean): string =>
+    freshPick(`resolve:${kind}:${style}`, resolvePool, input.fresh, at, avoid);
   /*
    * 반말 코치는 짧은 말로만 짚는다 — 실수의 "무릎을 발끝 방향으로 밀어 주세요"나 시연의 "…내립니다"를
    * 반말 머리 뒤에 붙이면 말투가 한 문장 안에서 바뀐다. 짧은 말("무릎은 바깥으로")이 있으면 그것, 없으면 생략.
@@ -525,7 +646,7 @@ export function beforeSetLines(input: BeforeSetInput): string[] {
       const lastWords: ByStyle<string> = { tough: '마지막이야!', energetic: '마지막 세트예요!', gentle: '', fun: '마지막 세트! 끝나면 물 마실 수 있어요.' };
       lines.push(isLast
         ? `${lastWords[style]} ${style === 'fun' ? '' : resolve(turn + 1)}`.trim()
-        : pick(middlePool, turn));
+        : freshPick(`middle:${kind}:${style}`, middlePool, input.fresh, turn));
     }
     tail();
     return lines;
@@ -564,9 +685,10 @@ export function beforeSetLines(input: BeforeSetInput): string[] {
     }
     // 바로 앞 줄이 "오늘"로 시작하면 "오늘"로 시작하지 않는 각오를 고른다.
     const pool = resolvePool;
-    let words = pick(pool, turn);
     const before = lines[lines.length - 1] ?? '';
-    for (let step = 1; /^오늘/.test(before) && /^오늘/.test(words) && step < pool.length; step += 1) words = pick(pool, turn + step);
+    const clash = (words: string) => /^오늘/.test(before) && /^오늘/.test(words);
+    let words = input.fresh ? resolve(turn, clash) : pick(pool, turn);
+    for (let step = 1; !input.fresh && clash(words) && step < pool.length; step += 1) words = pick(pool, turn + step);
     lines.push(words);
   } else if (style === 'energetic') {
     if (last) lines.push(`지난번엔 ${then}, ${last.reps}${unit}!`);
@@ -602,99 +724,222 @@ export function beforeSetLines(input: BeforeSetInput): string[] {
  * 숫자 사이에 끼워 넣는 말이라 **짧아야 한다.** 한 회가 3초쯤인데
  * 이 말이 길면 다음 숫자를 덮는다.
  */
-const PUSH: ByStyle<readonly string[]> = {
-  tough: ['더 할 수 있어!', '밀어, 끝까지!', '여기서 간다!', '포기 안 해!', '올라잇! 두 개!'],
-  energetic: ['좋아요, 두 개 더!', '거의 다 왔어요!', '할 수 있어요!', '밀어요, 끝까지요!'],
-  gentle: ['두 개만 더입니다.', '거의 다 오셨습니다.', '좋습니다, 두 개요.', '천천히, 두 개요.'],
-  fun: ['두 개! 진짜로요!', '거의 다 왔어요!', '두 개만! 치킨 두 조각!'],
+export const PUSH: ByStyle<readonly string[]> = {
+  tough: [
+    '더 할 수 있어!', '밀어, 끝까지!', '여기서 간다!', '포기 안 해!', '올라잇! 두 개!',
+    '두 개 남았어!', '지금이 진짜야!', '버텨, 두 개!', '숨 뱉고 밀어!', '두 개만 더!', '거의 다 왔다!', '흔들리지 마!', '집중해, 두 개!',
+  ],
+  energetic: [
+    '좋아요, 두 개 더!', '거의 다 왔어요!', '할 수 있어요!', '밀어요, 끝까지요!',
+    '두 개 남았어요!', '조금만 더 힘내요!', '지금 너무 좋아요!', '버텨요, 두 개!', '숨 뱉으면서 밀어요!', '마무리 멋지게요!',
+    '자세 그대로, 두 개!', '포기하지 마요!', '힘내요, 거의 끝!',
+  ],
+  // 상냥한 코치는 원래 끝까지 밀지 않는다 — 무리 안 하는 날에도 이 말을 그대로 쓴다(PUSH_CONTROLLED)
+  gentle: [
+    '두 개만 더입니다.', '거의 다 오셨습니다.', '좋습니다, 두 개요.', '천천히, 두 개요.',
+    '두 개 남았습니다.', '잘하고 계십니다.', '호흡 지키시고요.', '자세 좋습니다.', '조금만 더 힘내세요.', '이 리듬 그대로요.',
+    '침착하게, 두 개요.', '마무리 바르게요.', '흔들리지 않게요.',
+  ],
+  // 유머 코치도 끝까지 밀자는 말은 하지 않는다 — 무리 안 하는 날에도 그대로
+  fun: [
+    '두 개! 진짜로요!', '거의 다 왔어요!', '두 개만! 치킨 두 조각!',
+    '두 개면 퇴근이에요!', '근육이 박수 쳐요!', '두 개만, 약속해요!', '표정은 웃으면서요!', '거의 다, 진짜예요!',
+    '이 세트, 거의 이겼어요!', '마지막 두 입이에요!', '숨 쉬면서 두 개!', '여기서 멈추면 아까워요!',
+  ],
 };
 
 /** 끝까지 밀지 않는 날(restrained)의 재촉 — "끝까지 · 포기 안 해"를 뺀다. */
-const PUSH_CONTROLLED: ByStyle<readonly string[]> = {
-  tough: ['자세 유지!', '깔끔하게, 두 개!', '그대로 가!', '호흡 지켜!'],
-  energetic: ['자세 유지해요!', '깔끔하게, 두 개!', '그대로 가요!', '호흡 지켜요!'],
+export const PUSH_CONTROLLED: ByStyle<readonly string[]> = {
+  tough: ['자세 유지!', '깔끔하게, 두 개!', '그대로 가!', '호흡 지켜!', '두 개, 정확하게!', '천천히, 두 개!', '같은 속도로!', '모양 그대로!', '숨 뱉고, 두 개!'],
+  energetic: ['자세 유지해요!', '깔끔하게, 두 개!', '그대로 가요!', '호흡 지켜요!', '두 개, 정확하게요!', '천천히, 두 개요!', '같은 속도로요!', '예쁘게, 두 개!', '모양 그대로요!'],
   gentle: PUSH.gentle,
   fun: PUSH.fun,
 };
 
-export function pushLine(style: CoachStyle, at = 0, restrained = false): string {
-  return pick(restrained ? PUSH_CONTROLLED[style] : PUSH[style], at);
+export function pushLine(style: CoachStyle, at = 0, restrained = false, fresh?: FreshLines | null): string {
+  const table = restrained ? PUSH_CONTROLLED[style] : PUSH[style];
+  // 상냥 · 유머 코치는 두 표가 같다 — 들은 말 기록도 하나로
+  return freshPick(`${table === PUSH[style] ? 'push' : 'pushCalm'}:${style}`, table, fresh, at);
 }
 
 /**
  * 마지막 하나 전에 외치는 말. 숫자 바로 뒤에 붙는다 — "아홉, 하나 더! 마지막!!"
  * 현장에서 제일 많이 하는 말이 이거다.
+ *
+ * 앞 문장("하나 더!")은 코치마다 하나로 둔다. 숫자와 붙어 한 조각("아홉, 하나 더!")이 되는데, 앞 문장이
+ * 여럿이면 숫자마다 그만큼 조각이 는다. 바뀌는 건 뒤 문장이다. 상냥한 코치는 한 문장으로 말한다(쉼표로 잇는다) —
+ * 숫자마다 조각이 따로라 줄 수를 적게 둔다. 무리 안 하는 날에도 나오는 말이라 끝까지 밀자는 말은 넣지 않는다.
  */
-export function lastCallLine(style: CoachStyle): string {
-  const lines: ByStyle<string> = { tough: '하나 더! 마지막!!', energetic: '하나 더! 마지막!', gentle: '하나만 더, 마지막입니다', fun: '마지막 하나! 웃으면서!' };
-  return lines[style];
+export const LAST_CALL: ByStyle<readonly string[]> = {
+  tough: ['하나 더! 마지막!!', '하나 더! 집중!', '하나 더! 자세 지켜!', '하나 더! 버텨!', '하나 더! 숨 뱉고!', '하나 더! 깔끔하게!'],
+  energetic: ['하나 더! 마지막!', '하나 더! 좋아요!', '하나 더! 집중해요!', '하나 더! 자세 그대로!', '하나 더! 거의 끝!', '하나 더! 멋지게요!'],
+  gentle: ['하나만 더, 마지막입니다', '하나만 더, 천천히요', '마지막 하나입니다', '마지막 하나, 바르게요', '마지막 하나, 좋습니다', '하나만 더, 자세 그대로요'],
+  fun: ['마지막 하나! 웃으면서!', '마지막 하나! 꿀맛!', '마지막 하나! 박수!', '마지막 하나! 짱!', '마지막 하나! 최고!', '마지막 하나! 대박!'],
+};
+
+export function lastCallLine(style: CoachStyle, at = 0, fresh?: FreshLines | null): string {
+  return freshPick(`last:${style}`, LAST_CALL[style], fresh, at);
 }
+
+/**
+ * 세트 중 자세 한마디를 고르는 동작 갈래 — 동작 패턴(MovementPattern)에, 한 패턴 안에서도 자세 말이 다른
+ * 묶음(기계 스쿼트 · 엉덩이 들기 · 종아리 · 배 말기 · 버티는 몸통 · 비틀기)을 더했다.
+ */
+export type CueFamily = MovementPattern | 'legPress' | 'bridge' | 'calf' | 'crunch' | 'antiExtension' | 'rotation';
+
+type CueSet = { push: readonly string[]; polite: readonly string[]; tough: readonly string[] };
 
 /**
  * 세트 중간의 자세 한마디 — 동작별로 짧게.
  *
  * 트레이너는 세트 중에 설명하지 않는다. 대신 무너지기 시작하는 지점에서
  * 두세 마디로 바로잡는다. 숫자 사이에 끼므로 숫자 하나 길이를 넘기지 않는다.
+ *
+ * 한 갈래의 말은 그 갈래의 **모든** 종목에 맞아야 한다 — PT는 이 말을 그 종목의 짧은 말(흔한 실수)과
+ * 섞어서 돌려 쓴다. "바는 몸에 붙여요"는 케이블 · 등 펴기 운동에 안 맞아 갈래 말에서 뺐다(바벨 종목은
+ * 자기 짧은 말에 있다). 직접 만든 운동은 고른 동작 패턴의 말을 쓴다.
+ * push — 활기 · 유머(해요), polite — 젠틀, tough — 빡센(반말).
  */
-const FORM_CUES: Partial<Record<MovementPattern, { push: readonly string[]; polite: readonly string[]; tough: readonly string[] }>> = {
+export const FORM_CUES: Readonly<Record<CueFamily, CueSet>> = {
   squat: {
-    push: ['엉덩이 뒤로요!', '무릎은 발끝 방향!', '가슴 세워요!'],
-    polite: ['엉덩이를 뒤로 보내 주세요.', '무릎은 발끝 방향으로요.', '가슴 세우시고요.'],
-    tough: ['엉덩이 뒤로!', '무릎은 발끝 방향!', '가슴 세워!'],
+    push: ['엉덩이 뒤로요!', '무릎은 발끝 방향!', '가슴 세워요!', '배에 힘 줘요!', '뒤꿈치로 밀어요!', '발바닥 전체로요!', '천천히 앉아요!', '시선은 정면!'],
+    polite: ['엉덩이를 뒤로 보내 주세요.', '무릎은 발끝 방향으로요.', '가슴 세우시고요.', '배에 힘 주시고요.', '뒤꿈치로 밀어 주세요.', '발바닥 전체로 서세요.', '천천히 앉으세요.', '시선은 정면으로요.'],
+    tough: ['엉덩이 뒤로!', '무릎은 발끝 방향!', '가슴 세워!', '배에 힘 줘!', '뒤꿈치로 밀어!', '발바닥 전체로!', '천천히 앉아!', '시선은 정면!'],
+  },
+  // 레그프레스 · 핵 스쿼트처럼 등을 대고 미는 기계 — "가슴 세워 · 엉덩이 뒤로"가 안 맞는다
+  legPress: {
+    push: ['뒤꿈치로 밀어요!', '무릎은 발끝 방향!', '천천히 내려요!', '무릎 잠그지 마요!', '등은 패드에 붙여요!', '발바닥 전체로요!', '같은 깊이로요!'],
+    polite: ['뒤꿈치로 밀어 주세요.', '무릎은 발끝 방향으로요.', '천천히 내려 주세요.', '무릎은 살짝 굽힌 채로요.', '등은 패드에 붙이시고요.', '발바닥 전체로 미세요.', '같은 깊이로 가시죠.'],
+    tough: ['뒤꿈치로 밀어!', '무릎은 발끝 방향!', '천천히 내려!', '무릎 잠그지 마!', '등은 패드에!', '발바닥 전체로!', '같은 깊이로!'],
   },
   lunge: {
-    push: ['상체 세워요!', '앞발 뒤꿈치로 밀어요!'],
-    polite: ['상체 세우시고요.', '앞발 뒤꿈치로 밀어 주세요.'],
-    tough: ['상체 세워!', '앞발 뒤꿈치로 밀어!'],
+    push: ['상체 세워요!', '앞발 뒤꿈치로 밀어요!', '무릎은 발끝 방향!', '천천히 내려요!', '골반은 정면!', '중심은 앞발에요!', '배에 힘 줘요!'],
+    polite: ['상체 세우시고요.', '앞발 뒤꿈치로 밀어 주세요.', '무릎은 발끝 방향으로요.', '천천히 내려 주세요.', '골반은 정면으로요.', '중심은 앞발에 두세요.', '배에 힘 주시고요.'],
+    tough: ['상체 세워!', '앞발 뒤꿈치로 밀어!', '무릎은 발끝 방향!', '천천히 내려!', '골반은 정면!', '중심은 앞발!', '배에 힘 줘!'],
   },
   hinge: {
-    push: ['등 펴요!', '엉덩이로 밀어요!', '바는 몸에 붙여요!'],
-    polite: ['등 펴시고요.', '엉덩이로 밀어 주세요.', '바는 몸 가까이요.'],
-    tough: ['등 펴!', '엉덩이로 밀어!', '바 몸에 붙여!'],
+    push: ['등 펴요!', '엉덩이로 밀어요!', '배에 힘 줘요!', '목은 길게요!', '천천히 내려요!', '끝에서 엉덩이 조여요!', '가슴 펴요!'],
+    polite: ['등 펴시고요.', '엉덩이로 밀어 주세요.', '배에 힘 주시고요.', '목은 길게 두세요.', '천천히 내려 주세요.', '엉덩이 꽉 조여 주세요.', '가슴 펴시고요.'],
+    tough: ['등 펴!', '엉덩이로 밀어!', '배에 힘 줘!', '목은 길게!', '천천히 내려!', '끝에서 엉덩이 조여!', '가슴 펴!'],
+  },
+  // 힙 쓰러스트 · 글루트 브릿지 — 엉덩이를 들어 올리는 동작
+  bridge: {
+    push: ['엉덩이로 밀어요!', '끝에서 꽉 조여요!', '갈비뼈 내려요!', '턱 당겨요!', '뒤꿈치로 밀어요!', '천천히 내려요!', '무릎은 발끝 방향!'],
+    polite: ['엉덩이로 밀어 주세요.', '끝에서 꽉 조여 주세요.', '갈비뼈는 내리시고요.', '턱은 당기시고요.', '뒤꿈치로 밀어 주세요.', '천천히 내려 주세요.', '무릎은 발끝 방향으로요.'],
+    tough: ['엉덩이로 밀어!', '끝에서 꽉 조여!', '갈비뼈 내려!', '턱 당겨!', '뒤꿈치로 밀어!', '천천히 내려!', '무릎은 발끝 방향!'],
   },
   horizontalPush: {
-    push: ['가슴 열어요!', '어깨 내려요!', '천천히 내려요!'],
-    polite: ['가슴 여시고요.', '어깨는 내리시고요.', '천천히 내려 주세요.'],
-    tough: ['가슴 열어!', '어깨 내려!', '천천히 내려!'],
+    push: ['가슴 열어요!', '어깨 내려요!', '천천히 내려요!', '팔꿈치 살짝 모아요!', '배에 힘 줘요!', '가슴으로 밀어요!', '숨 뱉으며 밀어요!'],
+    polite: ['가슴 여시고요.', '어깨는 내리시고요.', '천천히 내려 주세요.', '팔꿈치는 모아 주세요.', '배에 힘 주시고요.', '가슴으로 밀어 주세요.', '숨 내쉬면서 미세요.'],
+    tough: ['가슴 열어!', '어깨 내려!', '천천히 내려!', '팔꿈치 살짝 모아!', '배에 힘 줘!', '가슴으로 밀어!', '숨 뱉으며 밀어!'],
   },
   verticalPush: {
-    push: ['배에 힘 줘요!', '허리 꺾지 마요!'],
-    polite: ['배에 힘 주시고요.', '허리 꺾이지 않게요.'],
-    tough: ['배에 힘 줘!', '허리 꺾지 마!'],
+    push: ['배에 힘 줘요!', '허리 꺾지 마요!', '팔꿈치는 손목 아래!', '천천히 내려요!', '갈비뼈 내려요!', '숨 뱉으며 밀어요!', '몸통 흔들지 마요!'],
+    polite: ['배에 힘 주시고요.', '허리 꺾이지 않게요.', '팔꿈치는 손목 아래로요.', '천천히 내려 주세요.', '갈비뼈는 내리시고요.', '숨 내쉬면서 미세요.', '몸통은 고정하시고요.'],
+    tough: ['배에 힘 줘!', '허리 꺾지 마!', '팔꿈치는 손목 아래!', '천천히 내려!', '갈비뼈 내려!', '숨 뱉으며 밀어!', '몸통 흔들지 마!'],
   },
   verticalPull: {
-    push: ['팔꿈치로 당겨요!', '가슴 쪽으로!', '어깨 내려요!'],
-    polite: ['팔꿈치로 당겨 주세요.', '가슴 쪽으로요.', '어깨는 내리시고요.'],
-    tough: ['팔꿈치로 당겨!', '가슴 쪽으로!', '어깨 내려!'],
+    push: ['팔꿈치로 당겨요!', '가슴 쪽으로!', '어깨 내려요!', '천천히 펴요!', '반동 없이!', '가슴 펴요!', '등으로 당겨요!'],
+    polite: ['팔꿈치로 당겨 주세요.', '가슴 쪽으로요.', '어깨는 내리시고요.', '천천히 펴 주세요.', '반동 없이요.', '가슴 펴시고요.', '등으로 당겨 주세요.'],
+    tough: ['팔꿈치로 당겨!', '가슴 쪽으로!', '어깨 내려!', '천천히 펴!', '반동 없이!', '가슴 펴!', '등으로 당겨!'],
   },
   horizontalPull: {
-    push: ['팔꿈치 뒤로!', '날개뼈 모아요!', '반동 없이!'],
-    polite: ['팔꿈치를 뒤로요.', '날개뼈 모으시고요.', '반동 없이요.'],
-    tough: ['팔꿈치 뒤로!', '날개뼈 모아!', '반동 없이!'],
+    push: ['팔꿈치 뒤로!', '날개뼈 모아요!', '반동 없이!', '등 펴요!', '어깨 내려요!', '천천히 펴요!', '끝에서 꽉!'],
+    polite: ['팔꿈치를 뒤로요.', '날개뼈 모으시고요.', '반동 없이요.', '등 펴시고요.', '어깨는 내리시고요.', '천천히 펴 주세요.', '끝에서 한 번 꽉 주세요.'],
+    tough: ['팔꿈치 뒤로!', '날개뼈 모아!', '반동 없이!', '등 펴!', '어깨 내려!', '천천히 펴!', '끝에서 꽉!'],
   },
   isolation: {
-    push: ['반동 없이!', '끝에서 꽉!', '천천히 내려요!'],
-    polite: ['반동 없이요.', '끝에서 한 번 꽉 주세요.', '천천히 내려 주세요.'],
-    tough: ['반동 없이!', '끝에서 꽉 쥐어!', '천천히 내려!'],
+    push: ['반동 없이!', '끝에서 꽉!', '천천히 내려요!', '힘 준 곳 느껴요!', '같은 속도로요!', '숨 참지 마요!', '몸통은 고정!'],
+    polite: ['반동 없이요.', '끝에서 한 번 꽉 주세요.', '천천히 내려 주세요.', '힘 주는 곳을 느껴 보세요.', '같은 속도로요.', '숨은 참지 마세요.', '몸통은 고정하시고요.'],
+    tough: ['반동 없이!', '끝에서 꽉 쥐어!', '천천히 내려!', '힘 준 데 느껴!', '같은 속도로!', '숨 참지 마!', '몸통 고정!'],
+  },
+  // 카프레이즈 — 끝까지 올라가고 끝까지 내려온다
+  calf: {
+    push: ['끝까지 올라가요!', '위에서 꽉!', '아래까지 내려요!', '천천히 내려요!', '반동 없이!', '엄지발가락으로 밀어요!', '무릎은 그대로!'],
+    polite: ['끝까지 올라가 주세요.', '위에서 꽉 멈추세요.', '아래까지 내려 주세요.', '천천히 내려 주세요.', '반동 없이요.', '엄지발가락으로 미세요.', '무릎은 그대로 두세요.'],
+    tough: ['끝까지 올라가!', '위에서 꽉!', '아래까지 내려!', '천천히 내려!', '반동 없이!', '엄지발가락으로 밀어!', '무릎은 그대로!'],
   },
   core: {
-    push: ['숨 쉬어요!', '허리 띄우지 마요!'],
-    polite: ['숨은 쉬면서요.', '허리가 뜨지 않게요.'],
-    tough: ['숨 쉬어!', '허리 띄우지 마!'],
+    push: ['숨 쉬어요!', '허리 띄우지 마요!', '배에 힘 줘요!', '천천히요!', '목은 편하게요!', '반동 없이!', '골반 고정!'],
+    polite: ['숨은 쉬면서요.', '허리가 뜨지 않게요.', '배에 힘 주시고요.', '천천히요.', '목은 편하게 두세요.', '반동 없이요.', '골반은 고정하시고요.'],
+    tough: ['숨 쉬어!', '허리 띄우지 마!', '배에 힘 줘!', '천천히!', '목은 편하게!', '반동 없이!', '골반 고정!'],
+  },
+  // 크런치 · 레그레이즈 — 배를 마는 동작
+  crunch: {
+    push: ['배로 말아요!', '반동 없이!', '천천히 내려요!', '숨 뱉으며 말아요!', '목은 편하게요!', '끝에서 꽉!', '배에 힘 유지!'],
+    polite: ['배로 말아 주세요.', '반동 없이요.', '천천히 내려 주세요.', '내쉬면서 말아 주세요.', '목은 편하게 두세요.', '끝에서 꽉 주세요.', '배에 힘 유지하세요.'],
+    tough: ['배로 말아!', '반동 없이!', '천천히 내려!', '숨 뱉으며 말아!', '목은 편하게!', '끝에서 꽉!', '배에 힘 유지!'],
+  },
+  // 플랭크 · 롤아웃 · 데드버그 — 허리가 꺾이지 않게 버티는 몸통
+  antiExtension: {
+    push: ['배에 힘 줘요!', '허리 꺾지 마요!', '갈비뼈 내려요!', '골반 고정!', '숨 참지 마요!', '목은 편하게요!', '몸통 흔들지 마요!'],
+    polite: ['배에 힘 주시고요.', '허리 꺾이지 않게요.', '갈비뼈는 내리시고요.', '골반은 고정하시고요.', '숨은 참지 마세요.', '목은 편하게 두세요.', '몸통이 흔들리지 않게요.'],
+    tough: ['배에 힘 줘!', '허리 꺾지 마!', '갈비뼈 내려!', '골반 고정!', '숨 참지 마!', '목은 편하게!', '몸통 흔들지 마!'],
+  },
+  // 몸통 비틀기
+  rotation: {
+    push: ['배로 돌려요!', '골반은 정면!', '천천히요!', '반동 없이!', '숨 뱉으며 돌려요!', '팔 말고 몸통으로!', '끝에서 멈춰요!'],
+    polite: ['배로 돌려 주세요.', '골반은 정면으로요.', '천천히요.', '반동 없이요.', '내쉬면서 돌려 주세요.', '팔 말고 몸통으로요.', '끝에서 잠깐 멈추세요.'],
+    tough: ['배로 돌려!', '골반은 정면!', '천천히!', '반동 없이!', '숨 뱉으며 돌려!', '팔 말고 몸통으로!', '끝에서 멈춰!'],
+  },
+  // 들고 걷기(파머스 워크)
+  carry: {
+    push: ['어깨 펴요!', '배에 힘 줘요!', '똑바로 서요!', '손잡이 꽉 쥐어요!', '보폭은 짧게!', '시선은 정면!', '어깨 수평으로요!'],
+    polite: ['어깨 펴시고요.', '배에 힘 주시고요.', '똑바로 서 주세요.', '손잡이 꽉 쥐세요.', '보폭은 짧게요.', '시선은 정면으로요.', '어깨는 수평으로요.'],
+    tough: ['어깨 펴!', '배에 힘 줘!', '똑바로 서!', '손잡이 꽉 쥐어!', '보폭 짧게!', '시선은 정면!', '어깨 수평!'],
   },
 };
 
+export const CUE_FAMILIES = Object.keys(FORM_CUES) as readonly CueFamily[];
+
+/**
+ * 카탈로그 종목 중 동작 패턴과 다른 갈래로 짚는 것. null — 갈래 말을 섞지 않는다(자기 짧은 말만):
+ * 뛰는 동작 · 스윙("천천히 내려요"가 안 맞는다), 엎드려 버티는 등 운동.
+ */
+const FAMILY_BY_ID: Readonly<Record<string, CueFamily | null>> = {
+  'leg-press': 'legPress', 'hack-squat': 'legPress', 'v-squat': 'legPress', 'pendulum-squat': 'legPress',
+  'hip-thrust': 'bridge', 'machine-hip-thrust': 'bridge', 'dumbbell-hip-thrust': 'bridge', 'smith-hip-thrust': 'bridge', 'glute-bridge': 'bridge',
+  'reverse-crunch': 'crunch', 'hanging-leg-raise': 'crunch', 'cable-crunch': 'crunch', 'decline-sit-up': 'crunch',
+  'machine-crunch': 'crunch', 'captains-chair-knee-raise': 'crunch', crunch: 'crunch',
+  plank: 'antiExtension', 'ab-wheel-rollout': 'antiExtension', 'dead-bug': 'antiExtension', 'bird-dog': 'antiExtension',
+  'mountain-climber': 'antiExtension', 'bear-crawl': 'antiExtension',
+  'torso-rotation': 'rotation',
+  'jumping-jack': null, 'step-back-burpee': null, 'squat-jump': null, 'kettlebell-swing': null, superman: null, 'glute-ham-raise': null,
+};
+
+/** 이 종목의 세트 중 자세 갈래. 직접 만든 운동은 고른 동작 패턴 그대로. */
+export function cueFamily(exercise: Pick<Exercise, 'id' | 'pattern'>): CueFamily | null {
+  if (Object.prototype.hasOwnProperty.call(FAMILY_BY_ID, exercise.id)) return FAMILY_BY_ID[exercise.id] ?? null;
+  if (/calf-raise$/.test(exercise.id)) return 'calf';
+  return exercise.pattern;
+}
+
+/**
+ * 세트 중 자세 한마디. pattern은 동작 패턴이나 갈래(cueFamily) — null이면 그 종목의 짧은 말만.
+ *
+ * fresh(들은 말 기록)가 없으면 예전처럼: 그 종목의 짧은 말(흔한 실수)을 순번으로, 없으면 갈래 말을 순번으로.
+ * 있으면 짧은 말과 갈래 말을 한 표로 섞어 아직 안 들은 말을 고른다 — 짧은 말이 하나뿐인 종목(슈러그 "위아래로만")도
+ * 세트마다 같은 말만 듣지 않는다.
+ */
 export function formCueLine(
   style: CoachStyle,
-  pattern: MovementPattern,
+  pattern: CueFamily | null,
   at = 0,
   /** 그 종목의 흔한 실수에서 뽑은 짧은 말 — 있으면 이쪽을 먼저 쓴다 */
   shorts?: readonly string[],
+  fresh?: FreshLines | null,
 ): string | null {
-  if (shorts && shorts.length > 0) return cueEnd(style, pick(shorts, at));
-  const cues = FORM_CUES[pattern];
-  if (!cues) return null;
-  return pick(style === 'tough' ? cues.tough : style === 'gentle' ? cues.polite : cues.push, at);
+  const register = style === 'tough' ? 'tough' : style === 'gentle' ? 'polite' : 'push';
+  const own = (shorts ?? []).map((short) => cueEnd(style, short));
+  const family = pattern ? FORM_CUES[pattern]?.[register] ?? [] : [];
+  if (fresh) {
+    const pool = [...new Set([...own, ...family])];
+    if (pool.length === 0) return null;
+    const key = `form:${pattern ?? '-'}:${register}` + (own.length > 0 ? ':' + textHash(own.join('|')).toString(36) : '');
+    return freshPick(key, pool, fresh, at);
+  }
+  if (own.length > 0) return pick(own, at);
+  return family.length > 0 ? pick(family, at) : null;
 }
 
 const ASK_FEEL: ByStyle<readonly string[]> = {
@@ -736,6 +981,8 @@ export interface AfterSetInput {
   name?: string | null;
   /** 버티는 종목(플랭크) — "같은 무게로 · 가벼웠다"가 아니라 버티기 말로 */
   seconds?: boolean;
+  /** 들은 말 기록 — 있으면 대꾸 · 같은 무게 · 종목 끝 말을 아직 안 들은 말에서 고른다 */
+  fresh?: FreshLines | null;
 }
 
 /** "민수님, " — 이름이 없으면 빈 문자열. 사람이 적은 이름이라 화면에만 보인다. */
@@ -785,19 +1032,49 @@ const NEXT_SAME: ByStyle<readonly string[]> = {
  * 종목 끝 — "다음 종목"은 여기서 말하지 않는다. 바로 뒤에 PT가 "다음 종목은, ○○"을 말하고(이동 안내),
  * 그날 마지막 종목이면 다음이 없다. 여기서 "다음 가시죠"라고 하면 마지막 종목 뒤에도 그 말이 나왔다.
  */
-const LIFT_DONE: ByStyle<readonly string[]> = {
-  tough: ['끝까지 해냈다. 이 종목은 끝!', '한 종목 끝. 숨 골라.', '이 종목은 이겼다.'],
-  energetic: ['이 종목 끝! 완전 잘했어요!', '하나 끝냈어요! 잘했어요!', '깔끔하게 끝냈어요! 최고예요!'],
-  gentle: ['이 종목은 마무리입니다. 수고하셨습니다.', '잘하셨습니다. 이 종목은 여기까지입니다.', '깔끔하게 끝내셨습니다.'],
-  fun: ['이 종목 클리어!', '끝났어요! 이 종목이랑은 오늘 작별 인사해요.', '한 종목 끝! 박수, 짝짝짝!'],
+export const LIFT_DONE: ByStyle<readonly string[]> = {
+  tough: [
+    '끝까지 해냈다. 이 종목은 끝!', '한 종목 끝. 숨 골라.', '이 종목은 이겼다.',
+    '깔끔했다. 이 종목은 마무리.', '좋아, 이 종목 끝냈다.', '하나 해치웠다. 물 한 모금 해.', '이 종목은 여기까지. 잘했어.', '오늘 이 종목, 제대로 했다.',
+  ],
+  energetic: [
+    '이 종목 끝! 완전 잘했어요!', '하나 끝냈어요! 잘했어요!', '깔끔하게 끝냈어요! 최고예요!',
+    '한 종목 해치웠어요! 좋아요!', '이 종목 완벽했어요!', '와, 이 종목 끝! 대단해요!', '이 종목 마무리! 숨 골라요!', '좋아요! 이 종목은 여기까지!',
+  ],
+  gentle: [
+    '이 종목은 마무리입니다. 수고하셨습니다.', '잘하셨습니다. 이 종목은 여기까지입니다.', '깔끔하게 끝내셨습니다.',
+    '이 종목은 끝났습니다. 자세가 좋았습니다.', '한 종목 마치셨습니다. 숨 고르세요.', '이 종목은 잘 마무리하셨습니다.',
+    '수고하셨습니다. 이 종목은 마칩니다.', '좋았습니다. 물 한 모금 드세요.',
+  ],
+  fun: [
+    '이 종목 클리어!', '끝났어요! 이 종목이랑은 오늘 작별 인사해요.', '한 종목 끝! 박수, 짝짝짝!',
+    '이 종목 퇴근! 수고했어요.', '한 종목 정복! 깃발 꽂았어요.', '끝! 이 종목은 이제 추억이에요.', '이 종목 끝! 근육이 고맙대요.',
+    '한 판 이겼어요! 승리 포즈 한 번!',
+  ],
 };
 
 /** 마지막 세트가 목표에 못 미쳤을 때의 종목 끝 — "깔끔하게 · 최고"는 하지 않는다. */
-const LIFT_DONE_HARD: ByStyle<readonly string[]> = {
-  tough: ['이 종목은 끝. 오늘 무게, 다음에 넘는다.', '여기까지 버텼다. 이 종목은 끝.'],
-  energetic: ['이 종목 끝! 끝까지 버텼어요!', '여기까지! 버틴 것만으로도 잘했어요!'],
-  gentle: ['이 종목은 여기까지입니다. 수고하셨습니다.', '오늘은 여기까지로 충분합니다. 이 종목은 마무리입니다.'],
-  fun: ['이 종목 끝! 다음엔 이 무게, 가볍게 들 거예요.', '여기까지! 버틴 게 어디예요.'],
+export const LIFT_DONE_HARD: ByStyle<readonly string[]> = {
+  tough: [
+    '이 종목은 끝. 오늘 무게, 다음에 넘는다.', '여기까지 버텼다. 이 종목은 끝.',
+    '힘들었지? 그래도 끝냈다.', '오늘은 여기까지. 다음엔 넘는다.', '무거운 날도 있다. 이 종목은 끝.', '버틴 것도 실력이야. 이 종목 끝.',
+    '끝까지 붙잡았다. 이 종목은 끝.', '이 무게, 곧 가벼워진다.',
+  ],
+  energetic: [
+    '이 종목 끝! 끝까지 버텼어요!', '여기까지! 버틴 것만으로도 잘했어요!',
+    '힘들었죠? 그래도 끝냈어요!', '무거운 날도 있어요! 잘 버텼어요!', '오늘 이 무게, 곧 넘을 거예요!', '여기까지 온 게 대단해요!',
+    '이 종목 끝! 다음엔 더 가벼울 거예요!', '포기 안 한 게 멋져요!',
+  ],
+  gentle: [
+    '이 종목은 여기까지입니다. 수고하셨습니다.', '오늘은 여기까지로 충분합니다. 이 종목은 마무리입니다.',
+    '힘드셨죠. 끝까지 하신 게 중요합니다.', '무거운 날도 있습니다. 잘 마치셨습니다.', '이 무게는 곧 익숙해지실 겁니다.',
+    '충분히 잘하셨습니다. 이 종목은 마칩니다.', '오늘 버티신 만큼 다음이 수월해집니다.', '애쓰셨습니다. 숨 천천히 고르세요.',
+  ],
+  fun: [
+    '이 종목 끝! 다음엔 이 무게, 가볍게 들 거예요.', '여기까지! 버틴 게 어디예요.',
+    '오늘은 무게가 좀 세게 나왔네요. 그래도 끝!', '힘들었죠? 근육이 지금 일기 쓰는 중이에요.', '오늘은 무승부예요. 다음엔 이겨요.',
+    '이 무게, 다음엔 우리가 이길 차례예요.', '끝! 힘든 만큼 근육이 기억할 거예요.', '버틴 거 다 봤어요. 멋있었어요.',
+  ],
 };
 
 const HURT: ByStyle<readonly string[]> = {
@@ -847,7 +1124,7 @@ export function afterSetLines(input: AfterSetInput): string[] {
   else {
     // 체감 대답에 대꾸한다 — 매번은 아니고, 대답이 "딱 좋았어요"가 아닐 때만.
     const acks = input.seconds ? undefined : FEEL_ACK[style][input.feel];
-    if (acks) lines.push(pick(acks, at));
+    if (acks) lines.push(freshPick(`ack:${input.feel}:${style}`, acks, input.fresh, at));
   }
 
   if (input.stopReason) {
@@ -859,7 +1136,8 @@ export function afterSetLines(input: AfterSetInput): string[] {
   }
   if (input.lastOfLift) {
     // 목표에 못 미친 마지막 세트 뒤에 "깔끔하게 끝냈어요"는 맞지 않는다
-    lines.push(pick(input.feel === 'heavy' ? LIFT_DONE_HARD[style] : LIFT_DONE[style], at));
+    const hard = input.feel === 'heavy';
+    lines.push(freshPick(`${hard ? 'doneHard' : 'done'}:${style}`, hard ? LIFT_DONE_HARD[style] : LIFT_DONE[style], input.fresh, at));
     return lines;
   }
   if (input.seconds) {
@@ -870,7 +1148,7 @@ export function afterSetLines(input: AfterSetInput): string[] {
   const delta = Math.round((input.deltaKg ?? 0) * 10) / 10;
   if (delta > 0) lines.push(pick(NEXT_UP[style], at)(next));
   else if (delta < 0) lines.push(pick(NEXT_DOWN[style], at)(next));
-  else lines.push(pick(NEXT_SAME[style], at));
+  else lines.push(freshPick(`same:${style}`, NEXT_SAME[style], input.fresh, at));
   return lines;
 }
 
@@ -894,6 +1172,27 @@ export const REST_TIPS: ByStyle<readonly string[]> = {
     '단백질 챙겨. 운동만 하고 안 먹으면 반쪽이야.',
     '남이랑 비교하지 마. 어제의 너랑만 싸우는 거야.',
     '올라잇. 여기까지 온 거면 반은 이긴 거야.',
+    // 조언 — 박자 · 근육 느끼기 · 자세 · 물 · 숨
+    '내릴 때는 천천히. 그때도 근육이 일한다.',
+    '쓰는 근육을 생각하면서 들어. 느낌이 달라진다.',
+    '어깨 내리고 가슴 펴. 쉬는 자세도 자세야.',
+    '목마르기 전에 마셔. 한 모금씩.',
+    '숨 참지 마. 힘 줄 때 뱉어.',
+    '빨리 드는 것보다 정확하게 드는 게 먼저야.',
+    '발바닥 전체로 바닥 눌러. 그게 기본이야.',
+    '숨 고를 때는 길게 내쉬는 데 집중해.',
+    '다음 세트 첫 개를 머릿속으로 그려 봐.',
+    '물병은 손 닿는 데 둬.',
+    '손에 힘 꽉 주면 몸통도 같이 단단해진다.',
+    '거울 말고 느낌을 봐. 어디가 당기는지.',
+    '자세가 무너지면 그 개수는 안 센다.',
+    '턱 살짝 당겨. 목은 길게.',
+    // 꾸준함 · 각오
+    '한 번 빠지면 두 번 빠지기 쉽다. 오늘 나온 게 크다.',
+    '기록은 거짓말 안 한다. 적은 만큼 보인다.',
+    '하루로는 안 바뀐다. 매주 쌓는 거야.',
+    '컨디션이 어떻든, 나온 게 이긴 거야.',
+    '천천히 늘려도 돼. 멈추지만 않으면 된다.',
   ],
   energetic: [
     '물 한 모금 마셔요! 다음 세트도 신나게!',
@@ -906,6 +1205,26 @@ export const REST_TIPS: ByStyle<readonly string[]> = {
     '근육은 쉬는 동안 자라요! 오늘 밤 꿀잠 자요!',
     '단백질 꼭 챙겨 먹어요! 근육 밥이에요!',
     '조금씩이라도 매주 늘고 있어요! 진짜예요!',
+    '내릴 때 천천히 해 봐요! 그때도 근육이 일해요!',
+    '쓰는 근육을 떠올리면서 해요! 느낌이 확 달라요!',
+    '어깨 내리고 가슴 쫙 펴요! 자세가 반이에요!',
+    '목마르기 전에 한 모금씩 마셔요!',
+    '힘 줄 때 숨 내쉬어요! 참지 말고요!',
+    '빠르게보다 정확하게! 그게 제일 빨라요!',
+    '발바닥 전체로 바닥을 꾹 눌러요!',
+    '숨 고를 땐 길게 내쉬는 데 집중해요!',
+    '다음 세트를 머릿속으로 한 번 그려 봐요!',
+    '물병은 가까이 둬요! 쉴 때마다 한 모금!',
+    '손잡이를 꽉 쥐면 몸통도 단단해져요!',
+    '거울보다 느낌! 어디가 당기는지 느껴 봐요!',
+    '쉬는 동안 앉아도 괜찮아요! 다리도 쉬어야죠!',
+    '턱 살짝 당기고, 목은 길게요!',
+    '지난주보다 조금만 더! 그게 성장이에요!',
+    '오늘 기록, 나중에 보면 뿌듯할 거예요!',
+    '꾸준함이 제일 센 무기예요! 지금 쓰고 있어요!',
+    '컨디션 어떻든, 나온 사람이 이긴 거예요!',
+    '한 주 한 주 쌓이는 게 보일 거예요!',
+    '지금 이 시간이 몸을 바꾸는 시간이에요!',
   ],
   gentle: [
     '물 한 모금 드세요. 숨은 천천히 고르시고요.',
@@ -918,6 +1237,26 @@ export const REST_TIPS: ByStyle<readonly string[]> = {
     '근육은 쉬는 동안 자랍니다. 오늘 밤 잠도 운동만큼 중요합니다.',
     '운동 끝나고 단백질 챙겨 드시면, 회복이 빨라집니다.',
     '무게보다 꾸준함입니다. 오늘도 잘 나오셨습니다.',
+    '내릴 때는 천천히 하셔도 좋습니다. 그때도 근육이 일합니다.',
+    '쓰는 근육을 떠올리면서 해 보세요. 느낌이 달라집니다.',
+    '어깨를 내리고 가슴을 펴 보세요. 쉬는 자세도 중요합니다.',
+    '목이 마르기 전에, 한 모금씩 드세요.',
+    '힘을 줄 때 숨을 내쉬시면 됩니다. 참지 않으셔도 됩니다.',
+    '빠르게보다 정확하게 하시는 게 먼저입니다.',
+    '발바닥 전체로 바닥을 누른다고 생각해 보세요.',
+    '숨을 고를 때는 길게 내쉬는 데 집중해 보세요.',
+    '다음 세트 첫 동작을 머릿속으로 그려 보세요.',
+    '물병은 가까이 두시면 편합니다.',
+    '손잡이를 꽉 쥐시면, 몸통도 함께 단단해집니다.',
+    '거울보다 느낌을 보세요. 어디에 힘이 들어가는지요.',
+    '쉬는 동안 앉아 계셔도 괜찮습니다.',
+    '턱은 살짝 당기시고, 목은 길게 두세요.',
+    '지난주보다 조금만 나아도 충분합니다.',
+    '기록이 쌓이면, 늘어난 게 눈에 보입니다.',
+    '천천히 가셔도 괜찮습니다. 멈추지 않는 게 중요합니다.',
+    '컨디션이 어떻든, 오늘 나오신 것이 가장 큰 일입니다.',
+    '한 주씩 쌓이면, 몸이 먼저 알아챕니다.',
+    '오늘 하실 만큼만 하시면 됩니다. 잘하고 계십니다.',
   ],
   fun: [
     '물 한 모금! 물은 공짜예요, 마음껏 드세요.',
@@ -930,27 +1269,57 @@ export const REST_TIPS: ByStyle<readonly string[]> = {
     '숨은 코로 마시고, 입으로 후— 길게요.',
     '어제의 나보다 조금만 더. 그게 오늘의 승리예요.',
     '힘들죠? 원래 힘들어요. 그래서 다들 안 하는 거예요.',
+    '내릴 때 천천히요. 근육한테는 그게 꿀팁이에요.',
+    '쓰는 근육을 떠올려 보세요. 근육도 관심 받으면 더 잘해요.',
+    '어깨 펴고 가슴 쫙! 쉬는 모습도 화보처럼요.',
+    '목마르기 전에 한 모금! 물은 칼로리 걱정이 없어요.',
+    '힘 줄 때 숨 내쉬어요. 숨 참으면 얼굴만 운동해요.',
+    '빨리 하는 건 누구나 해요. 천천히가 고수예요.',
+    '발바닥 전체로 바닥 꾹! 바닥이랑 악수한다고 생각해요.',
+    '숨 고를 땐 길게 후, 풍선 부는 것처럼요.',
+    '다음 세트 첫 개를 상상해 보세요. 상상 속에선 이미 성공이에요.',
+    '물병은 가까이! 멀리 두면 핑계가 생겨요.',
+    '손잡이 꽉 쥐면 몸통도 단단해져요. 악수는 세게!',
+    '거울보다 느낌이에요. 근육이 보내는 문자 읽어 보세요.',
+    '쉬는 동안 앉아도 돼요. 의자도 그러라고 있는 거예요.',
+    '턱 살짝 당기고, 목은 길게! 기린처럼요.',
+    '지난주의 나랑 경쟁 중이에요. 지금 이기고 있어요.',
+    '오늘 기록, 나중에 보면 자랑하고 싶어질 거예요.',
+    '꾸준함이 제일 센 기술이에요. 지금 쓰는 중이에요.',
+    '컨디션 별로인 날 나온 게 진짜 멋진 거예요.',
+    '한 주씩 쌓이면, 어느 날 계단이 쉬워져요.',
+    '쉬는 것도 실력이에요. 잘 쉬는 사람이 잘 들어요.',
   ],
 };
 
 /**
  * 쉬는 중간의 한마디. 세트마다 돌려 쓴다 — 같은 말을 여섯 번 들으면
- * 잔소리가 된다.
+ * 잔소리가 된다. fresh가 있으면 순번 대신 아직 안 들은 말에서 고른다.
  */
-export function restTipLine(style: CoachStyle, setIndex: number): string {
-  return pick(REST_TIPS[style], setIndex);
+export function restTipLine(style: CoachStyle, setIndex: number, fresh?: FreshLines | null): string {
+  return freshPick(`tip:${style}`, REST_TIPS[style], fresh, setIndex);
 }
 
-/** 휴식이 10초 남았을 때. 다음 세트 숫자는 세트 전에 말하므로 여기서는 부르기만 한다. */
-const READY_SOON: ByStyle<readonly string[]> = {
-  tough: ['10초! 자리로 가.', '10초 남았다. 그립 잡아.', '10초! 다음 세트 준비.'],
-  energetic: ['10초 남았어요! 자리로 가요!', '이제 10초! 준비해요!', '10초 뒤에 시작해요!'],
-  gentle: ['10초 남았습니다. 자리로 가 보시죠.', '이제 10초입니다. 천천히 준비하세요.', '10초 뒤에 시작하겠습니다.'],
-  fun: ['10초! 다시 운동이랑 데이트할 시간이에요.', '10초 남았어요. 마음의 준비, 되셨죠?', '10초 뒤 시작! 도망은 안 돼요.'],
+/**
+ * 휴식이 10초 남았을 때. 다음 세트 숫자는 세트 전에 말하므로 여기서는 부르기만 한다.
+ * 기구 이야기는 하지 않는다 — 플랭크 · 맨몸 종목 뒤에도 나온다.
+ */
+export const READY_SOON: ByStyle<readonly string[]> = {
+  tough: ['10초! 자리로 가.', '10초 남았다. 그립 잡아.', '10초! 다음 세트 준비.', '곧 간다. 자리 잡아.', '숨 다 골랐지? 준비해.', '물 내려놓고, 준비.', '곧 시작이야. 집중.', '쉬는 거 끝났다. 자리로.'],
+  energetic: ['10초 남았어요! 자리로 가요!', '이제 10초! 준비해요!', '10초 뒤에 시작해요!', '곧 시작해요! 자리 잡아요!', '숨 다 골랐죠? 준비해요!', '다음 세트, 곧 가요!', '물 내려놓고, 준비해요!', '어깨 한 번 털고, 준비해요!'],
+  gentle: [
+    '10초 남았습니다. 자리로 가 보시죠.', '이제 10초입니다. 천천히 준비하세요.', '10초 뒤에 시작하겠습니다.',
+    '곧 시작하겠습니다. 자리 잡으시죠.', '숨 고르셨으면, 준비해 주세요.', '다음 세트 곧 갑니다. 천천히 오세요.', '이제 준비하시면 됩니다.', '자세 잡을 준비 해 주세요.',
+  ],
+  fun: [
+    '10초! 다시 운동이랑 데이트할 시간이에요.', '10초 남았어요. 마음의 준비, 되셨죠?', '10초 뒤 시작! 도망은 안 돼요.',
+    '쉬는 시간 끝나 가요. 아쉽죠?', '곧 시작! 핑계는 다 떨어졌죠?', '휴식 끝나 가요. 근육이 출근 준비 중이에요.',
+    '물 내려놓으세요. 다시 주인공 할 시간이에요.', '곧 시작이에요. 표정 관리 시작!',
+  ],
 };
 
-export function readySoonLine(style: CoachStyle, at = 0): string {
-  return pick(READY_SOON[style], at);
+export function readySoonLine(style: CoachStyle, at = 0, fresh?: FreshLines | null): string {
+  return freshPick(`ready:${style}`, READY_SOON[style], fresh, at);
 }
 
 /** 휴식이 이 정도는 돼야 중간 한마디를 넣는다. 짧은 휴식에 말까지 넣으면 쉬지를 못한다. */
@@ -976,6 +1345,8 @@ export interface WrapUpInput {
   name?: string | null;
   /** 제일 앞에 고른 목표 — 오늘 한 운동이 그 목표에 무슨 뜻인지 한 줄 */
   goal?: 'hypertrophy' | 'strength' | 'fatLoss' | 'conditioning' | 'general' | null;
+  /** 들은 말 기록 — 있으면 마지막 인사를 아직 안 들은 말에서 고른다 */
+  fresh?: FreshLines | null;
 }
 
 type Goal = 'hypertrophy' | 'strength' | 'fatLoss' | 'conditioning' | 'general';
@@ -1011,11 +1382,31 @@ const GOAL_LINE: ByStyle<Record<Goal, string>> = {
   },
 };
 
-const WRAP_CLOSE: ByStyle<readonly string[]> = {
-  tough: ['이게 쌓이면 몸이 바뀐다. 수고했어!', '오늘 한 만큼 반드시 돌아온다. 수고했어!', '오늘도 이겼다. 단백질 꼭 챙겨!'],
-  energetic: ['오늘 진짜 최고였어요! 수고했어요!', '오늘도 해냈어요! 물 많이 마셔요!', '너무 잘했어요! 단백질 꼭 챙겨요!'],
-  gentle: ['정말 잘하셨습니다. 푹 쉬세요.', '오늘도 수고 많으셨습니다. 물 많이 드세요.', '잘하셨습니다. 단백질 챙겨 드세요.'],
-  fun: ['오늘 운동 끝! 이제 소파가 기다리고 있어요.', '수고했어요! 오늘 계단 오를 때 다리가 인사할 거예요.', '끝! 단백질 챙기시고요, 치킨은 반 마리만요.'],
+/**
+ * 마지막 인사. 바로 앞의 목표 한 줄(GOAL_LINE)과 같은 말("잠 · 푹 · 주무세요 · 단백질")이 겹치지 않게 —
+ * 새 인사에는 그 말을 넣지 않는다.
+ */
+export const WRAP_CLOSE: ByStyle<readonly string[]> = {
+  tough: [
+    '이게 쌓이면 몸이 바뀐다. 수고했어!', '오늘 한 만큼 반드시 돌아온다. 수고했어!', '오늘도 이겼다. 단백질 꼭 챙겨!',
+    '오늘 할 일 끝. 잘했어!', '약속 지켰다. 다음에 또 보자!', '오늘 흘린 땀, 헛되지 않는다. 수고했어!',
+    '꾸준한 사람이 이긴다. 오늘도 그랬다.', '물 많이 마시고, 다음에 보자!',
+  ],
+  energetic: [
+    '오늘 진짜 최고였어요! 수고했어요!', '오늘도 해냈어요! 물 많이 마셔요!', '너무 잘했어요! 단백질 꼭 챙겨요!',
+    '오늘 운동 완료! 다음에 또 만나요!', '약속 지켰어요! 진짜 멋져요!', '오늘 흘린 땀, 다 돌아올 거예요!',
+    '한 걸음 또 갔어요! 수고했어요!', '오늘 에너지 최고였어요! 잘 쉬어요!',
+  ],
+  gentle: [
+    '정말 잘하셨습니다. 푹 쉬세요.', '오늘도 수고 많으셨습니다. 물 많이 드세요.', '잘하셨습니다. 단백질 챙겨 드세요.',
+    '오늘 운동 마쳤습니다. 다음에 뵙겠습니다.', '약속을 지키셨습니다. 수고하셨습니다.', '꾸준함이 가장 큰 힘입니다. 수고하셨습니다.',
+    '오늘 하신 만큼 몸이 기억합니다. 편히 쉬세요.', '한 걸음 더 오셨습니다. 고생 많으셨습니다.',
+  ],
+  fun: [
+    '오늘 운동 끝! 이제 소파가 기다리고 있어요.', '수고했어요! 오늘 계단 오를 때 다리가 인사할 거예요.', '끝! 단백질 챙기시고요, 치킨은 반 마리만요.',
+    '운동 끝! 오늘의 나한테 칭찬 스티커 하나요.', '퇴근 도장 쾅! 수고했어요.', '오늘도 해냈어요. 거울 보고 윙크 한 번 해요.',
+    '끝! 이제 물 마시기가 오늘 마지막 운동이에요.', '수고했어요! 내일의 내가 고마워할 거예요.',
+  ],
 };
 
 const FIRST_EVER: ByStyle<[string, string]> = {
@@ -1062,7 +1453,7 @@ export function wrapUpLines(input: WrapUpInput): string[] {
   if (week) lines.push(week);
   const goalLine = input.goal ? GOAL_LINE[style][input.goal] : undefined;
   if (goalLine && !input.firstEver) lines.push(goalLine);
-  lines.push(call(input.name) + pick(WRAP_CLOSE[style], at));
+  lines.push(call(input.name) + freshPick(`wrap:${style}`, WRAP_CLOSE[style], input.fresh, at));
   return lines;
 }
 

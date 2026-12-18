@@ -9,7 +9,8 @@
  * 말의 모양(갈래 · 돌려 쓰는 순번)을 다 밟는다.
  */
 import {
-  COACH_STYLES, FEELS, REST_TIPS, afterSetLines, askFeelLine, beforeSetLines, formCueLine, lastCallLine, liftNameLine,
+  COACH_STYLES, CUE_FAMILIES, FEELS, LAST_CALL, LIFT_DONE, LIFT_DONE_HARD, PUSH, PUSH_CONTROLLED, READY_SOON, REST_TIPS, WRAP_CLOSE,
+  afterSetLines, askFeelLine, beforeSetLines, formCueLine, lastCallLine, liftNameLine,
   ptStartLine, pushLine, readySoonLine, restTipLine, resumeFromLine, resumeLine, sessionStartLines, setupLines, watchLine,
   wrapUpLines, type CoachStyle, type Feel,
 } from './coach.ts';
@@ -119,16 +120,18 @@ export function coachTexts(style: CoachStyle): string[] {
   // PT 화면에서 세트 수 · 목표 개수를 바꿨을 때
   for (const change of ['more', 'less', 'end'] as const) say(setsChangedLine(style, change, 4));
   say(repsChangedLine(style, 8));
-  for (const pattern of ['squat', 'lunge', 'hinge', 'horizontalPush', 'verticalPush', 'verticalPull', 'horizontalPull', 'isolation', 'core'] as const) {
-    for (const at of range(4)) say(formCueLine(style, pattern, at));
+  // 세트 중 자세 한마디 — 동작 갈래마다 전부(PT는 종목의 짧은 말과 섞어 돌려 쓴다)
+  for (const family of CUE_FAMILIES) {
+    for (const at of range(12)) say(formCueLine(style, family, at));
   }
 
   // 세트 중 — 두 개 전 · 마지막 하나 · 세는 말
-  for (const at of range(10)) { say(pushLine(style, at)); say(pushLine(style, at, true)); }
-  say(lastCallLine(style));
+  for (const at of range(Math.max(PUSH[style].length, PUSH_CONTROLLED[style].length))) { say(pushLine(style, at)); say(pushLine(style, at, true)); }
+  // 마지막 하나 전 — 숫자와 붙어 한 조각("아홉, 하나 더!")이 되므로 줄마다 숫자를 다 밟는다
+  for (const at of range(LAST_CALL[style].length)) say(lastCallLine(style, at));
   for (let max = 1; max <= 30; max += 1) {
     for (const min of [1, Math.max(1, max - 4), max]) {
-      say(buildCues({ repRange: { min, max }, lastCall: lastCallLine(style) }).map((cue) => cue.say));
+      for (const at of range(LAST_CALL[style].length)) say(buildCues({ repRange: { min, max }, lastCall: lastCallLine(style, at) }).map((cue) => cue.say));
       say(buildCues({ repRange: { min, max } }).map((cue) => cue.say));
     }
   }
@@ -155,8 +158,8 @@ export function coachTexts(style: CoachStyle): string[] {
     for (const lastOfLift of [false, true]) say(afterSetLines({ style, feel: 'right', lastOfLift, at, setsDone: 2, seconds: true }));
   }
 
-  // 세트 후
-  for (const at of range(8)) {
+  // 세트 후 — 종목 끝 말이 제일 길다(LIFT_DONE · LIFT_DONE_HARD)
+  for (const at of range(Math.max(8, LIFT_DONE[style].length, LIFT_DONE_HARD[style].length))) {
     say(askFeelLine(style, at));
     for (const feel of FEELS.map((item) => item.id) as Feel[]) {
       for (const deltaKg of [2.5, -5, 0]) {
@@ -170,10 +173,10 @@ export function coachTexts(style: CoachStyle): string[] {
 
   // 쉬는 동안
   for (const at of range(REST_TIPS[style].length + 2)) say(restTipLine(style, at));
-  for (const at of range(6)) say(readySoonLine(style, at));
+  for (const at of range(READY_SOON[style].length)) say(readySoonLine(style, at));
 
-  // 시작 · 끝
-  for (const at of range(6)) {
+  // 시작 · 끝 — 마지막 인사(WRAP_CLOSE)를 다 밟는다
+  for (const at of range(Math.max(6, WRAP_CLOSE[style].length))) {
     for (const goal of ['hypertrophy', 'strength', 'fatLoss', 'conditioning', 'general', null] as const) {
       say(wrapUpLines({ style, setsDone: 16, liftsDone: 5, grew: at % 2 ? 2 : 0, weekDone: at % 3 === 0 ? 3 : 1, weekTarget: 3, goal, at, name: at % 2 ? '민수' : null }));
     }

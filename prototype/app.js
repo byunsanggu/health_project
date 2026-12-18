@@ -426,6 +426,8 @@
         machineKnown: state.machineKnown,
         machinePound: state.machinePound,
         coach: state.coach,
+        // 코치가 한 말의 순번(들은 말 기록) — 같은 말을 같은 순서로 듣지 않게. 이 폰에만(SHARED_SETTINGS · 백업에 안 싣는다)
+        coachHeard: state.coachHeard,
         machineSettings: state.machineSettings,
         gymLinkHidden: state.gymLinkHidden,
         // 직접 등록한 헬스장 원본(동네 글 · 합치기 물음) — 내 헬스장 목록이지 건강 정보가 아니다. 다시 켜도 남아야 한다
@@ -959,6 +961,7 @@
       state.coach = settings.coach && settings.coach.mode
         ? { mode: settings.coach.mode === 'pt' ? 'pt' : 'solo', style: E.coachStyleOf(settings.coach.style), voice: settings.coach.voice === 'f' ? 'f' : null }
         : { mode: 'solo', style: 'gentle', voice: null };
+      state.coachHeard = E.cleanHeardLog(settings.coachHeard);
       state.machineSettings = settings.machineSettings || {};
       state.gymLinkHidden = Boolean(settings.gymLinkHidden);
       if (Array.isArray(settings.myDirectory)) {
@@ -1649,6 +1652,8 @@
     coachLine: null,
     /** 이미 말한 자리. 다시 그릴 때마다 같은 말을 반복하지 않게 */
     coachSaid: {},
+    /** 들은 코치 말 — 표마다 들은 줄 번호(E.freshPick). 한 바퀴를 다 듣기 전에는 같은 말을 안 한다. 이 폰에만 */
+    coachHeard: {},
     /*
      * "같은 기계예요"라고 답한 종목. 이 날은 다시 묻지 않는다.
      * 하루 안에 같은 질문을 두 번 받으면 읽지 않고 아무거나 누르게 된다.
@@ -11476,6 +11481,14 @@
     return E.setupLines(state.coach.style, E.setupFor(state.lifts[liftIndex].exercise));
   }
 
+  /**
+   * 코치 말 돌려 쓰기 재료 — 들은 말 기록과 오늘 · 이 운동의 씨앗. preview면 기록의 사본(미리 만들어 보는 말이
+   * 기록을 바꾸지 않게 — 같은 기록 · 씨앗이면 나중에 실제로 할 말과 같다).
+   */
+  function coachMix(preview) {
+    return { heard: preview ? JSON.parse(JSON.stringify(state.coachHeard || {})) : state.coachHeard, seed: E.freshSeed(state.todayDate, state.sessionStartedAt) };
+  }
+
   /** 세트 전 말에 넣을 것 — coachBefore(말한다)와 beforeText(소리 파일용, 말하지 않는다)가 같이 쓴다. */
   function beforeInput(liftIndex, setIndex, guide) {
     var lift = state.lifts[liftIndex];
@@ -11531,6 +11544,7 @@
     var guide = setIndex === 0 && !lift.sets.some(function (one) { return one.done; })
       ? takeGuide(liftIndex, { resting: Boolean(state.rest), grip: !setupPending(liftIndex) }) : [];
     var input = beforeInput(liftIndex, setIndex, guide);
+    input.fresh = coachMix();
     if (input.setup.length) state.coachSaid[liftIndex + ':setup'] = true;
     if (input.watch && input.watch.id) state.coachSaid[liftIndex + ':m:' + input.watch.id] = true;
     return coachSay(front.concat(E.beforeSetLines(input), back));
@@ -11669,6 +11683,7 @@
       name: state.friendName,
       // 버티기 뒤에는 "같은 무게로 한 번 더"가 아니라 버티기 말
       seconds: isHold(lift.exercise),
+      fresh: coachMix(),
     });
     if (allSetsDone()) {
       coachSay(lines);
@@ -11813,6 +11828,7 @@
       at: Number(String(state.todayDate).slice(-2)) || 0,
       name: state.friendName,
       goal: (state.answers && state.answers.goals && state.answers.goals[0]) || null,
+      fresh: coachMix(),
     });
   }
 
@@ -11860,7 +11876,7 @@
     }
     if (!rest.readySaid && quiet && remaining <= 10 && remaining > 0 && rest.total > 15) {
       rest.readySaid = true;
-      coachSay([E.readySoonLine(state.coach.style, rest.setNumber + state.liftCursor)]);
+      coachSay([E.readySoonLine(state.coach.style, rest.setNumber + state.liftCursor, coachMix())]);
     }
   }
 
@@ -11902,7 +11918,7 @@
     var liftIndex = state.lifts.findIndex(function (item) { return item.exercise.id === rest.exerciseId; });
     var lift = state.lifts[liftIndex];
     var at = Math.max(0, liftIndex) + rest.setNumber;
-    if (kind === 'tip') return E.restTipLine(style, rest.setNumber + state.liftCursor * 2);
+    if (kind === 'tip') return E.restTipLine(style, rest.setNumber + state.liftCursor * 2, coachMix());
     if (kind === 'breath') return E.restBreathLine(style, at);
     if (kind === 'feedback') {
       var set = lift && lift.sets[rest.setNumber - 1];
@@ -12465,7 +12481,7 @@
     var input = {
       repRange: set.targetReps, tempo: tempoOf(lift.exercise), leadInSeconds: lead,
       // PT 모드는 마지막 하나 전에 "하나 더! 마지막!!"
-      lastCall: ptOn() ? E.lastCallLine(state.coach.style) : undefined,
+      lastCall: ptOn() ? E.lastCallLine(state.coach.style, 0, coachMix()) : undefined,
       // 지치면 느려진다. 마지막 세 개는 기다려 준다.
       slowdown: true,
     };
@@ -12524,13 +12540,13 @@
         // 끝나기 두 개 전. 숫자 사이에 들어가야 해서 짧은 말만 한다.
         if (ptOn() && set.targetReps.max >= 5 && cue.rep === set.targetReps.max - 2) {
           var easyRir = (typeof set.targetRir === 'number' ? set.targetRir : lift.targetRir) >= 3;
-          speak(E.forSpeech(E.pushLine(state.coach.style, liftIndex + setIndex, holdingBack() || easyRir)));
+          speak(E.forSpeech(E.pushLine(state.coach.style, liftIndex + setIndex, holdingBack() || easyRir, coachMix())));
         }
         // 두 번째 개수 뒤에 자세 한마디 — 리듬이 잡힌 자리, 아직 지치기 전.
         if (ptOn() && set.targetReps.max >= 6 && cue.rep === 2 && set.targetReps.min !== 2) {
           var lifted = state.lifts[liftIndex];
-          var form = lifted && E.formCueLine(state.coach.style, lifted.exercise.pattern, liftIndex + setIndex,
-            formShorts(lifted.exercise));
+          var form = lifted && E.formCueLine(state.coach.style, E.cueFamily(lifted.exercise), liftIndex + setIndex,
+            formShorts(lifted.exercise), coachMix());
           if (form) speak(E.forSpeech(form));
         }
         // 화면의 숫자도 같이 올라간다 — 소리가 안 나는 기기에서도 세어진다.
@@ -14731,9 +14747,11 @@
   }
 
   /** 세트 전 말 — coachBefore와 같은 말을, 했다고 적지 않고 만든다. */
-  function beforeText(liftIndex, setIndex) {
+  function beforeText(liftIndex, setIndex, mix) {
     if (state.coachSaid[liftIndex + ':' + setIndex + ':before']) return '';
-    return E.beforeSetLines(beforeInput(liftIndex, setIndex, [])).filter(Boolean).join(' ');
+    var input = beforeInput(liftIndex, setIndex, []);
+    input.fresh = mix || coachMix(true);
+    return E.beforeSetLines(input).filter(Boolean).join(' ');
   }
 
   /**
@@ -14749,6 +14767,8 @@
     var lift = state.lifts[liftIndex];
     if (!lift || E.groupOf(state.supersets, lift.exercise.id)) return null;
     var style = state.coach.style;
+    // 들은 말 기록의 사본 — 화면이 켜져 있을 때 할 말과 같은 순서로 고르되, 기록은 바꾸지 않는다
+    var mix = coachMix(true);
     var events = [];
     var blocks = [];
     var t = 0;
@@ -14774,14 +14794,14 @@
         events.push({ at: t, chime: true });
         t += 0.8;
         beforeAt = t;
-        var said = beforeText(liftIndex, k);
+        var said = beforeText(liftIndex, k, mix);
         if (said) events.push({ at: t, text: E.forSpeech(said) });
         var lead = said ? Math.max(AUTO_LEAD_SECONDS, Math.ceil(spokenSeconds(said)) + 3) : AUTO_LEAD_SECONDS;
         cues = isHold(lift.exercise)
           ? E.buildHoldCues({ seconds: set.targetReps.max, leadInSeconds: lead, style: style })
           : E.buildCues({
             repRange: set.targetReps, tempo: tempoOf(lift.exercise), leadInSeconds: lead,
-            lastCall: E.lastCallLine(style), slowdown: true,
+            lastCall: E.lastCallLine(style, 0, mix), slowdown: true,
           });
         events.push({ at: beforeAt + lead, text: isHold(lift.exercise) ? E.forSpeech(cues[0].say) : '시작' });
       }
@@ -14794,7 +14814,7 @@
         events.push({ at: at, text: E.forSpeech(cue.say) });
         // 버티기에는 "두 개 더!"가 없다 — 5초 전 말이 대신한다
         if (!isHold(lift.exercise) && set.targetReps.max >= 5 && cue.rep === set.targetReps.max - 2) {
-          events.push({ at: at + 0.6, text: E.forSpeech(E.pushLine(style, liftIndex + k, holdingBack() || easyRir)) });
+          events.push({ at: at + 0.6, text: E.forSpeech(E.pushLine(style, liftIndex + k, holdingBack() || easyRir, mix)) });
         }
       });
       var end = (repTimes.length ? repTimes[repTimes.length - 1].at : beforeAt) + 0.7;
@@ -14806,7 +14826,7 @@
       var after = E.afterSetLines({
         style: style, feel: 'right', lastOfLift: isLast, nextWeightKg: next ? next.weightKg : undefined, deltaKg: 0,
         pounds: inPounds(lift.exercise.id), setsDone: doneCount, at: liftIndex + k, name: state.friendName,
-        seconds: isHold(lift.exercise),
+        seconds: isHold(lift.exercise), fresh: mix,
       });
       if (!isLast) after = after.concat([E.restAnnounceLine(style, { seconds: rest, nextSet: k + 2 })]);
       var afterText = E.forSpeech(after.filter(Boolean).join(' '));

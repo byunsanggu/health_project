@@ -47,7 +47,8 @@ const restTalk = (page) => page.evaluate(() => {
   const E = window.FitEngine;
   const out = [];
   for (const style of ['energetic', 'gentle', 'tough', 'fun']) {
-    for (let at = 0; at < 14; at += 1) {
+    // 쉬는 동안 한마디는 들은 말 기록으로 고른다(순번이 아니다) — 표의 말을 다 넣는다
+    for (let at = 0; at < 32; at += 1) {
       out.push(E.restBreathLine(style, at), E.restTipLine(style, at), E.readySoonLine(style, at));
       for (const kind of ['lastSet', 'half', 'general']) out.push(E.restCheerLine(style, kind, at));
     }
