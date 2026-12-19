@@ -29,7 +29,7 @@ export default async function ({ page, url, shot }) {
   const now = await card.locator('.roadmap-now').textContent();
   check(/^1주차 — /.test(now), '이번 주 줄: ' + now);
   const next = await card.locator('.roadmap-next').textContent();
-  check(/2번째 과정/.test(next) && /메인 종목은 그대로/.test(next), '다음 줄: ' + next);
+  check(/2번째 과정/.test(next) && /먼저 하는 큰 운동은 그대로/.test(next), '다음 줄: ' + next);
   check(!/블록|디로드|볼륨|RIR|메조/.test(await card.textContent()), '어려운 말이 남았습니다');
   await card.scrollIntoViewIfNeeded();
   await shot('1-record-390');

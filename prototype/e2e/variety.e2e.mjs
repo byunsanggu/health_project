@@ -166,9 +166,9 @@ export default async function ({ page, url, shot }) {
   check(await rule.count() === 1, '프로그램 칸에 규칙이 없습니다');
   const ruleText = (await rule.textContent()).trim();
   // 중급 · 바꿀 짝이 있는 헬스장 — 메인도 두 과정마다 비슷한 종목으로 바뀐다는 말이 둘째 문장에(mainvariant.e2e)
-  check(ruleText === '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. 메인 종목은 그대로 둬서 무게가 늘었는지 보고, 두 과정마다 비슷한 종목으로 바꿨다가 다시 돌아옵니다.', '규칙: ' + ruleText);
+  check(ruleText === '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. 먼저 하는 큰 운동은 그대로 둬서 무게가 늘었는지 보고, 두 과정마다 비슷한 종목으로 바꿨다가 다시 돌아옵니다.', '규칙: ' + ruleText);
   const link = page.locator('.refresh-open');
-  check((await link.textContent()).trim() === '보조 종목 새로 고르기 · 메인은 그대로', '새로 고르기 링크가 없습니다');
+  check((await link.textContent()).trim() === '보조 종목 새로 고르기 · 먼저 하는 큰 운동은 그대로', '새로 고르기 링크가 없습니다');
   await center(rule);
   await shot('3-program-390');
   await at360(page);
@@ -185,7 +185,7 @@ export default async function ({ page, url, shot }) {
   check(await sheet.locator('.alt-change').count() >= 2, '격주 짝이 바뀌는 줄이 없습니다');
   const count = Number(((await sheet.locator('.refresh-count').textContent()).match(/(\d+)개/) || [])[1]);
   check(count > rows, `바뀌는 종목 수(${count})가 자리 수(${rows})보다 많아야 합니다 — 짝도 셉니다`);
-  check(/메인 종목과 지금 과정 · 주차는 그대로/.test(await sheet.textContent()), '시트에 메인 · 과정이 그대로라는 말이 없습니다');
+  check(/먼저 하는 큰 운동과 지금 과정 · 주차는 그대로/.test(await sheet.textContent()), '시트에 메인 · 과정이 그대로라는 말이 없습니다');
   await shot('4-sheet-390');
   await at360(page);
   await shot('4-sheet-360');

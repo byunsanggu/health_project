@@ -97,7 +97,7 @@ function purposeFor(input: RoadmapInput): { title: string; purpose: string } {
     };
   }
   if (first) return { title: STYLE_TITLES[input.style], purpose: '자세를 익히면서 가벼운 무게부터 주마다 조금씩 늘립니다.' };
-  if (plan.goals.includes('strength')) return { title: '근력', purpose: '자세를 다지면서 메인 종목 무게를 꾸준히 올립니다.' };
+  if (plan.goals.includes('strength')) return { title: '근력', purpose: '자세를 다지면서 먼저 하는 큰 운동의 무게를 꾸준히 올립니다.' };
   return { title: '근육 키우기', purpose: '알맞은 횟수로 하면서 부위마다 세트를 주마다 조금씩 늘려 근육을 키웁니다.' };
 }
 
@@ -167,7 +167,7 @@ function nextFor(input: RoadmapInput, accumulation: number, deload: boolean): st
     return parts.join(' ');
   }
   const mains = mainSwapNextLine(input.mainSwaps ?? []);
-  parts.push(mains ? `보조 운동 몇 개를 비슷한 다른 운동으로 바꾸고, ${mains}` : '메인 종목은 그대로 두고, 보조 운동 몇 개를 비슷한 다른 운동으로 바꿉니다.');
+  parts.push(mains ? `보조 운동 몇 개를 비슷한 다른 운동으로 바꾸고, ${mains}` : '먼저 하는 큰 운동은 그대로 두고, 보조 운동 몇 개를 비슷한 다른 운동으로 바꿉니다.');
   if (block.transition) {
     parts.push(`꾸준히 하면 ${LEVEL_LABELS_KO[block.transition.to]} 운동량으로 마저 올라갑니다.`);
   } else if (block.level === 'beginner') {

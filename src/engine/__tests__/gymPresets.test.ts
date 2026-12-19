@@ -164,8 +164,13 @@ describe('프리셋에 흔한 기구', () => {
     }
   });
 
-  it('크로스핏 박스에는 케틀벨 · 로잉머신이 있다', () => {
+  it('기능성 운동 박스(저장된 id는 그대로 crossfit)에는 케틀벨 · 로잉머신이 있다', () => {
     const ids = presetEquipment('crossfit');
     assert.ok(ids.includes('kettlebells') && ids.includes('rowing-machine'));
+    assert.equal(gymPreset('crossfit')?.label, '기능성 운동 박스');
+  });
+
+  it('보이는 유형 이름에 실제 운동 단체 · 상표 이름을 쓰지 않는다', () => {
+    for (const preset of GYM_PRESETS) assert.doesNotMatch(preset.label + preset.hint, /크로스핏|crossfit/i, preset.id);
   });
 });

@@ -545,3 +545,20 @@ export function leagueInviteDue(input: LeagueInviteInput): boolean {
   }
   return true;
 }
+
+export interface LeagueJoinCardInput extends LeagueInviteInput {
+  /** 이 폰에 리그 상태가 남아 있다(참여했는데 로그아웃한 사람) — "로그인하면 리그가 다시 보입니다" */
+  member?: boolean;
+}
+
+/**
+ * 기록 탭에 리그 참여 안내 카드를 둘 때인가. 첫날부터 내 선수(시즌) 카드 옆에 리그 카드를 두면 처음 온 사람이 사다리 둘을
+ * 한꺼번에 본다. 그래서 권할 때가 된 뒤(leagueInviteDue — 끝난 지난 두 주 약속을 지켰다)나, 권하는 한 줄을 한 번 보았거나
+ * "괜찮습니다"를 누른 뒤(한 번 참여했다가 그만둔 사람도)에만 둔다. 그 전에는 내 정보 › 코치 · 알림의 조용한 한 줄
+ * "주간 리그 참여하기"로만 참여한다. 참여한 사람은 리그 카드를 보므로 여기서는 늘 아니다.
+ */
+export function leagueJoinCardDue(input: LeagueJoinCardInput): boolean {
+  if (input.joined) return false;
+  if (input.member || input.dismissed || input.offeredOn) return true;
+  return leagueInviteDue(input);
+}

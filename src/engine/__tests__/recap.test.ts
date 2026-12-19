@@ -94,15 +94,15 @@ describe('돌아보기 — 운동한 날', () => {
     assert.equal(recapWorkoutDays(history, '2026-11-01', '2026-11-30'), 3);
   });
 
-  it('적게 한 기간은 적게 했다고 — 칭찬하는 말 없이 "올해 N번 운동했습니다"', () => {
+  it('적게 한 기간은 적게 했다고 — 칭찬하는 말 없이 "올해 N일 운동했습니다"', () => {
     const history = ['2026-02-03', '2026-05-12', '2026-08-20', '2026-11-30'].map((date) => bench(date));
     const recap = yearRecap(history, 2026, opts());
-    assert.equal(recap?.headline, '올해 4번 운동했습니다');
+    assert.equal(recap?.headline, '올해 4일 운동했습니다');
     assert.ok(!/잘|훌륭|대단|멋|최고의|축하/.test(recapText(recap!)), recapText(recap!));
     // 해가 바뀐 뒤 보면 "2026년에"
-    assert.equal(yearRecap(history, 2026, opts({ today: '2027-01-03' }))?.headline, '2026년에 4번 운동했습니다');
+    assert.equal(yearRecap(history, 2026, opts({ today: '2027-01-03' }))?.headline, '2026년에 4일 운동했습니다');
     const month = monthRecap([bench('2026-11-02'), bench('2026-11-20')], 2026, 11, opts({ today: '2026-12-02' }));
-    assert.equal(month?.headline, '11월에 2번 운동했습니다');
+    assert.equal(month?.headline, '11월에 2일 운동했습니다');
     assert.equal(month?.title, '11월 돌아보기');
   });
 
@@ -303,7 +303,7 @@ describe('돌아보기 — 한 장', () => {
     assert.deepEqual(recap.lines.map((line) => line.key), ['weeks', 'improved', 'records', 'league']);
     const text = recapText(recap);
     assert.equal(text.split('\n')[0], '[볼륨 코치] 2026년 돌아보기');
-    assert.equal(text.split('\n')[1], '올해 154번 운동했습니다');
+    assert.equal(text.split('\n')[1], '올해 154일 운동했습니다');
     assert.ok(text.includes('· 약속을 지킨 주 51주 중 51주'), text);
     assert.ok(text.includes('· 가장 많이 는 종목 바벨 벤치프레스 +'), text);
     assert.ok(text.includes('· 리그 금 1 · 은 0 · 동 0'), text);

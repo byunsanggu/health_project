@@ -1,6 +1,6 @@
 // 종목 빼기 — "오늘만 빼기"는 이유를 안 묻고 오늘만, 되돌릴 수 있다. 빼면 그 자리에 다른 종목이 생기지 않는다.
 // 운동 중 종목 이름은 머리띠 한 곳만. 같은 브랜드의 다른 곳(바우짐 · 바우짐 여성점)은 따로 등록되고 구분 표시가 붙는다.
-import { check, gymTab, onboard, startWorkout, tab, todayDetail } from './lib.mjs';
+import { check, gymTab, leaveSolo, onboard, startWorkout, tab, todayDetail } from './lib.mjs';
 
 const names = async (page) => (await page.locator('.plan-row .name > span:first-child').allTextContents()).map((t) => t.trim());
 
@@ -64,7 +64,7 @@ export default async function ({ page, url, shot }) {
   check(!visible.some((text) => text.trim() === before[0]), '카드에도 종목 이름이 또 있습니다');
   check((await page.locator('.stage-name').textContent()).trim() === before[0], '머리띠에 이름이 없습니다');
   await shot('3-one-name');
-  await page.locator('#solo-stage .stage-back', { hasText: '목록' }).click();
+  await leaveSolo(page);
 
   // 바우짐 · 바우짐 여성점 — 따로 등록, 구분 표시
   await gymTab(page);

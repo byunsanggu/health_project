@@ -181,7 +181,7 @@ describe('시간 예산에 맞추기', () => {
   it('도저히 안 되면 못 맞췄다고 말한다', () => {
     const result = fitToTimeBudget(session, 8);
     assert.equal(result.fits, false);
-    assert.ok(result.notes.some((note) => note.includes('메인은 빼지 않습니다')));
+    assert.ok(result.notes.some((note) => note.includes('먼저 하는 큰 운동은 빼지 않습니다')));
   });
 
   it('휴식 단축으로 맞출 수 있으면 세트를 건드리기 전에 그것부터 쓴다', () => {

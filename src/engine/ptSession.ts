@@ -1,4 +1,4 @@
-import { screenOnly, type CoachStyle } from './coach.ts';
+import { freshPick, screenOnly, type CoachStyle, type FreshLines } from './coach.ts';
 import { weightLabelIn } from './units.ts';
 import { holdFeedbackLine } from './hold.ts';
 import type { MuscleGroup } from './types.ts';
@@ -201,25 +201,81 @@ export interface RestFeedbackInput {
   at?: number;
   /** 버티는 종목(플랭크) — reps · repsMin · repsMax가 초 */
   seconds?: boolean;
+  /** 들은 말 기록 — 있으면 방금 세트 이야기를 아직 안 들은 말에서 고른다(freshPick) */
+  fresh?: FreshLines | null;
 }
 
-const FEEDBACK_TOP: ByStyle<readonly ((reps: number, max: number) => string)[]> = {
-  tough: [(r, m) => `목표 ${m}개 중 ${r}개. 깔끔했어.`, (r) => `${r}개, 다 채웠다. 좋아.`],
-  energetic: [(r, m) => `목표 ${m}개 중 ${r}개! 완전 깔끔했어요!`, (r) => `${r}개 다 채웠어요! 좋아요!`],
-  gentle: [(r, m) => `목표 ${m}개 중 ${r}개, 깔끔했습니다.`, (r) => `${r}개 다 채우셨습니다. 아주 좋았습니다.`],
-  fun: [(r, m) => `목표 ${m}개 중 ${r}개! 만점이에요.`, (r) => `${r}개 다 채웠어요. 오늘 근육이 일 잘하네요.`],
+/*
+ * 방금 세트 이야기 — PT 한 번에 세트가 열셋 · 열다섯이라 세트마다 나온다. 한두 줄이면 같은 말을 서너 번씩 듣는다.
+ * 그래서 줄을 넉넉히 두고 들은 말 기록으로 돌려 쓴다. 숫자(개수)는 앞 문장에, 바뀌는 말은 뒤 문장에 — 숫자는 숫자 조각,
+ * 뒤 문장은 통째 조각이라 녹음이 적게 는다.
+ *   위쪽을 채웠다(TOP) — "깔끔 · 다 채웠다"는 여기서만 · 목표 안(IN) — "마지막 두 개"는 여기서만 · 목표 아래(SHORT) — 자세 이야기
+ */
+export const FEEDBACK_TOP: ByStyle<readonly ((reps: number, max: number) => string)[]> = {
+  tough: [
+    (r, m) => `목표 ${m}개 중 ${r}개. 깔끔했어.`, (r) => `${r}개, 다 채웠다. 좋아.`, (r) => `${r}개. 끝까지 다 채웠다.`,
+    (r) => `${r}개. 목표 그대로 해냈어.`, (r, m) => `목표 ${m}개 중 ${r}개. 이게 실력이야.`, (r) => `${r}개. 마지막까지 자세 좋았다.`,
+    (r) => `${r}개. 이 무게, 이제 네 거다.`,
+  ],
+  energetic: [
+    (r, m) => `목표 ${m}개 중 ${r}개! 완전 깔끔했어요!`, (r) => `${r}개 다 채웠어요! 좋아요!`, (r) => `${r}개! 끝까지 다 채웠어요!`,
+    (r, m) => `목표 ${m}개 중 ${r}개! 오늘 컨디션 최고예요!`, (r) => `${r}개! 마지막까지 자세 좋았어요!`, (r) => `${r}개! 이 무게, 이제 내 거예요!`,
+    (r) => `${r}개! 목표 달성이에요, 멋져요!`,
+  ],
+  gentle: [
+    (r, m) => `목표 ${m}개 중 ${r}개, 깔끔했습니다.`, (r) => `${r}개 다 채우셨습니다. 아주 좋았습니다.`, (r) => `${r}개. 끝까지 다 채우셨습니다.`,
+    (r, m) => `목표 ${m}개 중 ${r}개. 목표대로 잘하셨습니다.`, (r) => `${r}개. 마지막까지 자세가 좋았습니다.`,
+    (r) => `${r}개. 이 무게가 이제 몸에 익어 가고 있습니다.`, (r) => `${r}개. 차분하게 잘 해내셨습니다.`,
+  ],
+  fun: [
+    (r, m) => `목표 ${m}개 중 ${r}개! 만점이에요.`, (r) => `${r}개 다 채웠어요. 오늘 근육이 일 잘하네요.`, (r) => `${r}개! 목표 개수, 배달 완료예요.`,
+    (r, m) => `목표 ${m}개 중 ${r}개. 근육한테 칭찬 스티커 붙여 드릴게요.`, (r) => `${r}개! 마지막까지 자세가 화보였어요.`,
+    (r) => `${r}개. 기구가 지금 살짝 긴장했어요.`, (r) => `${r}개 다 채웠어요. 오늘 컨디션 무슨 일이에요?`,
+  ],
 };
-const FEEDBACK_IN: ByStyle<readonly ((reps: number) => string)[]> = {
-  tough: [(r) => `${r}개. 마지막 두 개 힘들었는데 잘 버텼어.`, (r) => `${r}개, 목표 안이다. 잘했어.`],
-  energetic: [(r) => `${r}개! 마지막 두 개 힘들었는데 잘 버텼어요!`, (r) => `${r}개, 목표 안에 들어왔어요!`],
-  gentle: [(r) => `${r}개. 마지막 두 개 힘들어 보였는데 잘 버티셨습니다.`, (r) => `${r}개, 목표 안에 잘 들어왔습니다.`],
-  fun: [(r) => `${r}개. 마지막 두 개, 표정은 힘들었는데 몸은 버텼어요.`, (r) => `${r}개, 목표 안이에요. 합격!`],
+export const FEEDBACK_IN: ByStyle<readonly ((reps: number) => string)[]> = {
+  tough: [
+    (r) => `${r}개. 마지막 두 개 힘들었는데 잘 버텼어.`, (r) => `${r}개, 목표 안이다. 잘했어.`, (r) => `${r}개. 목표 안에 들었다. 충분해.`,
+    (r) => `${r}개. 좋아, 다음엔 하나 더 간다.`, (r) => `${r}개. 버틴 만큼 강해진다.`, (r) => `${r}개. 무게 잘 다뤘어.`,
+    (r) => `${r}개. 이 페이스 그대로 간다.`,
+  ],
+  energetic: [
+    (r) => `${r}개! 마지막 두 개 힘들었는데 잘 버텼어요!`, (r) => `${r}개, 목표 안에 들어왔어요!`, (r) => `${r}개! 목표 안이에요, 잘했어요!`,
+    (r) => `${r}개! 좋아요, 다음엔 하나 더 가 봐요!`, (r) => `${r}개! 버틴 만큼 강해져요!`, (r) => `${r}개! 무게 잘 다뤘어요!`,
+    (r) => `${r}개! 이 페이스 그대로 가요!`,
+  ],
+  gentle: [
+    (r) => `${r}개. 마지막 두 개 힘들어 보였는데 잘 버티셨습니다.`, (r) => `${r}개, 목표 안에 잘 들어왔습니다.`, (r) => `${r}개. 목표 안입니다. 충분합니다.`,
+    (r) => `${r}개. 좋습니다. 다음에는 하나 더 해 보시죠.`, (r) => `${r}개. 버티신 만큼 힘이 붙습니다.`, (r) => `${r}개. 무게를 잘 다루셨습니다.`,
+    (r) => `${r}개. 지금 흐름 그대로 가시면 됩니다.`,
+  ],
+  fun: [
+    (r) => `${r}개. 마지막 두 개, 표정은 힘들었는데 몸은 버텼어요.`, (r) => `${r}개, 목표 안이에요. 합격!`, (r) => `${r}개! 목표 안에 쏙 들어왔어요.`,
+    (r) => `${r}개. 다음엔 하나 더! 근육이 벌써 기대 중이에요.`, (r) => `${r}개. 버틴 만큼 근육 통장에 적립됐어요.`,
+    (r) => `${r}개. 무게랑 사이좋게 잘 지냈네요.`, (r) => `${r}개. 이 리듬 그대로 가요. 박자 좋아요.`,
+  ],
 };
-const FEEDBACK_SHORT: ByStyle<readonly ((reps: number) => string)[]> = {
-  tough: [(r) => `${r}개. 오늘 무게가 셌다. 다음은 자세만 지켜.`],
-  energetic: [(r) => `${r}개! 오늘 무게가 셌어요. 다음 세트는 자세만 지켜요!`],
-  gentle: [(r) => `${r}개. 오늘 무게가 조금 무거웠습니다. 다음 세트는 자세만 지키시면 됩니다.`],
-  fun: [(r) => `${r}개. 오늘은 무게가 좀 셌어요. 다음 세트는 자세만 챙겨요.`],
+export const FEEDBACK_SHORT: ByStyle<readonly ((reps: number) => string)[]> = {
+  tough: [
+    (r) => `${r}개. 오늘 무게가 셌다. 다음은 자세만 지켜.`, (r) => `${r}개. 괜찮아. 다음 세트는 자세부터.`,
+    (r) => `${r}개. 무거웠지. 개수보다 자세가 먼저다.`, (r) => `${r}개. 괜찮다. 한 개씩 정확하게 다시 간다.`,
+    (r) => `${r}개. 오늘은 무게가 이겼다. 다음엔 네가 이긴다.`, (r) => `${r}개. 흔들리지 마. 다음 세트도 정확하게.`,
+  ],
+  energetic: [
+    (r) => `${r}개! 오늘 무게가 셌어요. 다음 세트는 자세만 지켜요!`, (r) => `${r}개! 괜찮아요. 다음 세트는 자세부터 가요!`,
+    (r) => `${r}개! 무거웠죠? 개수보다 자세가 먼저예요!`, (r) => `${r}개! 괜찮아요, 한 개씩 정확하게 다시 가요!`,
+    (r) => `${r}개! 오늘은 무게가 이겼네요. 다음엔 우리가 이겨요!`, (r) => `${r}개! 숨 고르고, 다음 세트도 정확하게 가요!`,
+  ],
+  gentle: [
+    (r) => `${r}개. 오늘 무게가 조금 무거웠습니다. 다음 세트는 자세만 지키시면 됩니다.`, (r) => `${r}개. 괜찮습니다. 다음 세트는 자세부터 보겠습니다.`,
+    (r) => `${r}개. 무거우셨죠. 개수보다 자세가 먼저입니다.`, (r) => `${r}개. 괜찮습니다. 한 개씩 정확하게 다시 가 보시죠.`,
+    (r) => `${r}개. 이런 날도 있습니다. 숨을 천천히 고르세요.`, (r) => `${r}개. 무리하지 않으셔도 됩니다. 다음 세트도 정확하게만 하시죠.`,
+  ],
+  fun: [
+    (r) => `${r}개. 오늘은 무게가 좀 셌어요. 다음 세트는 자세만 챙겨요.`, (r) => `${r}개. 괜찮아요. 무게가 오늘 좀 텃세를 부리네요.`,
+    (r) => `${r}개. 무거웠죠? 개수보다 자세가 먼저예요.`, (r) => `${r}개. 오늘은 무게가 한 판 이겼어요. 다음 판은 우리 거예요.`,
+    (r) => `${r}개. 숨 고르고, 다음 세트는 자세 예쁘게만 가요.`, (r) => `${r}개. 괜찮아요. 근육은 지금 메모하는 중이에요.`,
+  ],
 };
 const HEAVIER: ByStyle<(kg: string) => string> = {
   tough: (kg) => `지난번보다 ${kg} 더 들었다.`,
@@ -236,9 +292,9 @@ export function restFeedbackLine(style: CoachStyle, input: RestFeedbackInput): s
   const at = input.at ?? 0;
   if (input.seconds) return holdFeedbackLine(style, { seconds: input.reps, min: input.repsMin, max: input.repsMax });
   const lines: string[] = [];
-  if (input.reps >= input.repsMax) lines.push(pickAt(FEEDBACK_TOP[style], at)(input.reps, input.repsMax));
-  else if (input.reps >= input.repsMin) lines.push(pickAt(FEEDBACK_IN[style], at)(input.reps));
-  else lines.push(pickAt(FEEDBACK_SHORT[style], at)(input.reps));
+  if (input.reps >= input.repsMax) lines.push(freshPick(`fb:top:${style}`, FEEDBACK_TOP[style], input.fresh, at)(input.reps, input.repsMax));
+  else if (input.reps >= input.repsMin) lines.push(freshPick(`fb:in:${style}`, FEEDBACK_IN[style], input.fresh, at)(input.reps));
+  else lines.push(freshPick(`fb:short:${style}`, FEEDBACK_SHORT[style], input.fresh, at)(input.reps));
   const diff = input.lastWeightKg && input.weightKg ? input.weightKg - input.lastWeightKg : 0;
   if (Math.round(diff * 2) / 2 > 0) lines.push(HEAVIER[style](kgWords(diff)));
   return lines.join(' ');
@@ -394,6 +450,9 @@ export function transitionLines(style: CoachStyle, input: {
   /** 처음 하는 종목이면 세팅을 같이 보자고 한다 */
   firstTime?: boolean;
   seconds: number;
+  /** 들은 말 기록 · 순번 — 자리 잡으라는 끝말을 돌려 쓴다(TRANSITION_SETTLE · freshPick) */
+  fresh?: FreshLines | null;
+  at?: number;
 }): string[] {
   const time = restSpoken(input.seconds);
   const lines: string[] = [];
@@ -422,14 +481,31 @@ export function transitionLines(style: CoachStyle, input: {
     lines.push(first[style]);
   }
   const go: ByStyle<string> = {
-    tough: `${time} 준다. 물 마시고 자리 잡아.`,
-    energetic: `${time} 줄게요! 물 한 모금 하고 자리 잡아요!`,
-    gentle: `${time} 드리겠습니다. 물 한 모금 하시고 자리 잡으세요.`,
-    fun: `${time} 드릴게요. 물 마시고, 기구 뺏기기 전에 자리 잡아요.`,
+    tough: `${time} 준다.`,
+    energetic: `${time} 줄게요!`,
+    gentle: `${time} 드리겠습니다.`,
+    fun: `${time} 드릴게요.`,
   };
-  lines.push(go[style]);
+  lines.push(`${go[style]} ${freshPick(`settle:${style}`, TRANSITION_SETTLE[style], input.fresh, input.at ?? 0)}`);
   return lines;
 }
+
+/**
+ * 종목을 옮길 때 끝말 — 다음 자리로 가서 자리 잡으라는 말. PT 한 번에 종목이 대여섯 번 바뀌어 한 줄이면 같은 말을 대여섯 번
+ * 듣는다. 들은 말 기록으로 돌려 쓴다. 앞에 붙는 "1분 15초 드리겠습니다."(숫자)는 그대로다.
+ */
+export const TRANSITION_SETTLE: ByStyle<readonly string[]> = {
+  tough: ['물 마시고 자리 잡아.', '숨 고르고 다음 자리로 가.', '물 한 모금 하고 자리 잡아.', '천천히 걸어가서 자리 잡아.', '가서 자리부터 맞춰.', '어깨 풀면서 자리 잡아.'],
+  energetic: ['물 한 모금 하고 자리 잡아요!', '숨 고르고 다음 자리로 가 봐요!', '천천히 걸어가서 자리 잡아요!', '가서 자리부터 맞춰 봐요!', '어깨 풀면서 자리 잡아요!', '물 마시고 다음 종목 준비해요!'],
+  gentle: [
+    '물 한 모금 하시고 자리 잡으세요.', '숨 고르시면서 천천히 다음 자리로 가세요.', '천천히 걸어가셔서 자리 잡으세요.',
+    '가셔서 자리부터 편하게 맞추세요.', '어깨를 가볍게 푸시면서 자리 잡으세요.', '물 드시고 다음 종목을 준비하세요.',
+  ],
+  fun: [
+    '물 마시고, 기구 뺏기기 전에 자리 잡아요.', '숨 고르면서 다음 자리로 산책 가요.', '물 한 모금! 다음 기구가 기다리고 있어요.',
+    '천천히 걸어가요. 뛰면 반칙이에요.', '어깨 한 번 털고, 다음 자리로 가요.', '가서 자리부터 맞춰요. 좋은 자리로요.',
+  ],
+};
 
 /**
  * 이름 없이 다음 운동으로 넘어가는 말 — 서킷의 "다음 동작"과 같은 말이라 소리 조각이 이미 있다(circuit.ts NEXT_HEAD).

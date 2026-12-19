@@ -4,8 +4,8 @@ import { describe, it } from 'node:test';
 import { exerciseById } from '../exercises.ts';
 import { restFor, restKind } from '../rest.ts';
 import {
-  REST_FLOOR_SECONDS, applyRestLearn, emptyRestLearn, isRestLearnShape, noteRest, noteRestNext, restLearnFloor, restLearnLine,
-  reviewAllRestLearn, reviewRestLearn, sanitizeRestLearn, stopRestLearn,
+  REST_FLOOR_SECONDS, REST_MIN_LEARN_SECONDS, applyRestLearn, emptyRestLearn, isRestLearnShape, noteRest, noteRestNext, restLearnFloor, restLearnLine,
+  restLearnPaused, reviewAllRestLearn, reviewRestLearn, sanitizeRestLearn, stopRestLearn,
   type RestLearnEntry, type RestLearnState, type RestRecord,
 } from '../restLearn.ts';
 import { readBackup } from '../backup.ts';
@@ -81,9 +81,10 @@ describe('restLearn — 줄이기', () => {
     assert.equal(reviewRestLearn(heavy, '2026-11-16').change?.seconds, 120);
     const compound = logged({ '2026-11-02': [rest(30)], '2026-11-09': [rest(30)] });
     assert.equal(reviewRestLearn(compound, '2026-11-16').change?.seconds, 75);
-    const small = logged({ '2026-11-02': [rest(10, { p: 75, c: 75, f: 45 })], '2026-11-09': [rest(10, { p: 75, c: 75, f: 45 })] });
+    // (15초 밑은 몰아 적은 것이라 세지 않는다 — 바닥보다 짧게 쉰 것은 15초 넘게로 본다)
+    const small = logged({ '2026-11-02': [rest(20, { p: 75, c: 75, f: 45 })], '2026-11-09': [rest(20, { p: 75, c: 75, f: 45 })] });
     assert.equal(reviewRestLearn(small, '2026-11-16').change?.seconds, 45);
-    const core = logged({ '2026-11-02': [rest(5, { p: 60, c: 60, f: 30 })], '2026-11-09': [rest(5, { p: 60, c: 60, f: 30 })] });
+    const core = logged({ '2026-11-02': [rest(16, { p: 60, c: 60, f: 30 })], '2026-11-09': [rest(16, { p: 60, c: 60, f: 30 })] });
     assert.equal(reviewRestLearn(core, '2026-11-16').change?.seconds, 30);
     // 바닥에 닿아 있으면 더 바꾸지 않는다(15초도 안 준다)
     const atFloor = logged({ '2026-11-02': [rest(40, { p: 120, c: 180, f: 120 })], '2026-11-09': [rest(40, { p: 120, c: 180, f: 120 })] },
@@ -102,6 +103,54 @@ describe('restLearn — 줄이기', () => {
     const second = reviewRestLearn(state.x!, '2026-11-30');
     assert.equal(second.change?.kind, 'shorter');
     assert.equal(second.change?.seconds, 75);
+  });
+});
+
+describe('restLearn — 세지 않는 휴식', () => {
+  it('15초 밑의 휴식은 적지 않는다 — 세트를 나중에 몰아 적은 것이지 덜 쉰 것이 아니다', () => {
+    assert.equal(REST_MIN_LEARN_SECONDS, 15);
+    const state: RestLearnState = { x: emptyRestLearn() };
+    assert.equal(noteRest(state, 'x', '2026-11-02', rest(3)), state, '3초 — 그대로');
+    assert.equal(noteRest(state, 'x', '2026-11-02', rest(14)), state, '14초 — 그대로');
+    assert.equal(noteRest(state, 'x', '2026-11-02', rest(15)).x!.sessions[0]!.rests.length, 1, '15초부터 적는다');
+    // 몰아 적은 날이 두 번 있어도 휴식을 줄이지 않는다(전에는 가운데 값이 몇 초로 내려가 바닥까지 줄었다)
+    const entry = logged({ '2026-11-02': [rest(2), rest(3), rest(150)], '2026-11-09': [rest(4), rest(1), rest(140)] });
+    assert.equal(reviewRestLearn(entry, '2026-11-16').change, null);
+  });
+
+  it('예전에 적힌 15초 밑의 휴식도 판단에 쓰지 않는다', () => {
+    const old: RestLearnEntry = {
+      ...emptyRestLearn(),
+      sessions: [
+        { date: '2026-11-02', rests: [rest(3), rest(5), rest(150)] },
+        { date: '2026-11-09', rests: [rest(2), rest(4), rest(145)] },
+      ],
+    };
+    assert.equal(reviewRestLearn(old, '2026-11-16').change, null);
+    // 진짜로 덜 쉰 날은 그대로 줄인다 — 섞여 있어도
+    const real: RestLearnEntry = {
+      ...emptyRestLearn(),
+      sessions: [
+        { date: '2026-11-02', rests: [rest(3), rest(88), rest(95)] },
+        { date: '2026-11-09', rests: [rest(92), rest(2), rest(100)] },
+      ],
+    };
+    assert.equal(reviewRestLearn(real, '2026-11-16').change?.kind, 'shorter');
+  });
+
+  it('가볍게 하는 주 · 돌아오는 주에는 적지 않는다 — 무게를 덜 드는 주라 덜 쉬어도 되는 게 당연하다', () => {
+    assert.equal(restLearnPaused({ deload: true }), true);
+    assert.equal(restLearnPaused({ comeback: true }), true);
+    assert.equal(restLearnPaused({ deload: false, comeback: false }), false);
+    assert.equal(restLearnPaused({}), false);
+    const state: RestLearnState = { x: emptyRestLearn() };
+    assert.equal(noteRest(state, 'x', '2026-11-02', rest(80), { comeback: true }), state);
+    assert.equal(noteRest(state, 'x', '2026-11-02', rest(80), { deload: true }), state);
+    assert.equal(noteRest(state, 'x', '2026-11-02', rest(80), { deload: false, comeback: false }).x!.sessions.length, 1);
+    // 돌아오는 두 주 동안 덜 쉬어도 휴식은 그대로다
+    let comeback: RestLearnState = { x: emptyRestLearn() };
+    for (const date of ['2026-11-02', '2026-11-09']) for (const a of [80, 85, 90]) comeback = noteRest(comeback, 'x', date, rest(a), { comeback: true });
+    assert.equal(reviewRestLearn(comeback.x!, '2026-11-16').change, null);
   });
 });
 

@@ -676,8 +676,8 @@ describe('말', () => {
   });
 
   it('프로그램 칸의 규칙 · 종목 줄의 짝 — 쉬운 말 두 문장, 조사까지', () => {
-    assert.equal(varietyRuleLine(true), '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. 메인 종목은 그대로 둬서 무게가 늘었는지 봅니다.');
-    assert.equal(varietyRuleLine(false), '몇 주마다 보조 종목을 새로 고릅니다. 메인 종목은 그대로 둬서 무게가 늘었는지 봅니다.');
+    assert.equal(varietyRuleLine(true), '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. 먼저 하는 큰 운동은 그대로 둬서 무게가 늘었는지 봅니다.');
+    assert.equal(varietyRuleLine(false), '몇 주마다 보조 종목을 새로 고릅니다. 먼저 하는 큰 운동은 그대로 둬서 무게가 늘었는지 봅니다.');
     assert.equal(alternationLine('레터럴 레이즈'), '격주로 레터럴 레이즈와 번갈아 합니다');
     assert.equal(alternationLine('바벨 컬'), '격주로 바벨 컬과 번갈아 합니다');
     for (const line of [varietyRuleLine(true), varietyHint(block, '2026-12-01', day)!, varietyHint(block, '2027-01-06', day)!, alternationLine('프리처 컬')]) {

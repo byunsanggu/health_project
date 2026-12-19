@@ -240,7 +240,10 @@ describe('피로 신호 — 계획대로 줄인 여유는 피로가 아니다', 
     });
     const drift = fatigue.signals.find((signal) => signal.id === 'rirDrift');
     assert.ok(drift);
-    assert.match(drift.label, /계획\(1개 줄이기\)보다 더 줄었습니다/);
+    // 이유는 쉬운 말로(오늘 화면에 나간다), 숫자는 자세히에만
+    assert.match(drift.label, /같은 무게가 계획보다 더 무겁게 느껴졌습니다/);
+    assert.doesNotMatch(drift.label, /\d|평균|→/);
+    assert.equal(drift.detail, '세트마다 남은 여유 평균 3.0개 → 1.0개 (계획은 1개 줄이기)');
   });
 
   it('처방은 기본 일정(3 → 2 → 1)을 알고 있다 — 따로 안 줘도 계획대로면 조용하다', () => {

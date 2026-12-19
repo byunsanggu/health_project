@@ -198,9 +198,13 @@ export function placeKind(category: string | undefined): PlaceKind {
   return 'other';
 }
 
+/**
+ * 검색 줄에 보이는 종류 이름. 'crossfit' 종류는 실제 장소 분류("… > 크로스핏")를 읽어 가르는 데만 쓰고, 보이는 이름은
+ * 하는 일로 부른다 — 기능 이름에 실제 운동 단체 · 상표 이름을 쓰지 않는다(헬스장 유형 칩 "기능성 운동 박스"와 같은 말).
+ */
 export const KIND_LABELS_KO: Record<PlaceKind, string> = {
   gym: '헬스장',
-  crossfit: '크로스핏',
+  crossfit: '기능성 운동',
   pilates: '필라테스',
   yoga: '요가',
   other: '기타',

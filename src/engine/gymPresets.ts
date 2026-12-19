@@ -99,8 +99,9 @@ export const GYM_PRESETS: readonly GymPreset[] = [
     visibility: 'public',
   },
   {
+    // id는 저장된 헬스장 · 테스트가 쓰는 그대로 둔다. 보이는 이름에는 실제 운동 단체 · 상표 이름을 쓰지 않는다
     id: 'crossfit',
-    label: '크로스핏 박스',
+    label: '기능성 운동 박스',
     hint: '바벨과 랙 위주, 머신은 거의 없는 곳',
     equipmentIds: [
       ...BASE, 'barbell-set', 'dumbbells', 'power-rack', 'pull-up-bar',

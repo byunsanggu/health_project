@@ -92,7 +92,7 @@ export default async function ({ page, url, shot }) {
   const more = page.locator('.record-more');
   if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
   const next = (await page.locator('.sheet.roadmap .roadmap-next').textContent()).trim();
-  check(/메인 종목도 비슷한 종목으로 바꿉니다\(바벨 벤치프레스 → 인클라인 바벨프레스 등\)/.test(next), '내 프로그램 다음 줄: ' + next);
+  check(/먼저 하는 큰 운동도 비슷한 종목으로 바꿉니다\(바벨 벤치프레스 → 인클라인 바벨프레스 등\)/.test(next), '내 프로그램 다음 줄: ' + next);
   await tab(page, '오늘');
 
   // 2) 다음 주 — 3번째 과정. 새 과정 카드에 메인 이야기, 오늘 첫 운동은 인클라인 바벨프레스
@@ -109,14 +109,14 @@ export default async function ({ page, url, shot }) {
   const card = page.locator('.block-news');
   check(await card.count() === 1, '새 과정 카드가 없습니다');
   const label = card.locator('.news-main-label');
-  check((await label.first().textContent()).trim() === '메인 종목도 바꿉니다', '메인 줄 제목: ' + await label.first().textContent());
+  check((await label.first().textContent()).trim() === '먼저 하는 큰 운동도 바꿉니다', '메인 줄 제목: ' + await label.first().textContent());
   const rows = await card.locator('.news-main').allTextContents();
   check(rows.some((row) => row.replace(/\s+/g, ' ').includes('바벨 벤치프레스→인클라인 바벨프레스') ||
     row.replace(/\s+/g, '').includes('바벨벤치프레스→인클라인바벨프레스')), '벤치 → 인클라인 줄이 없습니다: ' + rows.join(' / '));
   check(rows.length >= 4, '바뀐 메인이 너무 적습니다: ' + rows.join(' / '));
   check(/두 과정 뒤 다시 돌아옵니다/.test(await card.locator('.news-main-note').textContent()), '돌아온다는 말이 없습니다');
   const listLabels = await card.locator('.list-label').allTextContents();
-  check(!listLabels.some((text) => /메인은 그대로/.test(text)), '메인이 바뀌는데 "메인은 그대로"라고 합니다: ' + listLabels.join(' / '));
+  check(!listLabels.some((text) => /큰 운동은 그대로/.test(text)), '메인이 바뀌는데 "메인은 그대로"라고 합니다: ' + listLabels.join(' / '));
   // 보조 종목 목록은 접혀 있다 — "바뀐 보조 종목 N개 보기 ›" 하나, 누르면 그 자리에서 펼친다
   const toggle = card.locator('.news-accessory-toggle');
   check(await toggle.count() === 1 && /^바뀐 보조 종목 \d+개 보기 ›$/.test((await toggle.textContent()).trim()), '보조 종목 접기 줄: ' + await toggle.textContent().catch(() => '없음'));
@@ -151,9 +151,9 @@ export default async function ({ page, url, shot }) {
   await tab(page, '내 정보');
   const rule = page.locator('.variety-rule');
   const ruleText = (await rule.textContent()).trim();
-  check(ruleText === '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. 메인 종목은 그대로 둬서 무게가 늘었는지 보고, 두 과정마다 비슷한 종목으로 바꿨다가 다시 돌아옵니다.',
+  check(ruleText === '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. 먼저 하는 큰 운동은 그대로 둬서 무게가 늘었는지 보고, 두 과정마다 비슷한 종목으로 바꿨다가 다시 돌아옵니다.',
     '규칙: ' + ruleText);
-  check((await page.locator('.refresh-open').textContent()).trim() === '보조 종목 새로 고르기 · 메인은 그대로', '새로 고르기 링크가 없습니다');
+  check((await page.locator('.refresh-open').textContent()).trim() === '보조 종목 새로 고르기 · 먼저 하는 큰 운동은 그대로', '새로 고르기 링크가 없습니다');
   await shotBoth(page, shot, '4-program', rule);
   // 보조 종목 새로 고르기 — 짝 메인은 그대로
   await page.locator('.refresh-open').click();
@@ -174,7 +174,7 @@ export default async function ({ page, url, shot }) {
   check(back.program.templates[0].slots[0].exerciseId === 'barbell-bench-press', '5번째 과정에 벤치로 돌아오지 않았습니다');
   check(!back.program.mainHomes, '돌아왔는데 짝 기록이 남았습니다');
   const backLabel = (await page.locator('.block-news .news-main-label').first().textContent()).trim();
-  check(backLabel === '메인 종목은 처음 종목으로 돌아옵니다', '돌아오는 카드 제목: ' + backLabel);
+  check(backLabel === '먼저 하는 큰 운동은 처음 종목으로 돌아옵니다', '돌아오는 카드 제목: ' + backLabel);
   check(/지난번 이 종목 기록에서 이어 갑니다/.test(await page.locator('.block-news .news-main-note').textContent()), '이어 간다는 말이 없습니다');
   // 오늘 첫 운동은 바벨 벤치프레스 — 석 달 전 지난번 기록(80kg × 8회)에서 이어 간다: "8회 → 9회 도전!"
   const backLead = (await page.locator('.simple-row.first-card').textContent()).replace(/\s+/g, ' ');

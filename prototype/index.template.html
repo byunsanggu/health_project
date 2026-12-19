@@ -617,6 +617,7 @@ input[type="search"] {
 .signal { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px; align-items: start; font-size: 12.5px; padding: 8px 0; border-top: 1px solid var(--line-soft); }
 .signal:first-of-type { border-top: 0; padding-top: 0; }
 .signal .w { font-family: var(--mono); font-size: 11px; color: var(--zone-hard); padding-top: 2px; }
+.signal .signal-detail { display: block; margin-top: 2px; }
 
 .delta-list { display: grid; gap: 0; }
 .delta {
@@ -2318,6 +2319,18 @@ button.set-unit { padding: 2px 2px; border: 0; background: none; color: inherit;
 .comeback .sheet-head .meta { color: var(--accent); font-family: var(--sans); }
 .comeback.on { border-color: var(--line); }
 .comeback.on .sheet-head .meta { color: var(--muted); }
+/* 쉬다 온 날 묻는 카드 — 한 덩어리로 짧게: 묻는 말 · 답 셋 한 줄 · 조용한 글자 둘(자세히 · 원래 무게로 하기) */
+.comeback.ask .sheet-head { padding: 9px 13px; }
+.comeback-body { padding: 10px 13px 4px; gap: 8px; }
+.comeback-q { margin: 0; font-size: 14px; line-height: 1.4; color: var(--ink); }
+.comeback-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.comeback-choice { min-height: 44px; padding: 0 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: var(--ink); font-family: var(--sans); font-size: 14px; font-weight: 600; cursor: pointer; }
+.comeback-choice:hover, .comeback-choice:focus-visible { border-color: var(--accent); color: var(--accent); }
+.comeback-notes { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.comeback-notes b { color: var(--ink); font-weight: 600; }
+.comeback-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.comeback-foot .link-btn { min-height: 40px; margin: 0; padding: 0 2px; border: 0; background: none; color: var(--muted); font-family: var(--sans); font-size: 13.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.comeback-foot .link-btn:hover, .comeback-foot .link-btn:focus-visible { color: var(--accent); }
 
 /*
  * 약속. 연속 카드 바로 위다 — "이번 주 3/4"를 읽은 사람이 다음에 봐야
@@ -2583,7 +2596,10 @@ p.today-plan { min-height: 0; cursor: default; }
 .pain-ask { border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: var(--surface); }
 .pain-ask-q { margin: 0 0 10px; font-size: 15px; }
 .pain-ask-row { display: flex; gap: 8px; }
-.pain-ask-row .pick { flex: 1 1 0; min-height: 44px; font-size: 15px; }
+/* 보통의 두 번째 단추 — 흰(어두우면 짙은) 바탕 · 진한 글자 · 테두리. 흐린 칩(pick)처럼 눌러지지 않는 것처럼 보이지 않게 */
+.secondary-btn { min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: var(--ink); font-family: var(--sans); font-size: 15px; font-weight: 600; cursor: pointer; }
+.secondary-btn:hover, .secondary-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
+.pain-ask-row .secondary-btn { flex: 1 1 0; }
 .done-card .done-title { font-size: 20px; margin: 0 0 6px; }
 .done-card .done-next { font-size: 15px; margin: 0 0 12px; }
 .done-card .cool-offer { display: block; width: 100%; min-height: 48px; margin-bottom: 8px; border: 1px solid var(--accent); background: none; color: var(--accent); font-size: 15px; font-weight: 600; text-align: center; }
@@ -3072,7 +3088,8 @@ button.focus-progress:active { background: var(--surface-2); }
 .link-btn.add-lift-open { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 44px; margin: 0; padding: 0 12px; border: 1px dashed var(--line); border-radius: 12px; background: none; color: var(--accent); font-family: var(--sans); font-size: 15px; font-weight: 600; text-decoration: none; cursor: pointer; }
 .link-btn.add-lift-open:hover, .link-btn.add-lift-open:focus-visible { border-color: var(--accent); }
 .add-lift-plus { font-weight: 700; }
-.screen > .add-lift-open { margin: 10px 0 8px; }
+.screen > .add-lift-open { margin: 12px 0 8px; }
+.screen > .first-hint { margin: 8px 0 0; }
 .focus-list-add { margin-top: 10px; }
 button.solo-progress { width: 100%; }
 .focus-list-leave { justify-self: center; min-height: 44px; padding: 0 10px; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }

@@ -399,9 +399,9 @@ describe('기록이 이어진다 — 종목마다 따로', () => {
       mainSwaps: [{ from: '인클라인 바벨프레스', to: '바벨 벤치프레스', back: true }],
     });
     assert.ok(map.gains.some((line) => line.startsWith('인클라인 바벨프레스')), map.gains.join(' / '));
-    assert.match(map.next, /메인 종목은 처음 종목으로 돌아갑니다\(인클라인 바벨프레스 → 바벨 벤치프레스\)/);
+    assert.match(map.next, /먼저 하는 큰 운동은 처음 종목으로 돌아갑니다\(인클라인 바벨프레스 → 바벨 벤치프레스\)/);
     const plain = programRoadmap({ block, today: '2026-04-28', goals: ['hypertrophy'], style: 'hypertrophy', templates, history });
-    assert.match(plain.next, /메인 종목은 그대로/);
+    assert.match(plain.next, /먼저 하는 큰 운동은 그대로/);
   });
 });
 
@@ -414,10 +414,10 @@ describe('화면의 말', () => {
     assert.deepEqual(away[0], { from: '바벨 벤치프레스', to: '인클라인 바벨프레스', back: false });
     const news = mainSwapNews(away);
     assert.equal(news.length, 1);
-    assert.equal(news[0]!.title, '메인 종목도 바꿉니다');
+    assert.equal(news[0]!.title, '먼저 하는 큰 운동도 바꿉니다');
     assert.match(news[0]!.note, /두 과정 뒤 다시 돌아옵니다/);
     const back = mainSwapNews(mainSwapNames(mainSwapsBetween(programs[3]!, programs[4]!)));
-    assert.equal(back[0]!.title, '메인 종목은 처음 종목으로 돌아옵니다');
+    assert.equal(back[0]!.title, '먼저 하는 큰 운동은 처음 종목으로 돌아옵니다');
     assert.deepEqual(back[0]!.rows[0], { from: '인클라인 바벨프레스', to: '바벨 벤치프레스', back: true });
     assert.match(back[0]!.note, /지난번 이 종목 기록에서 이어 갑니다/);
     const changes = programChanges(programs[1]!, programs[2]!);
@@ -435,21 +435,21 @@ describe('화면의 말', () => {
     const day = varietyDayOf(weekTemplates[0]);
     const swaps = () => mainSwapNames(planMainSwaps(programs[1]!, base, 'intermediate', { block: 3 }));
     const line = varietyHint(block, deload, day, () => true, swaps);
-    assert.equal(line, '다음 주부터 보조 종목을 새로 고르고 메인도 바꿉니다 · 바벨 벤치프레스 → 인클라인 바벨프레스 등');
+    assert.equal(line, '다음 주부터 보조 종목을 새로 고르고 먼저 하는 큰 운동도 바꿉니다 · 바벨 벤치프레스 → 인클라인 바벨프레스 등');
     // 그날 메인이 안 바뀌면 예전 줄 그대로
     assert.equal(varietyHint(block, deload, day, () => true, () => []), '다음 주부터 보조 종목을 새로 고릅니다 · 바벨 벤치프레스 · 랫 풀다운은 그대로');
     // 쌓는 주에는 메인 이야기를 하지 않는다
     const week1 = varietyHint(block, addDays(block.startedOn, 1), day, () => true, swaps);
-    assert.ok(week1 && !/메인/.test(week1) && /그대로/.test(week1), String(week1));
-    assert.equal(mainSwapHint([{ from: 'A', to: 'B', back: true }], false), '다음 주부터 메인은 처음 종목으로 돌아갑니다 · A → B');
+    assert.ok(week1 && !/메인|큰 운동/.test(week1) && /그대로/.test(week1), String(week1));
+    assert.equal(mainSwapHint([{ from: 'A', to: 'B', back: true }], false), '다음 주부터 먼저 하는 큰 운동은 처음 종목으로 돌아갑니다 · A → B');
     assert.equal(mainSwapNextLine([]), null);
   });
 
   it('프로그램 칸 — 메인이 바뀌는 프로그램만 한 마디 더, 두 문장', () => {
     const rotating = varietyRuleLine(true, true);
-    assert.equal(rotating, '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. 메인 종목은 그대로 둬서 무게가 늘었는지 보고, 두 과정마다 비슷한 종목으로 바꿨다가 다시 돌아옵니다.');
+    assert.equal(rotating, '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. 먼저 하는 큰 운동은 그대로 둬서 무게가 늘었는지 보고, 두 과정마다 비슷한 종목으로 바꿨다가 다시 돌아옵니다.');
     assert.equal(rotating.split('. ').length, 2);
-    assert.equal(varietyRuleLine(true), '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. 메인 종목은 그대로 둬서 무게가 늘었는지 봅니다.');
+    assert.equal(varietyRuleLine(true), '같은 부위를 주마다 다른 종목으로 번갈아 하고, 몇 주마다 종목을 새로 고릅니다. 먼저 하는 큰 운동은 그대로 둬서 무게가 늘었는지 봅니다.');
     // 집(덤벨 · 매트) — 바꿀 짝이 없으면 그 말은 없다
     const home = answers('intermediate', 4, ['floor', 'dumbbells']);
     assert.equal(mainsRotate(buildProgram(home, 'intermediate'), home, 'intermediate'), false);

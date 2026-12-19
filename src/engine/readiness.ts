@@ -11,8 +11,10 @@ import type {
 
 export interface FatigueSignal {
   id: string;
-  /** 사용자에게 보여줄 한 줄. "왜 디로드를 권하는지"를 그대로 설명한다. */
+  /** 사용자에게 보여줄 한 줄. "왜 디로드를 권하는지"를 쉬운 말로 설명한다(가볍게 하는 주의 이유로 오늘 화면에 나간다). */
   label: string;
+  /** 숫자로 본 근거 — 있으면 기록 탭 "자세히"의 피로 신호 카드에만 덧붙인다("세트마다 남은 여유 평균 1.8개 → 0.7개") */
+  detail?: string;
   /** 판정 점수 기여분 */
   weight: number;
 }
@@ -89,11 +91,14 @@ export function assessFatigue(input: FatigueInput): FatigueAssessment {
   const lastRir = comparable ? averageRir(lastWeek) : null;
   const plannedDrop = input.plannedRir ? Math.max(0, input.plannedRir.lastWeek - input.plannedRir.thisWeek) : 0;
   if (thisRir !== null && lastRir !== null && lastRir - thisRir - plannedDrop >= 1) {
+    // 이유는 쉬운 말로(오늘 화면 "가볍게 하는 주입니다 … 이유:"에 나간다) — 평균 몇 개 → 몇 개는 자세히(detail)에만
     signals.push({
       id: 'rirDrift',
       label: plannedDrop > 0
-        ? `세트마다 남은 여유가 평균 ${lastRir.toFixed(1)}개 → ${thisRir.toFixed(1)}개로, 계획(${plannedDrop}개 줄이기)보다 더 줄었습니다. 같은 무게가 더 무겁게 느껴지는 상태입니다`
-        : `세트마다 남은 여유가 평균 ${lastRir.toFixed(1)}개 → ${thisRir.toFixed(1)}개로 줄었습니다. 같은 무게가 더 무겁게 느껴지는 상태입니다`,
+        ? '같은 무게가 계획보다 더 무겁게 느껴졌습니다. 세트마다 남는 힘이 지난주보다 많이 줄었습니다'
+        : '같은 무게가 지난주보다 더 무겁게 느껴졌습니다. 세트마다 남는 힘이 줄었습니다',
+      detail: `세트마다 남은 여유 평균 ${lastRir.toFixed(1)}개 → ${thisRir.toFixed(1)}개` +
+        (plannedDrop > 0 ? ` (계획은 ${plannedDrop}개 줄이기)` : ''),
       weight: 2,
     });
   }

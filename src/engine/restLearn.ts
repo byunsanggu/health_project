@@ -49,6 +49,11 @@ export const REST_LENGTHEN_STEP = 30;
 export const REST_LENGTHEN_CAP = 1.5;
 /** 다음 세트 횟수가 이만큼 이상 떨어지면(같은 무게에서) 짧게 쉰 탓으로 본다 */
 export const REST_DROP_REPS = 2;
+/**
+ * 이보다 짧은 휴식은 쉰 시간으로 치지 않는다 — 세트를 다 하고 나서 몰아 적으면(완료를 연달아 누르면) 휴식이 몇 초로
+ * 찍힌다. 그건 덜 쉰 게 아니라 나중에 적은 것이다. 이런 기록이 섞이면 가운데 값이 내려가 휴식이 잘못 줄어든다.
+ */
+export const REST_MIN_LEARN_SECONDS = 15;
 /** 종목마다 남겨 두는 날 수 — 판단에는 최근 것만 쓴다 */
 const KEEP_SESSIONS = 6;
 const KEEP_RESTS = 24;
@@ -139,10 +144,26 @@ export function applyRestLearn(computedSeconds: number, entry: RestLearnEntry | 
   return seconds === computedSeconds ? null : seconds;
 }
 
-/** 휴식 한 번을 적는다 — 그 종목 그날 기록에 더한다. 그만 배우기로 한 종목은 적지 않는다. */
-export function noteRest(state: RestLearnState, exerciseId: string, date: string, record: RestRecord): RestLearnState {
+/**
+ * 쉬는 시간을 배우지 않는 주인가 — 가볍게 하는 주(무게 90% · 세트 절반)와 돌아오는 주(쉬다 와서 무게 · 세트를 줄인 주).
+ * 무게를 덜 든 주라 덜 쉬어도 되는 게 당연하다. 그걸 평소 휴식으로 배우면 원래 무게로 돌아간 주의 휴식이 모자란다.
+ */
+export function restLearnPaused(week: { deload?: boolean; comeback?: boolean }): boolean {
+  return Boolean(week.deload || week.comeback);
+}
+
+/**
+ * 휴식 한 번을 적는다 — 그 종목 그날 기록에 더한다. 그만 배우기로 한 종목 · 15초 밑의 휴식(나중에 몰아 적은 세트) ·
+ * 배우지 않는 주(가볍게 하는 주 · 돌아오는 주 — week를 주면)는 적지 않는다(받은 state를 그대로 돌려준다).
+ */
+export function noteRest(
+  state: RestLearnState, exerciseId: string, date: string, record: RestRecord,
+  week?: { deload?: boolean; comeback?: boolean },
+): RestLearnState {
   const entry = state[exerciseId] ?? emptyRestLearn();
   if (entry.off) return state;
+  if (record.a < REST_MIN_LEARN_SECONDS) return state;
+  if (week && restLearnPaused(week)) return state;
   const sessions = entry.sessions.slice();
   const last = sessions[sessions.length - 1];
   if (last && last.date === date) sessions[sessions.length - 1] = { date, rests: last.rests.concat([record]).slice(-KEEP_RESTS) };
@@ -193,8 +214,10 @@ export interface RestReview {
 export function reviewRestLearn(entry: RestLearnEntry, today: string): RestReview {
   const none = { entry, change: null };
   if (entry.off) return none;
-  const days = entry.sessions.filter((session) => session.date < today && (!entry.since || session.date >= entry.since) &&
-    session.rests.length > 0);
+  // 15초 밑의 휴식(나중에 몰아 적은 세트)은 예전 기록에 남아 있어도 보지 않는다
+  const days = entry.sessions
+    .map((session) => ({ ...session, rests: session.rests.filter((rest) => rest.a >= REST_MIN_LEARN_SECONDS) }))
+    .filter((session) => session.date < today && (!entry.since || session.date >= entry.since) && session.rests.length > 0);
   if (days.length < REST_LEARN_SESSIONS) return none;
   const latest = days[days.length - 1]!;
   const lastRest = latest.rests[latest.rests.length - 1]!;

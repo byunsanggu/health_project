@@ -3309,10 +3309,11 @@
       /*
        * 쉬는 시간 배우기에 적을 것 — 같은 운동의 세트 사이 휴식만. 마지막 세트 뒤(다음 운동으로 옮기는 시간) · 슈퍼세트에서
        * 짝으로 옮기는 시간 · 직접 정한 휴식은 적지 않는다(restRx가 learn을 안 붙인다).
-       * 가볍게 하는 주에도 적지 않는다 — 무게를 90%로 · 세트를 절반으로 하는 주라 덜 쉬어도 되는 게 당연하다. 그걸 평소 휴식으로
-       * 배우면 다음 주 무거운 세트의 휴식이 줄어든다(줄인 뒤 횟수가 떨어져야 되돌리는데, 그때는 이미 한 주를 모자라게 쉰 뒤다).
+       * 가볍게 하는 주 · 돌아오는 주(쉬다 와서 무게를 내린 주)에도 적지 않는다(엔진 restLearnPaused) — 무게를 덜 드는 주라 덜 쉬어도
+       * 되는 게 당연하다. 그걸 평소 휴식으로 배우면 원래 무게로 돌아간 주의 휴식이 줄어든다(줄인 뒤 횟수가 떨어져야 되돌리는데,
+       * 그때는 이미 한 주를 모자라게 쉰 뒤다).
        */
-      learn: !override && prescription.learn && !(state.plan && state.plan.phase === 'deload') ? {
+      learn: !override && prescription.learn && !E.restLearnPaused(restLearnWeek()) ? {
         p: seconds, c: prescription.learn.computed, f: prescription.learn.floor, plus: 0, minus: 0,
         prevReps: lift.sets[setIndex].reps, prevKg: lift.sets[setIndex].weightKg,
       } : null,
@@ -3402,17 +3403,26 @@
     stopRest();
   }
 
-  /** 끝난 휴식을 적는다('person' 사람이 끝냈다 · 'timer' 시간이 다 됐다). 다음 세트를 끝내면 그 세트를 붙인다(completeSet) */
+  /** 이번 주가 쉬는 시간을 배우지 않는 주인가(엔진 restLearnPaused) — 가볍게 하는 주 · 돌아오는 주 */
+  function restLearnWeek() {
+    return { deload: Boolean(state.plan && state.plan.phase === 'deload'), comeback: Boolean(activeComeback()) };
+  }
+
+  /**
+   * 끝난 휴식을 적는다('person' 사람이 끝냈다 · 'timer' 시간이 다 됐다). 다음 세트를 끝내면 그 세트를 붙인다(completeSet).
+   * 15초 밑(세트를 나중에 몰아 적은 것) · 배우지 않는 주는 엔진이 적지 않는다 — 그때는 다음 세트도 붙이지 않는다.
+   */
   function noteRestEnd(by) {
     var rest = state.rest;
     var learn = rest && rest.learn;
     if (!learn || !rest.startedAt || !state.todayDate) return;
     rest.learn = null;
-    state.restLearn = E.noteRest(state.restLearn || {}, rest.exerciseId, state.todayDate, {
+    var before = state.restLearn || {};
+    state.restLearn = E.noteRest(before, rest.exerciseId, state.todayDate, {
       p: learn.p, c: learn.c, f: learn.f, a: Math.max(0, Math.round((Date.now() - rest.startedAt) / 1000)), by: by,
       plus: learn.plus, minus: learn.minus, prevReps: learn.prevReps, prevKg: learn.prevKg,
-    });
-    state.restLearnNext = rest.exerciseId;
+    }, restLearnWeek());
+    state.restLearnNext = state.restLearn !== before ? rest.exerciseId : null;
   }
 
   /** 이 종목 휴식을 바꿨다는 한 줄 — 아직 안 보여 준 것이면 꺼내고(이번 휴식에 보인다) 본 것으로 적는다 */
@@ -5378,6 +5388,7 @@
       // 내가 만든 운동은 세팅 순서가 없다 — "가서 세팅부터 같이 봐요"라고 해 놓고 아무 말도 안 하게 되므로 하지 않는다
       firstTime: nameSpoken(nextLift.exercise) && !triedBefore(nextLift.exercise) && E.hasSetting(nextLift.exercise),
       seconds: Math.round(restRemaining() / 15) * 15,
+      fresh: coachMix(),
     }));
     var said = coachSay(lines);
     rest.talkEnds = Date.now() + spokenSeconds(said) * 1000;
@@ -5635,7 +5646,7 @@
             el('span', { class: 'name', text: '앞으로도 이걸로' }),
             // 메인 자리는 과정이 바뀌어도 그 운동으로 이어 간다(기록도 그 운동 것으로) — 보조 · 작은 운동은 과정이 바뀔 때 새로 고른다
             el('span', { class: 'plan-sets', text: slot.role === 'primary'
-              ? '켜고 고르면 메인을 그 운동으로 바꿉니다 — 다음 과정에도 이어 갑니다'
+              ? '켜고 고르면 먼저 하는 큰 운동을 그 운동으로 바꿉니다 — 다음 과정에도 이어 갑니다'
               : '켜고 고르면 이 자리를 그 운동으로 바꿉니다 — 이번 과정이 끝날 때까지' }),
           ]),
         ]);
@@ -7643,7 +7654,7 @@
       body.push(el('div', { class: 'list-label', text: '이번 과정 목표' }));
       body.push(el('p', { class: 'hint-line', text: profile.label + ' — ' + (state.style === 'hypertrophy'
         ? '위의 평소 스타일대로 합니다.'
-        : '이번 과정 동안은 메인 ' + E.repLabel(profile.repRanges.primary) + '로 합니다(종목마다 직접 정한 반복이 먼저).') +
+        : '이번 과정 동안은 먼저 하는 큰 운동을 ' + E.repLabel(profile.repRanges.primary) + '로 합니다(종목마다 직접 정한 반복이 먼저).') +
         ' 내 정보 › 운동 횟수 · 목표 바꾸기 › 자세히에서 바꿉니다.' }));
     }
 
@@ -8251,34 +8262,43 @@
     var pending = pendingComeback();
     if (!pending) return null;
 
-    var body = el('div', { class: 'sheet-body' }, [
-      el('p', { class: 'hint-line', text: '왜 쉬셨나요? 답에 따라 내리는 폭이 다릅니다.' }),
+    /*
+     * 한 덩어리로 짧게 — 묻는 말 한 줄, 답 셋(한 줄에 나란히), 그 아래 조용한 글자 둘("자세히" · "원래 무게로 하기").
+     * 답마다 무엇이 달라지는지는 "자세히"에 접어 둔다. 전에는 답마다 설명 두 줄씩 382px이라, 이 카드 하나로 360폭 화면에서
+     * 첫 운동이 시작 단추 아래로 밀렸다.
+     */
+    var more = Boolean(state.comebackMore);
+    var body = el('div', { class: 'sheet-body comeback-body' }, [
+      el('p', { class: 'comeback-q', text: '왜 쉬셨나요? 답에 따라 무게를 내리는 폭이 다릅니다.' }),
+      el('div', { class: 'comeback-choices', role: 'group', 'aria-label': '쉰 까닭' }, E.LAYOFF_REASONS.map(function (item) {
+        return el('button', {
+          type: 'button', class: 'comeback-choice', 'data-reason': item.reason, text: item.label,
+          'aria-label': item.label + ' — ' + item.note,
+          onclick: function () { state.comebackMore = false; startComeback(pending.last, item.reason); },
+        });
+      })),
+      more ? el('ul', { class: 'comeback-notes' }, E.LAYOFF_REASONS.map(function (item) {
+        return el('li', {}, [el('b', { text: item.label }), el('span', { text: ' ' + item.note })]);
+      })) : null,
+      el('div', { class: 'comeback-foot' }, [
+        el('button', {
+          type: 'button', class: 'link-btn comeback-more', 'aria-expanded': String(more), text: more ? '접기' : '자세히',
+          onclick: function () { state.comebackMore = !more; render(); },
+        }),
+        el('button', {
+          type: 'button', class: 'link-btn comeback-no', text: '원래 무게로 하기',
+          onclick: function () {
+            state.comebackDeclined = pending.last;
+            state.comebackMore = false;
+            persist();
+            pushLog('복귀', '원래 무게로 갑니다. 무겁거든 세트 화면에서 내리셔도 됩니다.');
+            render();
+          },
+        }),
+      ]),
     ]);
 
-    body.appendChild(el('div', { class: 'summary-list' }, E.LAYOFF_REASONS.map(function (item) {
-      return el('button', {
-        type: 'button', class: 'menu-row',
-        onclick: function () { startComeback(pending.last, item.reason); },
-      }, [
-        el('span', { class: 'plan-main' }, [
-          el('span', { class: 'name', text: item.label }),
-          el('span', { class: 'plan-sets', text: item.note }),
-        ]),
-        el('span', { class: 'detail', text: '›' }),
-      ]);
-    })));
-
-    body.appendChild(el('button', {
-      type: 'button', class: 'finish quiet', text: '아니요, 원래 무게로 하겠습니다',
-      onclick: function () {
-        state.comebackDeclined = pending.last;
-        persist();
-        pushLog('복귀', '원래 무게로 갑니다. 무겁거든 세트 화면에서 내리셔도 됩니다.');
-        render();
-      },
-    }));
-
-    return el('div', { class: 'sheet comeback' }, [
+    return el('div', { class: 'sheet comeback ask' }, [
       el('div', { class: 'sheet-head' }, [
         el('h3', { text: pending.plan.title }),
         el('span', { class: 'meta', text: pending.plan.gapDays + '일' }),
@@ -8578,14 +8598,18 @@
           return simplePlanRow(lift, null);
         })));
       }
-      // 오늘 목록 맨 아래 — 조용한 한 줄 "＋ 운동 추가"(전에는 자세히 보기 › 편집 › 종목 추가, 세 번 눌러야 있었다)
-      screen.appendChild(addLiftRow());
-      // 지금 종목이 언제까지인지 한 줄 — 시작 전에만(조용히, 목록 바로 아래). 운동하는 날에만(varietyLine이 거른다)
-      var variety = beforeStart ? varietyLine() : null;
-      if (variety) screen.appendChild(variety);
+      /*
+       * 운동 그림 바로 아래에 그 그림을 설명하는 글(첫날 안내 · 지금 종목이 언제까지인지), 그다음 "＋ 운동 추가".
+       * 전에는 안내 글이 점선 칸 바로 밑에 붙어 그 칸의 설명처럼 읽혔다.
+       */
       if (!state.started && !everClosedWorkout()) {
         screen.appendChild(el('p', { class: 'hint-line first-hint', text: '첫 운동부터 차례로 합니다. 그림이나 이름을 누르면 동작을 보여 드립니다.' }));
       }
+      // 지금 종목이 언제까지인지 한 줄 — 시작 전에만(조용히, 목록 바로 아래). 운동하는 날에만(varietyLine이 거른다)
+      var variety = beforeStart ? varietyLine() : null;
+      if (variety) screen.appendChild(variety);
+      // 오늘 목록 맨 아래 — 조용한 한 줄 "＋ 운동 추가"(전에는 자세히 보기 › 편집 › 종목 추가, 세 번 눌러야 있었다)
+      screen.appendChild(addLiftRow());
     }
 
     // 오늘만 뺀 종목 — 목록에서 사라졌다고 잊히지 않게, 되돌릴 수 있게
@@ -8769,11 +8793,11 @@
       el('p', { class: 'pain-ask-q', text: '지난번에 ' + withParticleJs(where, '이/가') + ' 아프다고 하셨습니다. 오늘은 어떻습니까?' }),
       el('div', { class: 'pain-ask-row' }, [
         el('button', {
-          type: 'button', class: 'pick pain-ask-ok', text: '괜찮습니다',
+          type: 'button', class: 'secondary-btn pain-ask-ok', text: '괜찮습니다',
           onclick: function () { state.painAsk = { date: state.todayDate, answer: 'ok' }; persist(); render(); },
         }),
         el('button', {
-          type: 'button', class: 'pick pain-ask-hurt', text: '아직 아픕니다',
+          type: 'button', class: 'secondary-btn pain-ask-hurt', text: '아직 아픕니다',
           onclick: function () {
             state.painAsk = { date: state.todayDate, answer: 'hurt' };
             // 지난번 점수를 넣어 두고 고치게 한다 — 0부터 다시 고르게 하지 않는다
@@ -12071,7 +12095,7 @@
         if (then && set.weightKg > then.weightKg) { last = then.weightKg; state.coachSaid[liftIndex + ':heavier'] = true; }
       }
       return E.restFeedbackLine(style, { reps: set.reps, repsMin: set.targetReps.min, repsMax: set.targetReps.max, weightKg: set.weightKg, lastWeightKg: last, at: at,
-        seconds: isHold(lift.exercise) });
+        seconds: isHold(lift.exercise), fresh: coachMix() });
     }
     if (kind === 'cue' && next) {
       // 오늘 이 종목에서 아직 안 한 고치는 말 하나 — 없으면 동작 설명(빡센 코치는 짧은 말만), 그것도 없으면 격려
@@ -12469,7 +12493,7 @@
             el('span', { class: 'count-tempo', text: '꺼짐' }),
           ]));
     }
-    // 주간 리그 — 그만두는 곳(참여는 기록 탭의 리그 카드에서)
+    // 주간 리그 — 참여하는 곳 · 그만두는 곳. 기록 탭의 참여 카드는 두 주 연속 약속을 지킨 뒤에야 뜨므로, 그 전에는 여기 한 줄이 참여하는 길이다
     if (leagueJoined()) {
       body.appendChild(el('div', { class: 'list-label', text: '주간 리그' }));
       body.appendChild(el('button', { type: 'button', class: 'nudge-row league-leave', onclick: openLeagueLeave }, [
@@ -12478,6 +12502,16 @@
           el('span', { class: 'hint-line', text: state.league.nickname + ' · ' + E.leagueLabel(state.league.step) + ' — 그만두면 리그 기록을 지웁니다.' }),
         ]),
         el('span', { class: 'count-tempo', text: '참여 중' }),
+      ]));
+    } else if (Remote.configured()) {
+      body.appendChild(el('div', { class: 'list-label', text: '주간 리그' }));
+      body.appendChild(el('button', { type: 'button', class: 'nudge-row league-join-row', onclick: openLeagueJoin }, [
+        el('span', {}, [
+          el('b', { text: '주간 리그 참여하기' }),
+          el('span', { class: 'hint-line', text: (leagueOnline() ? '' : '로그인하면 참여할 수 있습니다. ') +
+            '같은 단계 15명이 한 주 점수로 겨룹니다. 같은 조 사람에게는 별명 · 점수 · 약속을 지켰는지만 보입니다.' }),
+        ]),
+        el('span', { class: 'count-tempo', text: '참여 안 함' }),
       ]));
     }
     return el('div', { class: 'sheet coach-settings' }, [
@@ -13515,9 +13549,12 @@
 
     // 1. 위 한 줄 — 목록 · 몇 번째 운동 · ⋯
     stage.appendChild(el('div', { class: 'stage-top' }, [
+      // ‹ 목록 — PT와 같이 운동 안의 목록 창(남은 운동으로 가기 · ＋ 운동 추가). 오늘 화면으로 나가는 길은 그 창 맨 아래 글자 링크
+      // (전에는 바로 오늘 화면으로 나가서, PT와 같은 단추가 다른 일을 했다). 하던 운동 · 휴식은 그대로 둔다
       el('button', {
         type: 'button', class: 'demo-open stage-back', text: '‹ 목록',
-        'aria-label': '오늘 할 것 목록으로', onclick: leaveToList,
+        'aria-label': '오늘 운동 목록 보기', title: '오늘 운동 목록 — 다른 운동으로 가거나 운동을 추가합니다',
+        onclick: function () { openFocusList(liftIndex); },
       }),
       // 몇 번째 운동 — 누르면 운동 안의 목록 창(PT와 같다): 남은 운동으로 가기 · ＋ 운동 추가 · 오늘 화면으로 나가기
       el('button', {
@@ -14555,6 +14592,7 @@
         // 기계 세팅이 있는 종목만 "가서 세팅부터" — 덤벨에는 세팅할 게 없다. 내가 만든 운동은 세팅 순서가 없다
         firstTime: nameSpoken(next.exercise) && !triedBefore(next.exercise) && E.hasSetting(next.exercise),
         seconds: Math.round(seconds / 15) * 15,
+        fresh: coachMix(),
       }));
       // 쉬는 동안 다음 운동 하는 법 — 이 말에 이어 붙이지 않고, 이동 안내가 끝나고 몇 초 뒤에 따로(coachDuringRest)
       if (state.rest && ptOn() && state.restGuide !== false && !state.coachSaid[nextAt + ':guide']) {
@@ -16479,6 +16517,7 @@
           machineSetting: null,
           firstTime: nameSpoken(nextLift.exercise) && !triedBefore(nextLift.exercise) && E.hasSetting(nextLift.exercise),
           seconds: Math.round(restRemaining() / 15) * 15,
+          fresh: coachMix(),
         }));
         var said = coachSay(lines);
         rest.talkEnds = Date.now() + spokenSeconds(said) * 1000;
@@ -19733,12 +19772,37 @@
     var first = strength.order[Math.min(st.at, strength.order.length - 1)];
     var lift = strength.lifts[first[0]];
     pushLog('서킷', '근력 파트 — ' + strength.lifts.map(function (item) { return item.name; }).join(' · '));
+    // 근력 파트 첫 말 — 아직 첫 세트 앞일 때만(1.6초 안에 세트를 끝냈거나 ‹ 이전을 눌렀으면 지금 말 위에 소개를 덮어쓰지 않는다)
     if (!quiet) setTimeout(function () {
-      if (state.circuitRun === run && run.phase === 'strength' && !run.paused) {
+      if (state.circuitRun === run && run.phase === 'strength' && !run.paused && run.strength === st && st.log.length === 0 && !st.resting) {
         circuitSay(E.circuitStrengthIntroLine(state.coach.style, { name: lift.name, amount: st.reps[first[0]], unit: 'reps' }));
       }
     }, 1600);
     persist();
+  }
+
+  /**
+   * 근력 파트에서 지금 자막에 둘 말 — 쉬는 중이면 다음 세트 안내(쉬기 시작할 때 한 말과 같다), 세트 중이면 지금 세트 한 줄
+   * ("덤벨 벤치프레스 1세트 · 20kg × 8회"). ‹ 이전 · 되돌리기 · 다시 그린 뒤에 지난 말(다른 세트의 휴식 안내)이나 파트 소개가
+   * 남지 않게 자막을 지금 자리에 맞춘다(소리로는 새로 말하지 않는다).
+   */
+  function circuitStrengthNowLine(run) {
+    var st = run && run.strength;
+    var strength = run && run.session.strength;
+    if (!st || !strength) return '';
+    var pair = strength.order[Math.min(st.at, strength.order.length - 1)];
+    var lift = pair ? strength.lifts[pair[0]] : null;
+    if (!lift) return '';
+    if (st.resting) return E.restAnnounceLine(state.coach.style, { seconds: strength.restSeconds, nextSet: pair[1] + 1, nextName: lift.name });
+    return lift.name + ' ' + (pair[1] + 1) + '세트 · ' + circuitWeightText(lift, st.weights[pair[0]]) + ' × ' + st.reps[pair[0]] + '회';
+  }
+
+  /** 자막만 지금 자리에 맞춘다 — 소리 없이 */
+  function circuitShowLine(text) {
+    state.coachLine = text || '';
+    state.focusSayOpen = false;
+    var subtitle = document.getElementById('focus-say');
+    if (subtitle) { subtitle.textContent = state.coachLine; subtitle.classList.remove('open'); }
   }
 
   /** 세트 끝 — 진짜 세트로 오늘 기록에 남기고, 다음 세트까지 쉰다. 마지막 세트였으면 본 운동으로 */
@@ -19831,6 +19895,8 @@
     pushLog('서킷', '근력 파트 <b>' + lift.name + '</b> ' + label + '를 다시 합니다 — 적었던 기록은 뺐습니다.');
     recordTodaySession();
     dropEmptyToday();
+    // 자막은 다시 하는 그 세트 한 줄로 — 앞 휴식 안내("1분 쉬고, …")나 파트 소개가 남아 있지 않게
+    circuitShowLine(circuitStrengthNowLine(run));
     persist();
     render();
     ptToast(lift.name + ' ' + label + '를 다시 합니다', '되돌리기', function () { circuitStrengthUndoBack(snap); });
@@ -19857,6 +19923,7 @@
     }
     pushLog('서킷', '근력 파트 기록을 되살렸습니다.');
     recordTodaySession();
+    circuitShowLine(circuitStrengthNowLine(run));
     persist();
     render();
   }
@@ -20863,6 +20930,8 @@
           view.line,
         ]);
       }
+      // 자막이 비었으면(다시 연 뒤) 지금 자리의 말로 — 첫 세트 앞(파트 소개를 곧 말한다)은 그대로 비워 둔다
+      if (!state.coachLine && (st.log.length > 0 || st.resting)) state.coachLine = circuitStrengthNowLine(run);
       // ‹ 이전 — 근력 파트에서 끝낸 세트가 있으면 가장 최근 것(번갈아 하는 한 바퀴 안에서)으로 돌아가 다시 한다(PT · 혼자와 같은 자리)
       var backEntry = !paused ? st.log[st.log.length - 1] : null;
       if (backEntry && strength.lifts[backEntry.lift]) {
@@ -24307,6 +24376,25 @@
     ]);
   }
 
+  /**
+   * 기록 탭에 리그 참여 카드를 둘 때인가(엔진 leagueJoinCardDue) — 처음 온 사람이 내 선수 카드와 리그 카드, 사다리 둘을 한꺼번에
+   * 보지 않게. 두 주 연속 약속을 지켜 권할 때가 됐거나, 운동 끝 카드의 권하기를 보았거나 "괜찮습니다"를 누른 뒤(한 번 참여했다가
+   * 그만둔 사람 · 로그아웃한 참가자도)에만. 그 전에는 내 정보 › 코치 · 알림의 "주간 리그 참여하기" 한 줄이 참여하는 곳이다.
+   */
+  function leagueJoinCardShown() {
+    var invite = state.leagueInvite || { dismissed: false, offeredOn: null };
+    return E.leagueJoinCardDue({
+      weeks: currentStreak().weeks,
+      thisMonday: state.monday,
+      today: state.todayDate,
+      server: typeof Remote !== 'undefined' && Remote.configured(),
+      joined: leagueJoined(),
+      member: Boolean(state.league),
+      dismissed: invite.dismissed,
+      offeredOn: invite.offeredOn,
+    });
+  }
+
   /** 참여 안 했을 때 — 무엇인지 한 줄과 참여하는 법. 서버가 없으면 단추 없이 말만 */
   function leagueJoinCard() {
     var configured = typeof Remote !== 'undefined' && Remote.configured();
@@ -25550,7 +25638,8 @@
     } else {
       var player = seasonCard();
       if (player) screen.appendChild(player);
-      screen.appendChild(leagueJoinCard());
+      // 리그 참여 안내는 두 주 연속 약속을 지킨 뒤(권할 때)나 권하기를 보았거나 닫은 뒤에만 — 그 전에는 내 정보 › 코치 · 알림의 한 줄
+      if (leagueJoinCardShown()) screen.appendChild(leagueJoinCard());
     }
     var days = historyCard(3);
     if (days) screen.appendChild(days);
@@ -25751,7 +25840,11 @@
     plan.fatigue.signals.forEach(function (signal) {
       signals.appendChild(el('div', { class: 'signal' }, [
         el('span', { class: 'w', text: '+' + signal.weight }),
-        el('span', { text: signal.label }),
+        el('span', {}, [
+          el('span', { text: signal.label }),
+          // 숫자로 본 근거(남은 여유 평균 몇 개 → 몇 개)는 여기 자세히에만 — 오늘 화면의 이유는 쉬운 말로
+          signal.detail ? el('span', { class: 'hint-line signal-detail', text: signal.detail }) : null,
+        ]),
       ]));
     });
 
@@ -27892,7 +27985,7 @@
       var mainChanges = news.changes.filter(function (change) { return change.main; });
       var accessoryChanges = news.changes.filter(function (change) { return !change.main; });
       if (mainChanges.length) {
-        body.push(el('div', { class: 'list-label', text: '바뀐 메인 종목' }));
+        body.push(el('div', { class: 'list-label', text: '먼저 하는 큰 운동 — 바뀐 것' }));
         mainChanges.forEach(function (change) {
           changeRows(change, 'news-change').forEach(function (row) { body.push(row); });
         });
@@ -27913,7 +28006,7 @@
           body.push(list);
         }
       }
-      if (!mains.length && !mainChanges.length) body.push(el('p', { class: 'hint-line news-main-same', text: '메인 종목은 그대로입니다.' }));
+      if (!mains.length && !mainChanges.length) body.push(el('p', { class: 'hint-line news-main-same', text: '먼저 하는 큰 운동은 그대로입니다.' }));
     }
     body.push(el('button', {
       type: 'button', class: 'pick block-news-ok', text: '확인',
@@ -28023,7 +28116,7 @@
     if (preview.changes.length === 0) {
       return el('p', { class: 'hint-line refresh-none', text: '지금 기구로는 바꿔 넣을 보조 종목이 없습니다.' });
     }
-    return el('button', { type: 'button', class: 'link-btn refresh-open', text: '보조 종목 새로 고르기 · 메인은 그대로', onclick: openRefreshSheet });
+    return el('button', { type: 'button', class: 'link-btn refresh-open', text: '보조 종목 새로 고르기 · 먼저 하는 큰 운동은 그대로', onclick: openRefreshSheet });
   }
 
   /**
@@ -28057,7 +28150,7 @@
     var preview = refreshPreview();
     if (!preview || !preview.changes.length || workoutRunning() || recordedToday()) { render(); return; }
     var body = [
-      el('p', { class: 'hint-line', text: '보조 · 작은 운동을 비슷한 다른 종목으로 바꿉니다. 격주로 번갈아 하는 종목도 같이 바뀝니다. 메인 종목과 지금 과정 · 주차는 그대로입니다.' }),
+      el('p', { class: 'hint-line', text: '보조 · 작은 운동을 비슷한 다른 종목으로 바꿉니다. 격주로 번갈아 하는 종목도 같이 바뀝니다. 먼저 하는 큰 운동과 지금 과정 · 주차는 그대로입니다.' }),
       el('div', { class: 'list-label refresh-count', text: '바뀌는 종목 ' + E.changedExerciseCount(preview.changes) + '개' }),
     ];
     preview.changes.forEach(function (change) {
@@ -28068,7 +28161,7 @@
       el('button', { type: 'button', class: 'finish refresh-apply', text: '이대로 바꾸기', onclick: applyRefresh }),
       el('button', { type: 'button', class: 'finish quiet refresh-keep', text: '그대로 두기', onclick: function () { modal.close(); } }),
     ]));
-    openModal('보조 종목 새로 고르기', '메인은 그대로', body);
+    openModal('보조 종목 새로 고르기', '먼저 하는 큰 운동은 그대로', body);
   }
 
   /**
@@ -28086,7 +28179,7 @@
     state.supersets = [];
     modal.close();
     rebuildSession();
-    pushLog('프로그램', '보조 종목 ' + count + '개를 새로 골랐습니다. 메인 종목과 지금 과정은 그대로입니다.');
+    pushLog('프로그램', '보조 종목 ' + count + '개를 새로 골랐습니다. 먼저 하는 큰 운동과 지금 과정은 그대로입니다.');
     persist();
     render();
     ptToast('보조 종목 ' + count + '개를 바꿨습니다', '되돌리기', function () {
@@ -28179,7 +28272,7 @@
     var body = [];
     body.push(el('div', { class: 'list-label', text: '더 키우고 싶은 부위 (최대 ' + E.MAX_PRIORITIES + '개)' }));
     body.push(el('p', { class: 'hint-line', text:
-      '고른 부위는 자리를 하나 더 받고 메인 바로 뒤에 합니다. 대신 한 근육만 쓰는 덜 중요한 종목이 빠질 수 있습니다.' }));
+      '고른 부위는 자리를 하나 더 받고 먼저 하는 큰 운동 바로 뒤에 합니다. 대신 한 근육만 쓰는 덜 중요한 종목이 빠질 수 있습니다.' }));
     body.push(el('div', { class: 'chip-row tune-priorities' }, E.PRIORITY_MUSCLES.map(function (muscle) {
       var on = draft.priorities.indexOf(muscle) >= 0;
       return el('button', {
@@ -28195,7 +28288,7 @@
 
     body.push(el('div', { class: 'list-label', text: '먼저 하는 큰 운동' }));
     body.push(el('p', { class: 'hint-line', text:
-      '자주 하던 종목이 있으면 고르세요. 그 동작의 첫 메인 자리에 들어갑니다. 고르지 않으면 앱이 고릅니다.' }));
+      '자주 하던 종목이 있으면 고르세요. 그 동작의 첫 번째 큰 운동 자리에 들어갑니다. 고르지 않으면 앱이 고릅니다.' }));
     var equipmentIds = state.answers.gym.equipmentIds;
     E.MAIN_LIFT_PATTERNS.forEach(function (pattern) {
       var options = E.mainLiftOptions(equipmentIds, pattern);

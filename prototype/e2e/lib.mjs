@@ -563,6 +563,13 @@ export async function leaveFocus(page) {
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
 }
 
+/** 혼자 운동 화면에서 오늘 화면으로 — PT와 같다: "‹ 목록"은 운동 안의 목록 창, 나가는 길은 그 창 맨 아래 "오늘 화면으로 나가기". */
+export async function leaveSolo(page) {
+  await page.locator('#solo-stage .stage-back').click();
+  await page.locator('dialog[open] .focus-list-leave').click();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+}
+
 /* ── 운동 직접 추가하기 ─────────────────────────── */
 
 /** 오늘 목록 맨 아래 "＋ 운동 추가"로 운동 추가 창을 연다(간단히 · 자세히 둘 다 목록 맨 아래에 있다). */

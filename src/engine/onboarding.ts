@@ -76,9 +76,9 @@ export type RepStyle = 'auto' | 'heavy' | 'moderate' | 'light' | 'mixed';
 
 export const REP_STYLES: readonly { id: RepStyle; label: string; hint: string }[] = [
   { id: 'auto', label: '목표에 맞춰', hint: '고른 목표대로 앱이 정합니다' },
-  { id: 'heavy', label: '무겁게', hint: '바벨 메인 4~6회 · 나머지 6~12회' },
-  { id: 'moderate', label: '보통', hint: '메인 6~10회 · 고립 10~15회' },
-  { id: 'light', label: '가볍게 많이', hint: '메인 10~15회 · 고립 12~20회' },
+  { id: 'heavy', label: '무겁게', hint: '먼저 하는 바벨 큰 운동 4~6회 · 나머지 6~12회' },
+  { id: 'moderate', label: '보통', hint: '먼저 하는 큰 운동 6~10회 · 작은 운동 10~15회' },
+  { id: 'light', label: '가볍게 많이', hint: '먼저 하는 큰 운동 10~15회 · 작은 운동 12~20회' },
   { id: 'mixed', label: '섞어서', hint: '동작마다 한 주에 한 번 무겁게, 나머지는 8~12회' },
 ];
 
@@ -501,6 +501,8 @@ const HOLDS: ReadonlySet<string> = new Set(['plank', 'side-plank']);
  */
 export const HARD_BODYWEIGHT: ReadonlySet<string> = new Set([
   'chest-dip', 'triceps-dip', 'hanging-leg-raise', 'glute-ham-raise', 'pull-up', 'chin-up',
+  // 앱 휠 롤아웃은 허리가 처지지 않게 몸통을 길게 버텨야 하는 상급 복근 동작이다 — 처음엔 데드버그 · 플랭크부터
+  'ab-wheel-rollout',
 ]);
 /**
  * 초보에게는 아예 주지 않는 종목. 파이크 푸시업은 몸을 거꾸로 세워 체중을 어깨로 받는다 — 푸시업 하나도

@@ -126,7 +126,7 @@ export default async function ({ page, url, shot }) {
   await edit(page, url, '2026-12-14T18:00:00+09:00');
   const news = page.locator('.block-news');
   check(await news.count() === 1, '새 과정 카드가 없습니다');
-  check(await news.locator('.list-label', { hasText: '바뀐 메인 종목' }).count() === 0, '집에서 늘 하던 종목을 바뀐 메인 종목이라고 합니다: ' + await text(page, '.block-news'));
+  check(await news.locator('.list-label', { hasText: '먼저 하는 큰 운동 — 바뀐 것' }).count() === 0, '집에서 늘 하던 종목을 바뀐 메인 종목이라고 합니다: ' + await text(page, '.block-news'));
   check(!(await text(page, '.block-news')).includes('바벨 벤치프레스'), '새 과정 카드가 한 번도 안 한 바벨 벤치프레스를 말합니다');
   await shot('2-block-news');
 
@@ -158,7 +158,7 @@ export default async function ({ page, url, shot }) {
     const at = ORDER.indexOf(cards[0]);
     check(at > last, '카드 차례가 다릅니다: ' + cards[0] + ' (앞 ' + ORDER[last] + ')');
     last = at;
-    if (cards[0] === 'comebackAsk') await page.locator('#screen .comeback button', { hasText: '아니요, 원래 무게로 하겠습니다' }).click();
+    if (cards[0] === 'comebackAsk') await page.locator('#screen .comeback .comeback-no').click();
     else if (cards[0] === 'catchUp') await page.locator('#screen .catchup-no').click();
     else if (cards[0] === 'blockNews') await page.locator('#screen .block-news-ok').click();
     else break;

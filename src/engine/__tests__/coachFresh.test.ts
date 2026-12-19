@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
-  CUE_FAMILIES, FORM_CUES, HEARD_MAX_TABLES, LAST_CALL, LIFT_DONE, LIFT_DONE_HARD, PUSH, PUSH_CONTROLLED, READY_SOON, REST_TIPS, WRAP_CLOSE,
+  CUE_FAMILIES, FEEL_ACK, FORM_CUES, HEARD_MAX_TABLES, LAST_CALL, LIFT_DONE, LIFT_DONE_HARD, PUSH, PUSH_CONTROLLED, READY_SOON, REST_TIPS, WATCH_HEAVY, WRAP_CLOSE,
   afterSetLines, beforeSetLines, cleanHeardLog, cueFamily, formCueLine, freshPick, freshSeed, lastCallLine, pushLine, readySoonLine,
-  restTipLine, speechSeconds, wrapUpLines, type CoachStyle, type FreshLines,
+  restTipLine, speechSeconds, watchLine, wrapUpLines, type CoachStyle, type FreshLines,
 } from '../coach.ts';
+import { FEEDBACK_IN, FEEDBACK_SHORT, FEEDBACK_TOP, TRANSITION_SETTLE, restFeedbackLine, transitionLines } from '../ptSession.ts';
 import { EXERCISES } from '../exercises.ts';
 import { mistakesFor } from '../mistakes.ts';
 import { speechPieces } from '../speech.ts';
@@ -269,6 +270,90 @@ describe('PT가 고른 말은 전부 소리 조각이 있다', () => {
         check(wrapUpLines({ style, setsDone: 16, liftsDone: 5, goal: 'strength', at: day, fresh: mix }));
       }
       assert.deepEqual([...missing].slice(0, 10), [], style);
+    }
+  });
+});
+
+/*
+ * PT 한 번(세트 열셋 · 열다섯)에 서너 번씩 같은 말을 하던 표 — 방금 세트 이야기 · "무거웠어요" 대꾸 · 무거울 때 실수를 짚는
+ * 머리말 · 종목을 옮길 때 자리 잡으라는 끝말. 줄을 여섯 이상으로 늘리고 들은 말 기록으로 돌려 쓴다.
+ */
+describe('자주 하던 말 — 방금 세트 · 무거웠을 때 · 자리 잡기', () => {
+  const fixed = (table: readonly ((...args: number[]) => string)[]) => table.map((line) => line(10, 10));
+  const tablesOf = (style: CoachStyle): Record<string, readonly string[]> => ({
+    top: fixed(FEEDBACK_TOP[style]), in: fixed(FEEDBACK_IN[style]), short: fixed(FEEDBACK_SHORT[style]),
+    ack: FEEL_ACK[style].heavy ?? [], watch: WATCH_HEAVY[style], settle: TRANSITION_SETTLE[style],
+  });
+
+  it('표마다 코치마다 여섯 줄 이상, 같은 줄 없이', () => {
+    for (const style of STYLES) {
+      for (const [name, lines] of Object.entries(tablesOf(style))) {
+        assert.ok(lines.length >= 6, `${style} ${name}: ${lines.length}`);
+        assert.equal(new Set(lines).size, lines.length, `${style} ${name}`);
+      }
+    }
+  });
+
+  it('PT 한 번(세트 열다섯 · 종목 여섯)에 — 한 바퀴를 다 듣기 전에는 같은 말이 안 나온다', () => {
+    for (const style of STYLES) {
+      const mix = fresh(freshSeed('2026-12-19', 1766100000000));
+      const said = { top: [] as string[], short: [] as string[], ack: [] as string[], watch: [] as string[], settle: [] as string[] };
+      for (let set = 0; set < 15; set += 1) {
+        said.top.push(restFeedbackLine(style, { reps: 10, repsMin: 8, repsMax: 10, at: set, fresh: mix }));
+        said.short.push(restFeedbackLine(style, { reps: 5, repsMin: 8, repsMax: 10, at: set, fresh: mix }));
+        said.ack.push(afterSetLines({ style, feel: 'heavy', lastOfLift: false, nextWeightKg: 60, deltaKg: 0, at: set, fresh: mix })[0]!);
+        said.watch.push(watchLine(style, '무릎은 바깥으로', 'heavy', set, mix));
+      }
+      for (let lift = 0; lift < 6; lift += 1) said.settle.push(transitionLines(style, { nextName: '레그 프레스', seconds: 75, at: lift, fresh: mix }).at(-1)!);
+      const tables = tablesOf(style);
+      const sizes: Record<string, number> = { top: tables.top!.length, short: tables.short!.length, ack: tables.ack!.length, watch: tables.watch!.length, settle: tables.settle!.length };
+      for (const [name, lines] of Object.entries(said)) {
+        const n = sizes[name]!;
+        assert.equal(new Set(lines.slice(0, n)).size, Math.min(n, lines.length), `${style} ${name}: ${lines.slice(0, n).join(' / ')}`);
+        // 열다섯 번 중 같은 말은 고르게 — 한 줄이 몇 번 나오는지가 (15 ÷ 줄 수)에서 하나 넘게 벗어나지 않는다(전에는 표가 한두 줄이라 일곱 번 넘게)
+        const counts = new Map<string, number>();
+        for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
+        assert.ok(Math.max(...counts.values()) <= Math.ceil(lines.length / n) + 1, `${style} ${name}: ${[...counts.entries()].map(([k, v]) => v + '×' + k).join(' / ')}`);
+      }
+      // 숫자는 그대로 — 방금 세트 이야기에는 늘 개수, 자리 잡기 앞에는 쉬는 시간
+      assert.ok(said.top.every((line) => /10개/.test(line)) && said.short.every((line) => /5개/.test(line)), style);
+      assert.ok(said.settle.every((line) => /^1분 15초 /.test(line)), style);
+    }
+  });
+
+  it('말투 — 빡센 코치만 반말, 나머지는 존댓말. 영어 · 이모지 · 숫자(개수 · 시간 말고) 없이', () => {
+    for (const style of STYLES) {
+      const all = Object.values(tablesOf(style)).flat();
+      for (const line of all) {
+        assert.doesNotMatch(line, /[A-Za-z]|\p{Extended_Pictographic}/u, line);
+        assert.doesNotMatch(line.replace(/10개/g, ''), /\d/, line);
+        if (style === 'tough') assert.doesNotMatch(line, /(니다|세요|어요|아요|해요|에요|예요|죠)[.!?]/, line);
+        else {
+          assert.doesNotMatch(line, /(해|가자|버텨|해라|하자|봐|밀어|간다|올린다|본다|이야|거야|했어)[.!]/, `${style}: ${line}`);
+          assert.doesNotMatch(line, /(^|\s)(야|너)(\s|,)/, `${style}: ${line}`);
+        }
+      }
+      // 무거울 때의 머리말은 다 무게 이야기다 — 왜 지금 짚는지
+      for (const head of WATCH_HEAVY[style]) assert.match(head, /무거|무게/, head);
+      // 목표 아래 · 목표 안의 말에 "깔끔 · 다 채웠다"는 없다
+      for (const line of [...tablesOf(style).in!, ...tablesOf(style).short!]) assert.doesNotMatch(line, /깔끔|만점|다 채/, line);
+    }
+  });
+
+  it('새 말은 전부 소리 조각이 있다 — 줄마다', () => {
+    for (const style of STYLES) {
+      const corpus = new Set(speechCorpus(style));
+      const missing: string[] = [];
+      const check = (line: string) => {
+        for (const piece of speechPieces(line, (sentence) => corpus.has(sentence))) if (!corpus.has(piece)) missing.push(`${piece} ← ${line}`);
+      };
+      for (let at = 0; at < 8; at += 1) {
+        for (const reps of [4, 8, 10, 12, 20]) check(restFeedbackLine(style, { reps, repsMin: 8, repsMax: 12, at }));
+        check(watchLine(style, mistakesFor(EXERCISES[0]!)[0]?.cue ?? '가슴을 펴세요', 'heavy', at));
+        check(afterSetLines({ style, feel: 'heavy', lastOfLift: false, nextWeightKg: 60, deltaKg: 0, at })[0]!);
+        for (const seconds of [60, 75, 90, 120]) check(transitionLines(style, { nextName: '레그 프레스', seconds, at }).at(-1)!);
+      }
+      assert.deepEqual(missing.slice(0, 10), [], style);
     }
   });
 });

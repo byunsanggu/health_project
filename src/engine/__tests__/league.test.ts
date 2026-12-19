@@ -6,7 +6,7 @@ import {
   LEAGUE_DIVISIONS, LEAGUE_MAX_POINTS, LEAGUE_STAGES, LEAGUE_STEP_COUNT, LEAGUE_TOP_STEP, LEAGUE_START_STEP,
   addLeagueMedal, beatsLastSet, clampLeagueStep, estimateLeagueRank, leagueDaysLeftLine, leagueDoneLine, leagueLabel,
   leagueOutcome, leaguePointsBreakdown, leagueRankLine, leagueResultLines, leagueStepOf, leagueStepParts, leagueWeekPoints,
-  leagueZoneLine, rankLeagueGroup, leaguePointsCeiling, leagueSeoulDate, leagueWeekDay, leagueInviteDue,
+  leagueZoneLine, rankLeagueGroup, leaguePointsCeiling, leagueSeoulDate, leagueWeekDay, leagueInviteDue, leagueJoinCardDue,
   LEAGUE_INVITE_LINE_KO, LEAGUE_INVITE_LINK_KO, LEAGUE_INVITE_DISMISS_KO,
   type LeagueHeld, type LeagueMedal, type LeagueWeekInput,
 } from '../league.ts';
@@ -451,5 +451,33 @@ describe('리그 참여 권하기', () => {
   it('문구 — 한 줄 · 링크 · 괜찮습니다', () => {
     assert.equal(`${LEAGUE_INVITE_LINE_KO} · ${LEAGUE_INVITE_LINK_KO}`, '2주 연속 약속을 지켰습니다 · 주간 리그 참여해 보기 ›');
     assert.equal(LEAGUE_INVITE_DISMISS_KO, '괜찮습니다');
+  });
+});
+
+describe('기록 탭의 리그 참여 카드 — 사다리 둘을 첫날부터 같이 두지 않는다', () => {
+  const THIS = '2026-12-14';
+  const weeks = (kept: Record<string, boolean>) => Object.entries(kept).map(([weekStart, ok]) => ({ weekStart, kept: ok }));
+  const base = { thisMonday: THIS, today: '2026-12-16', server: true, joined: false, dismissed: false, weeks: [] as { weekStart: string; kept: boolean }[] };
+  const two = weeks({ '2026-12-07': true, '2026-11-30': true });
+
+  it('처음 온 사람(지킨 주 없음)에게는 없다 — 서버가 있어도, 없어도', () => {
+    assert.equal(leagueJoinCardDue(base), false);
+    assert.equal(leagueJoinCardDue({ ...base, server: false }), false);
+    assert.equal(leagueJoinCardDue({ ...base, weeks: weeks({ '2026-12-07': true }) }), false, '한 주만 지켰으면 아직');
+  });
+
+  it('권할 때가 되면(두 주 연속 약속) — 운동 끝 카드에 권하기를 아직 안 띄웠어도 있다', () => {
+    assert.equal(leagueJoinCardDue({ ...base, weeks: two }), true);
+    assert.equal(leagueJoinCardDue({ ...base, weeks: two, server: false }), false, '서버 없는 앱은 권하지 않는다');
+  });
+
+  it('권하기를 한 번 보았거나 "괜찮습니다"를 눌렀으면(그만둔 사람 포함) 계속 있다 — 지킨 주가 끊겨도', () => {
+    assert.equal(leagueJoinCardDue({ ...base, offeredOn: '2026-12-09' }), true);
+    assert.equal(leagueJoinCardDue({ ...base, dismissed: true }), true);
+    assert.equal(leagueJoinCardDue({ ...base, member: true }), true, '참여했다가 로그아웃한 사람 — 다시 로그인하는 길');
+  });
+
+  it('참여한 사람은 리그 카드를 본다 — 참여 카드는 없다', () => {
+    assert.equal(leagueJoinCardDue({ ...base, weeks: two, joined: true, dismissed: true }), false);
   });
 });

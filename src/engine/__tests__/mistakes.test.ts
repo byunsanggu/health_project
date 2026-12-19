@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import { MISTAKES, mistakeToWatch, mistakesFor } from '../mistakes.ts';
 import { EXERCISES, exerciseById } from '../exercises.ts';
-import { beforeSetLines, formCueLine, speechSeconds, watchLine } from '../coach.ts';
+import { WATCH_HEAVY, beforeSetLines, formCueLine, speechSeconds, watchLine } from '../coach.ts';
 
 const squat = exerciseById('back-squat')!;
 
@@ -85,8 +85,8 @@ describe('코치가 실수를 짚는 말', () => {
       repsMin: 6, repsMax: 10, targetRir: 2, cues: ['가슴을 펴고'],
       watch: { cue: '무릎을 발끝 방향으로 밀어 주세요', short: '무릎은 바깥으로', moment: 'heavy' },
     }).join(' ');
-    // 반말 코치는 짧은 말로 — 반말 머리 뒤에 "밀어 주세요"를 붙이지 않는다
-    assert.match(lines, /무거울 때 자세가 먼저 무너진다\. 무릎은 바깥으로!/);
+    // 반말 코치는 짧은 말로 — 반말 머리 뒤에 "밀어 주세요"를 붙이지 않는다. 무거울 때의 머리말은 표에서 돌려 쓴다(WATCH_HEAVY)
+    assert.ok(WATCH_HEAVY.tough.some((head) => lines.includes(`${head} 무릎은 바깥으로!`)), lines);
     assert.doesNotMatch(lines, /가슴을 펴고|주세요/);
   });
 

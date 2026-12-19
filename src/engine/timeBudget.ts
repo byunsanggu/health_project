@@ -380,8 +380,8 @@ export function fitToTimeBudget(
 
   if (!fits) {
     notes.push(
-      `메인 복합 동작을 ${minPrimary}세트까지 줄여도 ${Math.round(after.totalSeconds / 60)}분이 필요합니다. ` +
-        '메인은 빼지 않습니다 — 여기가 빠지면 오늘 세션을 한 의미가 없습니다.',
+      `먼저 하는 큰 운동을 ${minPrimary}세트까지 줄여도 ${Math.round(after.totalSeconds / 60)}분이 필요합니다. ` +
+        '먼저 하는 큰 운동은 빼지 않습니다 — 여기가 빠지면 오늘 운동을 한 의미가 없습니다.',
     );
   } else if (adjustments.length === 0) {
     notes.push('예산 안에 들어옵니다. 계획대로 수행하세요.');
@@ -407,7 +407,7 @@ export function fitToTimeBudget(
 }
 
 function roleLabel(role: ExerciseRole): string {
-  return role === 'primary' ? '메인 복합 동작' : role === 'accessory' ? '보조 운동' : '고립 운동';
+  return role === 'primary' ? '먼저 하는 큰 운동' : role === 'accessory' ? '보조 운동' : '고립 운동';
 }
 
 export interface TimeExtendOptions extends TimeOptions {

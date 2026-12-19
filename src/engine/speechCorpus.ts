@@ -9,7 +9,7 @@
  * 말의 모양(갈래 · 돌려 쓰는 순번)을 다 밟는다.
  */
 import {
-  COACH_STYLES, CUE_FAMILIES, FEELS, LAST_CALL, LIFT_DONE, LIFT_DONE_HARD, PUSH, PUSH_CONTROLLED, READY_SOON, REST_TIPS, WRAP_CLOSE,
+  COACH_STYLES, CUE_FAMILIES, FEELS, FEEL_ACK, LAST_CALL, LIFT_DONE, LIFT_DONE_HARD, PUSH, PUSH_CONTROLLED, READY_SOON, REST_TIPS, WATCH_HEAVY, WRAP_CLOSE,
   afterSetLines, askFeelLine, beforeSetLines, formCueLine, lastCallLine, liftNameLine,
   ptStartLine, pushLine, readySoonLine, restTipLine, resumeFromLine, resumeLine, sessionStartLines, setupLines, watchLine,
   wrapUpLines, type CoachStyle, type Feel,
@@ -20,6 +20,7 @@ import { EXERCISES } from './exercises.ts';
 import { mistakesFor, type MistakeMoment } from './mistakes.ts';
 import {
   COOLDOWN_STEPS, FINISHER_FORMATS, FINISHER_ZONES, MOBILITY_STEPS, cooldownDoneLine, finisherCueLine, finisherIntroLine, cooldownLine, cooldownSwitchLine, mobilityDoneLine, mobilityLine,
+  FEEDBACK_IN, FEEDBACK_SHORT, FEEDBACK_TOP, TRANSITION_SETTLE,
   restAnnounceLine, restBreathLine, restCheerLine, restCueLine, restFeedbackLine, skipLiftLine, skipSetLine, stopHintLine, weightChangedLine, setsChangedLine, repsChangedLine, timeCheck, transitionLines, trimLine, warmupDoneLine, warmupRestLine, warmupSetLine,
 } from './ptSession.ts';
 import { setupFor } from './setupGuide.ts';
@@ -88,6 +89,8 @@ export function coachTexts(style: CoachStyle): string[] {
     say(beforeSetLines({ style, exerciseName: exercise.name, setIndex: 0, totalSets: 3, weightKg: 0, repsMin: 10, repsMax: 10, targetRir: 3 }));
     for (const mistake of mistakes) {
       for (const moment of MOMENTS) say(watchLine(style, mistake.cue, moment));
+      // 무거울 때의 머리말은 표에서 돌려 쓴다 — 줄마다
+      for (const at of range(WATCH_HEAVY[style].length)) say(watchLine(style, mistake.cue, 'heavy', at));
     }
     const shorts = mistakes.map((item) => item.short);
     for (const at of range(shorts.length)) say(formCueLine(style, exercise.pattern, at, shorts));
@@ -108,11 +111,14 @@ export function coachTexts(style: CoachStyle): string[] {
       }
     }
   }
-  // 쉬는 동안 — 방금 세트 이야기 · 격려 · 숨 고르기
-  for (const at of range(3)) {
+  // 쉬는 동안 — 방금 세트 이야기(돌려 쓰는 줄 전부) · 격려 · 숨 고르기
+  const feedbackLines = Math.max(FEEDBACK_TOP[style].length, FEEDBACK_IN[style].length, FEEDBACK_SHORT[style].length);
+  for (const at of range(feedbackLines)) {
     for (const reps of [3, 8, 10, 12]) {
       for (const lastWeightKg of [null, 57.5, 55]) say(restFeedbackLine(style, { reps, repsMin: 8, repsMax: 10, weightKg: 60, lastWeightKg, at }));
     }
+  }
+  for (const at of range(3)) {
     for (const kind of ['lastSet', 'half', 'general'] as const) say(restCheerLine(style, kind, at));
     say(restBreathLine(style, at));
   }
@@ -158,8 +164,9 @@ export function coachTexts(style: CoachStyle): string[] {
     for (const lastOfLift of [false, true]) say(afterSetLines({ style, feel: 'right', lastOfLift, at, setsDone: 2, seconds: true }));
   }
 
-  // 세트 후 — 종목 끝 말이 제일 길다(LIFT_DONE · LIFT_DONE_HARD)
-  for (const at of range(Math.max(8, LIFT_DONE[style].length, LIFT_DONE_HARD[style].length))) {
+  // 세트 후 — 종목 끝 말 · 무거웠을 때 대꾸가 제일 길다(LIFT_DONE · LIFT_DONE_HARD · FEEL_ACK)
+  const acks = Math.max(...Object.values(FEEL_ACK[style]).map((lines) => lines?.length ?? 0));
+  for (const at of range(Math.max(8, LIFT_DONE[style].length, LIFT_DONE_HARD[style].length, acks))) {
     say(askFeelLine(style, at));
     for (const feel of FEELS.map((item) => item.id) as Feel[]) {
       for (const deltaKg of [2.5, -5, 0]) {
@@ -211,7 +218,7 @@ export function coachTexts(style: CoachStyle): string[] {
     say(restAnnounceLine(style, { seconds: 90, nextSet: 2, firstTime }));
     say(restAnnounceLine(style, { seconds: 30, nextSet: 1, firstTime, nextName: two }));
   }
-  say(transitionLines(style, { nextName: one, seconds: 75 }));
+  for (const at of range(TRANSITION_SETTLE[style].length)) say(transitionLines(style, { nextName: one, seconds: 75, at }));
   say(transitionLines(style, { nextName: one, seconds: 60, machineSetting: '시트 4' }));
   say(transitionLines(style, { nextName: one, seconds: 90, firstTime: true }));
   say(trimLine(style, [{ name: one, sets: 1 }, { name: two, sets: 2 }]));

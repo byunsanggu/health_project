@@ -449,7 +449,7 @@ describe('이어 붙인 말이 겹치지 않는다', () => {
     for (const style of STYLES) {
       for (const feel of ['light', 'right', 'heavy'] as const) {
         for (const deltaKg of [2.5, 0, -5]) {
-          for (let at = 0; at < 6; at += 1) {
+          for (let at = 0; at < 8; at += 1) {
             for (const lastOfLift of [false, true]) {
               const said = afterSetLines({ style, feel, lastOfLift, nextWeightKg: 100, deltaKg, at, setsDone: 3 }).join(' ');
               assert.doesNotMatch(said, /(좋습니다|좋아요|좋네요)[.!]?\s+\1/, `${style} ${feel} ${deltaKg} ${at}: ${said}`);

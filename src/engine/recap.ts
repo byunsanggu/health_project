@@ -2,7 +2,7 @@
  * 올해 돌아보기 · 지난달 돌아보기.
  *
  * 한 해(또는 한 달)가 끝날 때 손에 남는 한 장이다. 주간 리포트(weeklyReport.ts)와 같은 태도로 — 잘한 때만 예쁘게 뽑지
- * 않는다. 적게 한 해는 적게 했다고 쓴다("올해 12번 운동했습니다"). 칭찬하는 말을 지어내지 않는다.
+ * 않는다. 적게 한 해는 적게 했다고 쓴다("올해 12일 운동했습니다"). 칭찬하는 말을 지어내지 않는다.
  *
  * 줄은 이것뿐이다(없으면 그 줄을 뺀다).
  *
@@ -135,7 +135,7 @@ export interface Recap extends RecapWindow {
   to: string;
   /** "2026년 돌아보기" · "11월 돌아보기" */
   title: string;
-  /** 운동한 날 한 줄 — "올해 156번 운동했습니다" · "11월에 12번 운동했습니다" */
+  /** 운동한 날 한 줄 — "올해 156일 운동했습니다" · "11월에 12일 운동했습니다" */
   headline: string;
   workoutDays: number;
   keptWeeks: number;
@@ -376,9 +376,10 @@ function buildRecap(history: readonly SessionLog[], window: RecapWindow, options
 
   const sameYear = parts(options.today).year === window.year;
   const title = window.kind === 'year' ? `${window.year}년 돌아보기` : `${window.month}월 돌아보기`;
+  // 세는 것은 운동한 날이다(하루 두 번 운동한 날도 하루) — "28번"이라고 하면 운동 횟수로 읽힌다
   const headline = window.kind === 'year'
-    ? `${sameYear ? '올해' : `${window.year}년에`} ${workoutDays}번 운동했습니다`
-    : `${window.month}월에 ${workoutDays}번 운동했습니다`;
+    ? `${sameYear ? '올해' : `${window.year}년에`} ${workoutDays}일 운동했습니다`
+    : `${window.month}월에 ${workoutDays}일 운동했습니다`;
 
   return {
     ...window, from, to, title, headline, workoutDays, keptWeeks: kept, weeks, improved, records, league, lines,

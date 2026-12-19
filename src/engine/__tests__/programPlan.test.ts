@@ -187,7 +187,7 @@ describe('내 프로그램 — 지금 어디쯤인지', () => {
     assert.equal(map.weeks.filter((week) => week.done).length, 4);
     assert.match(map.now, /^5주차 — 이번 과정에서 가장 힘든 주/);
     assert.deepEqual(map.gains, ['바벨 벤치프레스 60kg × 8회 → 62.5kg × 9회']);
-    assert.match(map.next, /메인 종목은 그대로/);
+    assert.match(map.next, /먼저 하는 큰 운동은 그대로/);
   });
 
   it('과정 몇 주차 한 줄은 칸 수(쌓는 주 + 가볍게 하는 주)와 같은 수로 센다', () => {

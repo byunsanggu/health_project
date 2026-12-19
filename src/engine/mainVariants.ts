@@ -175,14 +175,14 @@ export function mainSwapNews(swaps: readonly MainSwapNames[]): { title: string; 
   const back = swaps.filter((swap) => swap.back);
   if (away.length) {
     out.push({
-      title: '메인 종목도 바꿉니다',
+      title: '먼저 하는 큰 운동도 바꿉니다',
       rows: away,
       note: '같은 근육을 비슷한 동작으로 씁니다. 두 과정 뒤 다시 돌아옵니다. 처음 하는 종목은 하던 종목 기록으로 무게를 가볍게 잡았습니다.',
     });
   }
   if (back.length) {
     out.push({
-      title: '메인 종목은 처음 종목으로 돌아옵니다',
+      title: '먼저 하는 큰 운동은 처음 종목으로 돌아옵니다',
       rows: back,
       note: '지난번 이 종목 기록에서 이어 갑니다. 두 과정 뒤 다시 비슷한 종목으로 바꿉니다.',
     });
@@ -200,7 +200,7 @@ export function mainSwapHint(swaps: readonly MainSwapNames[], rotates: boolean):
   const first = swaps[0];
   if (!first) return null;
   const lead = rotates ? '다음 주부터 보조 종목을 새로 고르고 ' : '다음 주부터 ';
-  const what = first.back ? '메인은 처음 종목으로 돌아갑니다' : '메인도 바꿉니다';
+  const what = first.back ? '먼저 하는 큰 운동은 처음 종목으로 돌아갑니다' : '먼저 하는 큰 운동도 바꿉니다';
   return `${lead}${what} · ${first.from} → ${first.to}${swaps.length > 1 ? ' 등' : ''}`;
 }
 
@@ -212,5 +212,5 @@ export function mainSwapNextLine(swaps: readonly MainSwapNames[]): string | null
   const first = swaps[0];
   if (!first) return null;
   const pair = `${first.from} → ${first.to}${swaps.length > 1 ? ' 등' : ''}`;
-  return first.back ? `메인 종목은 처음 종목으로 돌아갑니다(${pair}).` : `메인 종목도 비슷한 종목으로 바꿉니다(${pair}).`;
+  return first.back ? `먼저 하는 큰 운동은 처음 종목으로 돌아갑니다(${pair}).` : `먼저 하는 큰 운동도 비슷한 종목으로 바꿉니다(${pair}).`;
 }

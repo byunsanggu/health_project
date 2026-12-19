@@ -204,6 +204,15 @@ describe('화면에 뜨는 줄', () => {
     assert.doesNotMatch(placeLine(place), /km|m ·/);
     assert.match(placeLine(place), /^헬스장 · 경기/);
   });
+
+  it('실제 운동 단체 · 상표 이름은 종류 이름으로 보이지 않는다 — 분류에 "크로스핏"이 있어도 "기능성 운동"(장소 이름은 그대로)', () => {
+    const [place] = normalizePlaces([doc({ place_name: '역삼 크로스핏', category_name: '스포츠,레저 > 스포츠시설 > 크로스핏' })]);
+    assert.ok(place);
+    assert.equal(place.kind, 'crossfit');
+    assert.match(placeLine(place), /^기능성 운동 · /);
+    assert.equal(place.name, '역삼 크로스핏');
+    assert.doesNotMatch(placeLine(place), /크로스핏/);
+  });
 });
 
 describe('등록으로 넘기기', () => {

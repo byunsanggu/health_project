@@ -135,7 +135,7 @@ export default async function ({ page, url, out, shot }) {
   const card = page.locator('#screen .recap-card');
   await card.waitFor();
   check((await card.locator('.recap-card-title').textContent()) === '2026년 돌아보기 ›', '기록 카드 제목: ' + await card.locator('.recap-card-title').textContent());
-  check((await card.locator('.recap-card-sub').textContent()) === `올해 ${YEAR.length}번 운동했습니다`, '기록 카드 한 줄: ' + await card.locator('.recap-card-sub').textContent());
+  check((await card.locator('.recap-card-sub').textContent()) === `올해 ${YEAR.length}일 운동했습니다`, '기록 카드 한 줄: ' + await card.locator('.recap-card-sub').textContent());
   check(await page.evaluate(() => {
     const first = document.querySelector('#screen .recap-card');
     const streak = document.querySelector('#screen .streak-card');
@@ -157,7 +157,7 @@ export default async function ({ page, url, out, shot }) {
   const sheet = page.locator('dialog[open] .recap-sheet');
   await sheet.waitFor();
   check((await page.locator('dialog[open] #modal-title').textContent()) === '2026년 돌아보기', '창 제목');
-  check((await sheet.locator('.recap-headline').textContent()) === `올해 ${YEAR.length}번 운동했습니다`, '창 한 줄: ' + await sheet.locator('.recap-headline').textContent());
+  check((await sheet.locator('.recap-headline').textContent()) === `올해 ${YEAR.length}일 운동했습니다`, '창 한 줄: ' + await sheet.locator('.recap-headline').textContent());
   const lines = await sheet.locator('.recap-line').evaluateAll((rows) => rows.map((row) => [row.dataset.line, row.querySelector('.recap-value').textContent]));
   const value = (key) => (lines.find(([k]) => k === key) || [])[1];
   check(value('weeks') === '51주 중 49주', '약속을 지킨 주: ' + JSON.stringify(lines));
@@ -180,7 +180,7 @@ export default async function ({ page, url, out, shot }) {
   });
   await sheet.locator('.recap-copy').click();
   const copied = await page.evaluate(() => (navigator.clipboard ? navigator.clipboard.readText().catch(() => window.__copied) : window.__copied));
-  check(copied.startsWith('[볼륨 코치] 2026년 돌아보기\n올해 ' + YEAR.length + '번 운동했습니다\n\n· 약속을 지킨 주 51주 중 49주'), '복사한 글: ' + copied);
+  check(copied.startsWith('[볼륨 코치] 2026년 돌아보기\n올해 ' + YEAR.length + '일 운동했습니다\n\n· 약속을 지킨 주 51주 중 49주'), '복사한 글: ' + copied);
   check(!copied.includes('짐작'), '복사한 글에 덧말이 들어갔습니다: ' + copied);
   await page.locator('dialog[open] .modal-close').click();
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
@@ -215,7 +215,7 @@ export default async function ({ page, url, out, shot }) {
   check(await page.locator('#screen .recap-row').count() === 0, '다시 열었는데 오늘 한 줄이 또 떴습니다');
   // 기록 탭 카드는 기간 동안 그대로 — 오늘 운동까지 센다
   await tab(page, '기록');
-  check((await page.locator('#screen .recap-card .recap-card-sub').textContent()) === `올해 ${YEAR.length + 1}번 운동했습니다`, '운동한 뒤 기록 카드: ' + await page.locator('#screen .recap-card .recap-card-sub').textContent());
+  check((await page.locator('#screen .recap-card .recap-card-sub').textContent()) === `올해 ${YEAR.length + 1}일 운동했습니다`, '운동한 뒤 기록 카드: ' + await page.locator('#screen .recap-card .recap-card-sub').textContent());
 
   // ── 4. 2027-01-03 — 올해(2026년) 돌아보기만, 12월 돌아보기는 없다. 본 돌아보기라 오늘 한 줄도 없다
   await page.clock.setSystemTime(new Date('2027-01-03T10:00:00+09:00'));
@@ -224,7 +224,7 @@ export default async function ({ page, url, out, shot }) {
   await card.waitFor();
   check(await page.locator('#screen .recap-card').count() === 1, '1월에 돌아보기 카드가 하나가 아닙니다');
   check((await card.locator('.recap-card-title').textContent()) === '2026년 돌아보기 ›', '1월 기록 카드 제목: ' + await card.locator('.recap-card-title').textContent());
-  check((await card.locator('.recap-card-sub').textContent()) === `2026년에 ${YEAR.length + 1}번 운동했습니다`, '1월 기록 카드 한 줄: ' + await card.locator('.recap-card-sub').textContent());
+  check((await card.locator('.recap-card-sub').textContent()) === `2026년에 ${YEAR.length + 1}일 운동했습니다`, '1월 기록 카드 한 줄: ' + await card.locator('.recap-card-sub').textContent());
   check(!(await page.locator('#screen').innerText()).includes('12월 돌아보기'), '1월에 12월 돌아보기가 있습니다');
   await tab(page, '오늘');
   check(await page.locator('#screen .recap-row').count() === 0, '이미 본 올해 돌아보기가 1월에 또 떴습니다');
@@ -235,7 +235,7 @@ export default async function ({ page, url, out, shot }) {
   await tab(page, '기록');
   await card.waitFor();
   check((await card.locator('.recap-card-title').textContent()) === '1월 돌아보기 ›', '2월 기록 카드 제목: ' + await card.locator('.recap-card-title').textContent());
-  check((await card.locator('.recap-card-sub').textContent()) === `1월에 ${JANUARY.length}번 운동했습니다`, '2월 기록 카드 한 줄: ' + await card.locator('.recap-card-sub').textContent());
+  check((await card.locator('.recap-card-sub').textContent()) === `1월에 ${JANUARY.length}일 운동했습니다`, '2월 기록 카드 한 줄: ' + await card.locator('.recap-card-sub').textContent());
   await card.click();
   await sheet.waitFor();
   const monthLines = await sheet.locator('.recap-line').evaluateAll((rows) => rows.map((r) => [r.dataset.line, r.querySelector('.recap-value').textContent]));

@@ -6,7 +6,7 @@
 //   · 한 세트 한 뒤 바꾸면 남은 세트만 새 운동으로, 끝낸 세트는 원래 운동 기록에 — 되돌리기 · 다시 열어도 그대로 · 끝내면 기록에 둘 다
 //   · 철봉에 사람이 있으면(풀업) 랫 풀다운이 맨 앞
 //   · 앞으로도 이걸로 — 다음 주(번갈아 하는 주)는 원래 짝, 다다음 주(같은 쪽 주)에 바꾼 운동
-import { check, doneSet, onboard, skipRest, stageMenu, startWorkout, tab, todayDetail } from './lib.mjs';
+import { check, doneSet, leaveSolo, onboard, skipRest, stageMenu, startWorkout, tab, todayDetail } from './lib.mjs';
 
 const KEY = 'volume-coach.proto.state';
 const WEEK1 = '2026-12-01T18:00:00+09:00';
@@ -180,7 +180,7 @@ export default async function ({ page, url, shot }) {
   check(/2세트 \/ 2세트/.test(await stageSet(page)), '다시 열었더니 세트: ' + await stageSet(page));
   // 되돌리기 알림은 이제 없다 — 새 운동을 했다
   check(await page.locator('#pt-toast .undo-btn').count() === 0, '새 운동을 했는데 되돌리기가 남아 있습니다');
-  await page.locator('#solo-stage .stage-back').click();
+  await leaveSolo(page);
   await todayDetail(page);
   const plan = await page.evaluate(() => [...document.querySelectorAll('.plan-row')].map((row) => row.innerText.replace(/\s+/g, ' ')));
   check(plan.some((row) => row.startsWith(first) && /1세트/.test(row)), '원래 운동 줄(끝낸 1세트)이 없습니다: ' + plan.join(' | '));

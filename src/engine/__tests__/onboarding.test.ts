@@ -188,6 +188,43 @@ describe('초보에게 주지 않는 맨몸 동작', () => {
     assert.ok(!exercisesOf(program).some((exercise) => exercise.id === 'dead-bug'));
   });
 
+  it('상급 복근 동작(앱 휠 롤아웃 · 행잉 레그레이즈)은 초보 과정에 없다 — 같은 날 쉬운 복근 운동으로(초보 규칙 HARD_BODYWEIGHT)', () => {
+    const gyms: Record<string, string[]> = { common: [...COMMON_EQUIPMENT_IDS], box: presetEquipment('crossfit'), home: ['floor', 'dumbbells', 'bench-flat', 'ab-wheel', 'pull-up-bar'] };
+    const hard = ['ab-wheel-rollout', 'hanging-leg-raise'];
+    const easyCore = new Set(['reverse-crunch', 'dead-bug', 'plank', 'crunch', 'cable-crunch', 'bird-dog', 'side-plank']);
+    let cores = 0;
+    for (const [name, equipmentIds] of Object.entries(gyms)) {
+      for (const days of [2, 3, 4, 5]) {
+        for (const goals of [['hypertrophy'], ['fatLoss'], ['strength'], ['conditioning']] as OnboardingAnswers['goals'][]) {
+          const result = runOnboarding(answers({
+            selfReportedLevel: 'beginner', monthsTraining: 1, bodyweightKg: 62, sex: 'female', daysPerWeek: days, goals, gym: { equipmentIds },
+          }));
+          assert.equal(result.level.level, 'beginner');
+          for (const template of result.program.templates) {
+            for (const slot of template.slots) {
+              const ids = [slot.exerciseId, slot.alternate?.exerciseId].filter(Boolean) as string[];
+              for (const id of ids) assert.ok(!hard.includes(id), `${name} 주 ${days}회 ${goals?.join()} ${template.name}: ${id}`);
+              if (exerciseById(slot.exerciseId)?.pattern === 'core') {
+                cores += 1;
+                assert.ok(easyCore.has(slot.exerciseId), `${name} 주 ${days}회 ${template.name}: 복근 자리 ${slot.exerciseId}`);
+              }
+            }
+          }
+        }
+      }
+    }
+    assert.ok(cores > 20, '복근 자리가 있는 경우를 봤다: ' + cores);
+    // 첫 과정 첫날(주 3회 · 앱 휠이 있는 헬스장 · 감량) — 전에는 앱 휠 롤아웃이었다
+    const dayOne = runOnboarding(answers({
+      selfReportedLevel: 'beginner', monthsTraining: 1, bodyweightKg: 62, sex: 'female', daysPerWeek: 3, goals: ['fatLoss'], gym: { equipmentIds: [...COMMON_EQUIPMENT_IDS] },
+    })).program.templates[0]!;
+    const core = dayOne.slots.find((slot) => exerciseById(slot.exerciseId)?.pattern === 'core');
+    assert.ok(core && easyCore.has(core.exerciseId), dayOne.slots.map((slot) => slot.exerciseId).join(', '));
+    // 중급은 그대로 받는다 — 같은 헬스장 주 5회
+    const intermediate = runOnboarding(answers({ daysPerWeek: 5, goals: ['fatLoss'], gym: { equipmentIds: presetEquipment('crossfit') } }));
+    assert.ok(intermediate.program.templates.some((template) => template.slots.some((slot) => hard.includes(slot.exerciseId))));
+  });
+
   it('글루트 햄 레이즈 · 풀업 · 친업은 대안이 있으면 초보에게 주지 않는다', () => {
     const everything = EQUIPMENT_CATALOG.map((item) => item.id);
     for (const days of [2, 3, 4, 5]) {

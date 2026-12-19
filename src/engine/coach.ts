@@ -365,11 +365,35 @@ function holdsBack(input: BeforeSetInput): boolean {
   return Boolean(input.restrained) || input.targetRir >= 3;
 }
 
-const WATCH_HEAD: ByStyle<Record<MistakeMoment, string>> = {
-  energetic: { flagged: '체크해 둔 거 기억하죠?', heavy: '무거울수록 자세가 먼저예요!', first: '제일 많이 틀리는 거 하나만요!', lastSet: '지칠 때 무너져요. 여기서 잡아요!' },
-  gentle: { flagged: '체크해 두신 부분입니다.', heavy: '무거울수록 자세가 먼저입니다.', first: '가장 많이 하시는 실수 하나만 말씀드릴게요.', lastSet: '마지막 세트는 지칠 때라, 자세를 더 보겠습니다.' },
-  tough: { flagged: '체크한 거 잊지 마.', heavy: '무거울 때 자세가 먼저 무너진다.', first: '제일 많이 틀리는 거 하나만.', lastSet: '지칠 때 무너진다. 잡아.' },
-  fun: { flagged: '체크해 둔 거, 저는 안 잊었어요.', heavy: '무거울수록 자세가 생명이에요.', first: '다들 한 번씩 하는 실수 하나만요.', lastSet: '지치면 자세가 퇴근하려고 해요. 붙잡아요!' },
+const WATCH_HEAD: ByStyle<Record<Exclude<MistakeMoment, 'heavy'>, string>> = {
+  energetic: { flagged: '체크해 둔 거 기억하죠?', first: '제일 많이 틀리는 거 하나만요!', lastSet: '지칠 때 무너져요. 여기서 잡아요!' },
+  gentle: { flagged: '체크해 두신 부분입니다.', first: '가장 많이 하시는 실수 하나만 말씀드릴게요.', lastSet: '마지막 세트는 지칠 때라, 자세를 더 보겠습니다.' },
+  tough: { flagged: '체크한 거 잊지 마.', first: '제일 많이 틀리는 거 하나만.', lastSet: '지칠 때 무너진다. 잡아.' },
+  fun: { flagged: '체크해 둔 거, 저는 안 잊었어요.', first: '다들 한 번씩 하는 실수 하나만요.', lastSet: '지치면 자세가 퇴근하려고 해요. 붙잡아요!' },
+};
+
+/**
+ * "무거웠어요" 뒤 세트 앞에 실수를 짚는 머리말 — 무거운 세트가 이어지면 한 운동에 몇 번이고 나온다. 한 줄이면 PT 한 번에
+ * 같은 말을 서너 번 듣는다. 그래서 표로 두고 들은 말 기록(freshPick)으로 돌려 쓴다. 다 "무게 · 무거울 때"를 말한다 — 왜 지금
+ * 짚는지가 앞머리다. 뒤에 짚을 말이 한 문장 붙는다.
+ */
+export const WATCH_HEAVY: ByStyle<readonly string[]> = {
+  tough: [
+    '무거울 때 자세가 먼저 무너진다.', '무게가 오르면 자세부터 본다.', '무거울수록 천천히, 정확하게.',
+    '무거운 세트다. 하나만 생각해.', '무게가 셀수록 기본이 먼저다.', '무게보다 모양이 먼저다.',
+  ],
+  energetic: [
+    '무거울수록 자세가 먼저예요!', '무게가 오르면 자세부터 봐요!', '무거울수록 천천히, 정확하게요!',
+    '무거운 세트예요! 하나만 생각해요!', '무게가 셀수록 기본이 중요해요!', '무게보다 모양이 먼저예요!',
+  ],
+  gentle: [
+    '무거울수록 자세가 먼저입니다.', '무게가 오를수록 자세부터 보겠습니다.', '무거울수록 천천히, 정확하게 하시면 됩니다.',
+    '무거운 세트입니다. 하나만 생각하세요.', '무게가 셀수록 기본이 더 중요합니다.', '무게보다 동작 모양이 먼저입니다.',
+  ],
+  fun: [
+    '무거울수록 자세가 생명이에요.', '무게가 오르면 자세부터 챙겨요.', '무거울수록 천천히, 우아하게요.',
+    '무거운 세트예요. 딴생각 금지!', '무게가 세면 몸이 꼼수를 쓰려고 해요. 잡아요!', '무게보다 모양이 먼저예요. 사진 찍듯이요!',
+  ],
 };
 
 /** 동작 말 끝 — 짧은 말(무릎은 바깥으로)에 코치 말투를 붙인다. */
@@ -382,10 +406,11 @@ function cueEnd(style: CoachStyle, cue: string): string {
 
 /**
  * 흔한 실수를 짚는 말. 왜 지금 말하는지가 앞머리로 붙는다 —
- * "체크하신 거", "무거울 때", "처음이라", "지칠 때".
+ * "체크하신 거", "무거울 때", "처음이라", "지칠 때". 무거울 때의 머리말은 표에서 돌려 쓴다(at · fresh — freshPick).
  */
-export function watchLine(style: CoachStyle, cue: string, moment: MistakeMoment): string {
-  return `${WATCH_HEAD[style][moment]} ${cueEnd(style, cue)}`;
+export function watchLine(style: CoachStyle, cue: string, moment: MistakeMoment, at = 0, fresh?: FreshLines | null): string {
+  const head = moment === 'heavy' ? freshPick(`watchHeavy:${style}`, WATCH_HEAVY[style], fresh, at) : WATCH_HEAD[style][moment];
+  return `${head} ${cueEnd(style, cue)}`;
 }
 
 /**
@@ -629,7 +654,7 @@ export function beforeSetLines(input: BeforeSetInput): string[] {
   const tail = (): void => {
     if (input.watch) {
       const said = style === 'tough' ? input.watch.short : input.watch.cue;
-      if (said) lines.push(watchLine(style, said, input.watch.moment));
+      if (said) lines.push(watchLine(style, said, input.watch.moment, turn, input.fresh));
     } else if (cue && style !== 'tough') lines.push(cueEnd(style, cue));
   };
 
@@ -991,22 +1016,42 @@ function call(name?: string | null): string {
   return clean ? screenOnly(`${clean}님, `) : '';
 }
 
-const FEEL_ACK: ByStyle<Partial<Record<Feel, readonly string[]>>> = {
+/*
+ * 체감 대답에 대꾸하는 말. "무거웠어요"는 한 운동에 여러 번 나온다(무거운 날이면 세트마다) — 두 줄이면 PT 한 번에 같은 말을
+ * 서너 번 듣는다. 무거웠을 때는 줄을 넉넉히 두고 들은 말 기록으로 돌려 쓴다(afterSetLines의 freshPick).
+ */
+export const FEEL_ACK: ByStyle<Partial<Record<Feel, readonly string[]>>> = {
   tough: {
     light: ['가벼웠다고? 그럼 자세를 더 깔끔하게.', '여유 있었다는 건, 더 갈 수 있다는 거야.'],
-    heavy: ['무거운 게 정상이야. 그게 자극이고.', '무거웠는데 해냈어. 그게 실력이야.'],
+    heavy: [
+      '무거운 게 정상이야. 그게 자극이고.', '무거웠는데 해냈어. 그게 실력이야.', '무거웠지? 그만큼 몸이 배운다.',
+      '무거워도 자세는 지켰다. 그거면 됐어.', '힘든 세트 하나 넘겼다. 잘했어.', '무거울 때 버티는 게 진짜 운동이야.',
+      '버텼다. 숨부터 천천히 골라.',
+    ],
   },
   energetic: {
     light: ['가벼웠어요? 좋아요, 다음엔 더 가 봐요!', '여유 있었네요! 컨디션 최고!'],
-    heavy: ['무거웠죠? 그래도 해냈어요!', '힘들었는데 끝까지 했어요! 멋져요!'],
+    heavy: [
+      '무거웠죠? 그래도 해냈어요!', '힘들었는데 끝까지 했어요! 멋져요!', '무거운 거 버텨 냈어요! 대단해요!',
+      '무거웠는데 자세까지 지켰어요!', '힘든 세트 하나 넘겼어요! 잘했어요!', '무거울 때 버틴 게 진짜 운동이에요!',
+      '해냈어요! 숨부터 천천히 골라요!',
+    ],
   },
   gentle: {
     light: ['가벼우셨다니 다행입니다.', '여유가 있으셨네요.'],
-    heavy: ['무거우셨죠. 그래도 잘 버티셨습니다.', '힘드셨죠. 자세는 좋았습니다.'],
+    heavy: [
+      '무거우셨죠. 그래도 잘 버티셨습니다.', '힘드셨죠. 자세는 좋았습니다.', '무거운 세트를 잘 마치셨습니다.',
+      '무거워도 자세를 끝까지 지키셨습니다.', '힘든 세트 하나를 넘기셨습니다.', '무거울 때 버티신 것이 실력이 됩니다.',
+      '잘 버티셨습니다. 숨을 천천히 고르세요.',
+    ],
   },
   fun: {
     light: ['가벼웠어요? 기구가 서운하겠네요.', '여유 있었다니, 오늘 밥 잘 드셨나 봐요.'],
-    heavy: ['무거웠죠? 기구가 오늘 좀 예민하네요.', '무거웠는데 해냈어요! 무게가 졌어요.'],
+    heavy: [
+      '무거웠죠? 기구가 오늘 좀 예민하네요.', '무거웠는데 해냈어요! 무게가 졌어요.', '무거웠죠? 그래도 끝까지 들었어요. 박수!',
+      '무거운데 자세는 지켰어요. 근육이 반했어요.', '힘든 세트 하나 통과! 도장 쾅!', '무거웠죠? 그 무게, 다음엔 친구 될 거예요.',
+      '버텼어요! 이제 숨부터 천천히 골라요.',
+    ],
   },
 };
 

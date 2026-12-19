@@ -1,5 +1,7 @@
 // 주간 리그 — 서버(Supabase)는 page.route로 가짜로 답한다(gymlink가 카카오를 가짜로 주는 것과 같은 방법).
-//   · 참여 안 한 사람은 기록 탭에서 시즌(내 선수) 카드를 그대로 보고, 리그 카드는 참여하는 법만 말한다(가짜 상대 없음)
+//   · 참여 안 한 사람은 기록 탭에서 시즌(내 선수) 카드를 그대로 본다. 처음 온 사람에게는 리그 참여 카드도 없다(사다리 둘을
+//     첫날부터 같이 두지 않는다 — 두 주 연속 약속을 지켜 권할 때가 된 뒤에만. leagueinvite.e2e.mjs). 그 전에는
+//     내 정보 › 코치 · 알림의 조용한 한 줄 "주간 리그 참여하기"가 참여하는 곳이다
 //   · 참여 — 리그 동의(무엇이 · 누구에게 보이고 · 그만두면 지운다) → 별명 → 15명 조 카드(시즌 카드는 사라진다)
 //   · 운동하면 점수가 오르고, 운동 끝 창 · 오늘 끝 카드에 "리그 +N점 · 15명 중 M위" 한 줄. 올라가는 것은 넷뿐
 //   · 월요일 결과 한 장 — 오름 · 그대로 · 내려갈 자리지만 내려가지 않는 주
@@ -122,16 +124,16 @@ export default async function ({ page, url, out, shot }) {
   await page.goto(url);
   await onboard(page, { days: 3 });
 
-  // ── 1. 서버 없는 앱 — 시즌 카드 그대로, 리그 카드는 참여하는 법만(단추 · 가짜 상대 없음)
+  // ── 1. 서버 없는 앱 — 시즌 카드 그대로, 리그 카드는 없다(참여할 수 없고, 아직 권할 때도 아니다). 내 정보에도 리그 줄이 없다
   await tab(page, '기록');
   await page.locator('.season-card').waitFor();
-  const offline = page.locator('.league-card.is-empty');
-  check((await offline.textContent()).includes('서버에 연결된 앱에서 로그인하면 참여할 수 있습니다'), '서버 없을 때 안내: ' + await offline.textContent());
-  check(await offline.locator('button').count() === 0, '서버가 없는데 참여 단추가 있습니다');
+  check(await page.locator('#screen .league-card').count() === 0, '서버 없는 앱 · 처음 온 사람의 기록 탭에 리그 카드가 있습니다');
   check(await page.locator('.league-table, .league-row').count() === 0, '서버가 없는데 조 표가 있습니다(가짜 상대)');
+  await tab(page, '내 정보');
+  check(await page.locator('.league-join-row, .league-leave').count() === 0, '서버 없는 앱의 내 정보에 리그 줄이 있습니다');
   check(server.calls.length === 0, '참여 전에 리그 함수를 불렀습니다');
 
-  // ── 2. 로그인한 사람(가짜 서버) — 아직 참여 전: 시즌 카드 그대로, "주간 리그 참여하기"
+  // ── 2. 로그인한 사람(가짜 서버) — 아직 참여 전 · 처음 온 사람: 기록 탭은 시즌 카드뿐, 참여는 내 정보 › 코치 · 알림의 한 줄
   await page.evaluate(({ server, me }) => {
     localStorage.setItem('volume-coach.remote', JSON.stringify({
       url: server, anonKey: 'sb_publishable_league_test_key', accessToken: 'test-access', refreshToken: 'test-refresh',
@@ -141,10 +143,12 @@ export default async function ({ page, url, out, shot }) {
   await page.reload();
   await tab(page, '기록');
   await page.locator('.season-card').waitFor();
-  const joinButton = page.locator('.league-card.is-empty .league-join');
-  check((await joinButton.textContent()).trim() === '주간 리그 참여하기', '참여 단추: ' + await joinButton.textContent());
+  check(await page.locator('#screen .league-card').count() === 0, '처음 온 사람의 기록 탭에 리그 참여 카드가 있습니다(사다리 둘)');
   check(await page.locator('.league-row').count() === 0, '참여 전에 조 표가 있습니다');
-  await shots('0-join-card', '.league-card.is-empty');
+  await tab(page, '내 정보');
+  const joinButton = page.locator('.coach-settings .league-join-row');
+  check((await joinButton.locator('b').textContent()).trim() === '주간 리그 참여하기', '내 정보 참여 줄: ' + await joinButton.textContent());
+  await shots('0-join-row', '.coach-settings .league-join-row');
 
   // ── 3. 참여 — 리그 동의 → 별명
   await joinButton.click();
@@ -170,6 +174,9 @@ export default async function ({ page, url, out, shot }) {
   await shots('2-join-name');
   await page.locator('dialog[open] .league-go').click();
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  // 참여하면 내 정보의 줄은 그만두기로 바뀐다
+  check(await page.locator('.coach-settings .league-join-row').count() === 0 && await page.locator('.coach-settings .league-leave').count() === 1, '참여했는데 내 정보 줄이 그만두기로 바뀌지 않았습니다');
+  await tab(page, '기록');
 
   // ── 4. 15명 조 카드 — 시즌 카드는 없다
   const card = page.locator('.league-card:not(.is-empty)');
@@ -289,9 +296,11 @@ export default async function ({ page, url, out, shot }) {
   check(server.calls.some(([name]) => name === 'league_leave') && server.member === null, '서버의 리그 줄을 지우지 않았습니다');
   store = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), KEY);
   check(!store.settings.consent.includes('league') && !store.settings.league, '그만뒀는데 리그 동의 · 상태가 남았습니다: ' + JSON.stringify(store.settings.league));
-  check(await page.locator('.league-leave').count() === 0, '그만뒀는데 내 정보에 리그 줄이 남았습니다');
+  check(await page.locator('.league-leave').count() === 0, '그만뒀는데 내 정보에 그만두기 줄이 남았습니다');
+  check(await page.locator('.coach-settings .league-join-row').count() === 1, '그만둔 뒤 내 정보에 참여하는 줄이 없습니다');
   await tab(page, '기록');
   await page.locator('.season-card').waitFor();
+  // 한 번 참여했던 사람(권하기를 본 셈)에게는 기록 탭에도 다시 참여하는 카드가 있다
   check(await page.locator('.league-card.is-empty .league-join').count() === 1, '그만둔 뒤 참여 안내가 없습니다');
   const calls = server.calls.length;
   await page.clock.fastForward(10000);

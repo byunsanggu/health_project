@@ -1,6 +1,7 @@
 // 주간 리그 — 권하기 · 그날까지의 상한(league.e2e.mjs와 같은 가짜 서버).
 //   · 리그 밖 사람이 끝난 지난 두 주에 약속을 다 지켰으면, 운동 끝 카드에 한 번 "2주 연속 약속을 지켰습니다 · 주간 리그 참여해 보기 ›"
 //     — 서버 없는 앱 · 운동 전 오늘 화면 · 다음 날에는 없다. "괜찮습니다"면 다시는 없다. 눌러서 참여하면(동의 → 별명) 다시는 없다
+//   · 기록 탭의 리그 참여 카드는 권할 때가 된 뒤(또는 권하기를 본 뒤)에만 — 서버 없는 앱 · 처음 온 사람에게는 없다
 //   · 폰은 그 주 그날까지 올릴 수 있는 점수(월요일 500 … 일요일 740)를 넘겨 보내지 않는다 — 폰 시계가 서울보다 앞선 나라에서도
 import { join } from 'node:path';
 import { begin, check, elementShot, onboard, tab } from './lib.mjs';
@@ -117,6 +118,10 @@ export default async function ({ page, url, out, shot }) {
   }
   await page.locator('.done-card').waitFor();
   check(await page.locator('.done-card .league-invite').count() === 0, '서버 없는 앱인데 리그를 권했습니다');
+  await tab(page, '기록');
+  await page.locator('.season-card').waitFor();
+  check(await page.locator('#screen .league-card').count() === 0, '서버 없는 앱의 기록 탭에 리그 참여 카드가 있습니다');
+  await tab(page, '오늘');
 
   // ── 2. 로그인한 사람(가짜 서버, 리그 밖) — 운동 끝 카드에 한 줄
   await edit(page, url, { remote: {
@@ -131,6 +136,12 @@ export default async function ({ page, url, out, shot }) {
   check(!server.calls.some(([name]) => name === 'league_put_week' || name === 'league_join'), '권하기만 했는데 리그 함수를 불렀습니다');
   await shots('8-invite', '.done-card');
   await shots('8-invite-screen');
+  // 권할 때가 됐으니(두 주 연속 약속) 기록 탭에도 참여 카드가 있다 — 처음 온 사람에게는 없던 카드
+  await tab(page, '기록');
+  await page.locator('#screen .league-card.is-empty .league-join').waitFor();
+  check((await page.locator('#screen .league-card.is-empty .league-join').textContent()).trim() === '주간 리그 참여하기', '기록 탭 참여 단추');
+  await tab(page, '오늘');
+  await invite.waitFor();
 
   // 눌러 보고 그만둬도 그대로(참여 창 — 동의부터)
   await invite.locator('.league-invite-go').click();
@@ -139,10 +150,13 @@ export default async function ({ page, url, out, shot }) {
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
   await invite.waitFor();
 
-  // ── 3. 한 번만 — 다음 날에는 다시 권하지 않는다(처음 권한 날만)
+  // ── 3. 한 번만 — 다음 날에는 다시 권하지 않는다(처음 권한 날만). 기록 탭의 참여 카드는 남는다(한 번 본 사람)
   await edit(page, url, { settings: { leagueInvite: { dismissed: false, offeredOn: '2026-12-15' } } });
   await page.locator('.done-card').waitFor();
   check(await page.locator('.done-card .league-invite').count() === 0, '어제 권했는데 오늘 또 권했습니다');
+  await tab(page, '기록');
+  await page.locator('#screen .league-card.is-empty .league-join').waitFor();
+  await tab(page, '오늘');
 
   // ── 4. "괜찮습니다" — 바로 사라지고, 다시 열어도 없다
   await edit(page, url, { settings: { leagueInvite: null } });
