@@ -57,7 +57,9 @@ export default async function ({ page, url, shot }) {
   // 쉬는 동안 코치가 방금 세트 이야기를 한다(보통) — 세트 뒤 말이 끝난 다음에
   await page.clock.runFor(20000);
   const restTalk = await page.evaluate(() => window.__said.join(' '));
-  check(/목표 \d+개 중|다 채우셨습니다|목표 안에|마지막 두 개/.test(restTalk), '쉬는 동안 방금 세트 이야기를 안 했습니다: ' + restTalk.slice(-200));
+  // 세트 결과 말은 돌려 쓴다(freshPick) — 어떤 줄이든 방금 센 개수("9개." · "9개, …" · "목표 10개 중 9개")로 말한다
+  const countSaid = new RegExp('(^|[^0-9])(' + before + '|' + (before - 1) + ')개[ .,!]');
+  check(countSaid.test(restTalk), '쉬는 동안 방금 세트 이야기를 안 했습니다: ' + restTalk.slice(-200));
 
   // 쉬는 중에도 일시정지 — 다른 화면으로 가지 않고 쉬는 화면 그대로, 남은 시간이 멈춘다. 다음 세트를 세지 않는다
   await ptPause(page);
