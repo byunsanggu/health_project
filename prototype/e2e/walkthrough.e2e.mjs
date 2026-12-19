@@ -9,7 +9,7 @@
 //   · 계획상 쉬는 요일에 오늘 화면이 "쉬는 요일"이면 기록 탭의 오늘 칸도 휴식(전에는 "상체 ②")
 //   · 홈짐 — 없는 기구라 바꾼 종목 알림은 한 칸, 다음 주 한 줄은 오늘 목록에 있는 이름으로
 //   · 기능 이름에 "크로스핏"이 없다(목표 · 묶기)
-//   점검 결정(DECISIONS) — 끝 카드에 "운동 더 하기"를 두 번 두지 않는다 · 서킷 날도 같은 끝 카드 · 목표 고르기는 한 곳(섞어 고르기 ·
+//   점검 결정(DECISIONS) — 끝 카드에 "운동 추가"를 두 번 두지 않는다 · 서킷 날도 같은 끝 카드 · 목표 고르기는 한 곳(섞어 고르기 ·
 //   이번 과정 목표 · 반복 스타일은 접어 둔다) · "다음 주 …" 한 줄은 첫 운동 뒤 운동하는 날에만 · 쉬는 요일의 운동 시작은 테두리 버튼 ·
 //   내 선수 카드는 쉬운 말 · 한글 라벨은 고정폭 글꼴이 아니다 · 서킷 길이 · 강도는 한 줄 · 과정 몇 주차는 칸 수와 같게 ·
 //   스트레칭 · 서킷 근력 파트 첫 화면에 앞 단계의 말이 남지 않는다 · 바꾸기 뒤 "1 / 6"이 그대로 · 운동 시작은 바로(시간 · 코치는 제목 아래) ·
@@ -143,14 +143,14 @@ export default async function ({ page, url, shot }) {
   await page.locator('dialog[open]').getByRole('button', { name: '오늘 마치기' }).click();
   for (let i = 0; i < 3 && await page.locator('dialog[open]').count(); i += 1) await page.locator('dialog[open] .modal-close').first().click();
   await page.locator('.done-card').waitFor();
-  // 끝 카드 — "오늘 한 번 더 운동하기" 창에 "운동 더 하기"가 있으니 카드에는 요약 다시 보기 · 이어서 하기만
+  // 끝 카드 — "오늘 한 번 더 운동하기" 창에 "운동 추가"가 있으니 카드에는 요약 다시 보기 · 이어서 하기만
   check(await page.locator('.done-card .second-open').count() === 1, '끝 카드에 오늘 한 번 더 운동하기가 없습니다');
   const doneLinks = (await page.locator('.done-card .closed-link').allTextContents()).map((t) => t.trim());
   check(doneLinks.join('|') === '요약 다시 보기|아직 안 끝났습니다 — 이어서 하기', '끝 카드 링크: ' + doneLinks.join('|'));
   await sansLabels(page, '끝 카드');
   await trio(page, shot, 'd01-done-strength');
   await page.locator('.done-card .second-open').click();
-  check(await page.locator('dialog[open] .second-more').count() === 1, '창에 운동 더 하기 줄이 없습니다');
+  check(await page.locator('dialog[open] .second-more').count() === 1, '창에 운동 추가 줄이 없습니다');
   await page.locator('dialog[open] .modal-close').first().click();
   await tab(page, '기록');
   const recent = page.locator('.sheet', { has: page.locator('h3', { hasText: '최근 운동' }) });

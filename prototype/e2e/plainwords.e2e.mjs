@@ -16,11 +16,12 @@ export default async function ({ page, url, shot }) {
   await page.goto(url);
   await onboard(page);
 
-  // 편집 — "종목 추가"(하나 더 끼운다), 버튼 줄은 카드 안에서 다음 줄로 넘어간다
+  // 편집 — 휴식 · 묶기(운동 추가는 목록 맨 아래 "＋ 운동 추가" 한 줄 — 편집에 같은 버튼을 또 두지 않는다), 버튼 줄은 카드 안에서 다음 줄로 넘어간다
   await todayDetail(page); // 세트 · ⋯ · 편집은 오늘 › 자세히 보기 안에
   await page.locator('.list-edit').click();
   const chips = await page.locator('.head-actions .demo-open').allTextContents();
-  check(chips.includes('종목 추가') && !chips.includes('다른 운동'), '편집 버튼: ' + chips.join(', '));
+  check(chips.includes('휴식') && !chips.some((chip) => /추가|다른 운동/.test(chip)), '편집 버튼: ' + chips.join(', '));
+  check((await page.locator('#screen .add-lift-open').textContent()).replace(/\s+/g, ' ').trim() === '＋ 운동 추가', '목록 맨 아래 운동 추가 줄이 없습니다');
   const fits = await page.evaluate(() => {
     const sheet = document.querySelector('.head-actions').closest('.sheet').getBoundingClientRect();
     const close = document.querySelector('.list-edit').getBoundingClientRect();

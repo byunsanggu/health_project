@@ -62,7 +62,8 @@ export function circuitStyleOf(value: unknown): CircuitStyle {
  * 서킷 운동이 무엇인지 한 줄 — 서킷 카드와 체력 기르기 방식 고르는 곳에. 기능 이름은 "서킷 운동"이고,
  * "크로스핏"은 괄호 안의 견줌으로만 쓴다(이름으로 쓰지 않는다).
  */
-export const CIRCUIT_EXPLAIN_KO = '시계를 보며 근력 · 유산소 동작을 이어서 하는 운동입니다 (크로스핏 수업과 비슷한 방식)';
+// 실제 운동 단체 · 상표 이름(크로스핏 등)에 빗대지 않는다 — 하는 일을 그대로 말한다
+export const CIRCUIT_EXPLAIN_KO = '시계를 보며 근력 · 유산소 동작을 이어서 하는 운동입니다.';
 
 /** 하루 서킷 길이 — 30 · 45 · 60분, 중급부터 75분. */
 export type CircuitLength = 30 | 45 | 60 | 75;

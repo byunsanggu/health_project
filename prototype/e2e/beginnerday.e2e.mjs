@@ -120,7 +120,7 @@ export default async function ({ page, url, shot }) {
   const foot2 = (await page.locator('dialog .summary-foot button').allTextContents()).map((t) => t.trim());
   check(foot2[0] === '계속 운동' && foot2[1] === '오늘 마치기', '다 한 날 아래 버튼 순서: ' + foot2.join(', '));
   await page.locator('dialog .summary-foot button', { hasText: '오늘 마치기' }).click();
-  // 끝난 화면 — 카드 한 장: 다음 운동 한 줄, 요약 다시 보기 · 이어서 하기는 글자 링크(운동 더 하기는 "오늘 한 번 더 운동하기" 창 안에)
+  // 끝난 화면 — 카드 한 장: 다음 운동 한 줄, 요약 다시 보기 · 이어서 하기는 글자 링크(운동 추가는 "오늘 한 번 더 운동하기" 창 안에)
   check(await page.locator('.closed-link').count() === 2, '끝난 화면의 두 링크가 글자 링크가 아닙니다');
   check(await page.locator('.done-card .second-open').count() === 1, '끝난 화면에 오늘 한 번 더 운동하기가 없습니다');
   check(/^다음 운동은 .요일 .+입니다\.$/.test((await page.locator('.done-next').textContent()).trim()), '다음 운동 한 줄: ' + await page.locator('.done-next').textContent());

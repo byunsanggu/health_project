@@ -91,8 +91,7 @@ export default async function ({ page, url, shot, out }) {
   const today = page3.locator('.plan-row .lift-thumb img.pic-img').first();
   check(await loaded(today) > 0, '오늘 목록에 3D 그림이 안 떴습니다');
   await todayDetail(page3); // 세트 · ⋯ · 편집은 오늘 › 자세히 보기 안에
-  await page3.locator('.list-edit').click();
-  await page3.locator('.head-actions .demo-open', { hasText: '종목 추가' }).click();
+  await page3.locator('#screen .add-lift-open').first().click();
   // 오늘 이미 하는 종목(랫 풀다운 등)은 고르기 목록에 없다 — 오늘 목록 쪽에서 본다
   const planned = page3.locator('.plan-row', { hasText: '랫 풀다운' }).first();
   if (await planned.count()) check(await loaded(planned.locator('.lift-thumb img.pic-img')) > 0, '오늘 목록의 랫 풀다운 그림이 안 떴습니다');

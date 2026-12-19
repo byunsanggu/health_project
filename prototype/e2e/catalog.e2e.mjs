@@ -28,8 +28,7 @@ export default async function ({ page, url, shot }) {
 
   // 종목 추가 — 부르는 이름으로 찾는다
   await todayDetail(page); // 세트 · ⋯ · 편집은 오늘 › 자세히 보기 안에
-  await page.locator('.list-edit').click();
-  await page.locator('.head-actions .demo-open', { hasText: '종목 추가' }).click();
+  await page.locator('#screen .add-lift-open').first().click();
   const search = page.locator('dialog input[type=search]');
   const rowsFor = async (query, want) => {
     await search.fill('');

@@ -850,7 +850,7 @@ input[type="search"] {
 .list-label { font-family: var(--sans); font-size: 11px; font-weight: 600; color: var(--muted); }
 /* 큰 숫자 칸 · 몇 번째 칸에 글자가 들어갈 때("시작" · "운동 전")는 본문 글꼴 */
 .focus-num.word, .progress-count.word { font-family: var(--sans); }
-/* 종목 추가 — 부위 묶음. 머리줄은 목록 이름이라 작은 회색 꼬리표보다 진하게 */
+/* 운동 추가 — 부위 묶음. 머리줄은 목록 이름이라 작은 회색 꼬리표보다 진하게 */
 .add-lift-group {
   display: flex; justify-content: space-between; align-items: baseline;
   margin-top: 2px; font-family: inherit; font-size: 12.5px; font-weight: 600;
@@ -3068,6 +3068,13 @@ button.focus-progress:active { background: var(--surface-2); }
 .focus-list-state.done { color: var(--muted); background: var(--surface-2); }
 .focus-list .menu-row.now:disabled { opacity: 1; }
 /* 목록 창 맨 아래 — 운동 화면을 떠나는 조용한 글자 링크 */
+/* "＋ 운동 추가" — 오늘 목록(간단히 · 자세히) 맨 아래 · 운동 중 목록 창 맨 아래에 같은 모양으로. 조용한 점선 한 줄 */
+.link-btn.add-lift-open { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 44px; margin: 0; padding: 0 12px; border: 1px dashed var(--line); border-radius: 12px; background: none; color: var(--accent); font-family: var(--sans); font-size: 15px; font-weight: 600; text-decoration: none; cursor: pointer; }
+.link-btn.add-lift-open:hover, .link-btn.add-lift-open:focus-visible { border-color: var(--accent); }
+.add-lift-plus { font-weight: 700; }
+.screen > .add-lift-open { margin: 10px 0 8px; }
+.focus-list-add { margin-top: 10px; }
+button.solo-progress { width: 100%; }
 .focus-list-leave { justify-self: center; min-height: 44px; padding: 0 10px; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .focus-list-leave:hover, .focus-list-leave:focus-visible { color: var(--accent); }
 .focus-menu { font-size: 20px; line-height: 1; }
@@ -3120,7 +3127,10 @@ button.focus-progress:active { background: var(--surface-2); }
 .focus-prev { flex: none; min-height: 40px; padding: 0 8px 0 2px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .focus-prev:hover, .focus-prev:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 .stage-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.stage-name-row .stage-name { flex: 1; min-width: 0; }
+.stage-name-row .stage-name { flex: 1; min-width: 0; margin: 0; }
+/* 혼자 화면 — "‹ 이전"이 생겨도 이름 줄 높이는 그대로(누르는 자리는 40px 그대로, 위아래는 바깥으로) — 전에는 1세트를 마치면
+   이름 줄이 33px 커져 그림 · 숫자가 한 번에 아래로 밀렸다 */
+.solo-stage .stage-name-row .stage-prev { margin: -7px 0; }
 .focus-name { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .focus-pos { display: inline-block; margin-right: 6px; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 700; vertical-align: 2px; letter-spacing: 0; }
 .focus-what { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; min-height: 30px; font-size: 16px; line-height: 1.4; color: var(--ink); }
@@ -3801,6 +3811,7 @@ button.focus-progress:active { background: var(--surface-2); }
 .screen > .solo-stage { display: flex; flex-direction: column; gap: 8px; }
 .screen > .solo-stage.docked { min-height: 100%; }
 .solo-stage > * { margin: 0; }
+.notice .equip-line + .equip-line { margin-top: 4px; }
 .stage-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; margin: -8px 0 0; }
 .stage-top .stage-back, .stage-top .stage-more { min-height: 44px; min-width: 52px; font-size: 15px; }
 .stage-progress { display: flex; flex-direction: column; align-items: center; gap: 4px; }

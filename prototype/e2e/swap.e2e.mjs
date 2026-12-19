@@ -37,8 +37,7 @@ async function rowMenu(page, name) {
 
 async function addLift(page, query) {
   await todayDetail(page);
-  await page.locator('.list-edit').click();
-  await page.locator('.head-actions .demo-open', { hasText: '종목 추가' }).click();
+  await page.locator('#screen .add-lift-open').first().click();
   await page.locator('dialog input[type=search]').fill(query);
   await page.locator('dialog .add-lift-row', { hasText: new RegExp('^' + query) }).first().click();
   if (await page.locator('dialog[open]').count()) await page.locator('dialog[open] .modal-close').first().click().catch(() => {});

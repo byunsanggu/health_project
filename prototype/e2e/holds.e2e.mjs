@@ -9,8 +9,7 @@ const saved = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem('vo
 /** 편집 › 종목 추가에서 플랭크를 넣고 맨 앞으로 옮긴다 */
 async function plankFirst(page) {
   await todayDetail(page); // 편집은 오늘 › 자세히 보기 안에
-  await page.locator('.list-edit').click();
-  await page.locator('.head-actions .demo-open', { hasText: '종목 추가' }).click();
+  await page.locator('#screen .add-lift-open').first().click();
   await page.locator('dialog input[type=search]').fill('플랭크');
   await page.locator('dialog .add-lift-row', { hasText: /^플랭크/ }).first().click();
   if (await page.locator('dialog[open]').count()) await page.locator('dialog[open] .modal-close').first().click().catch(() => {});

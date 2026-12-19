@@ -1982,8 +1982,9 @@
       number: next.number,
       decision: review.decision,
       reasons: review.reasons,
-      // 메인을 짝으로 바꾼 자리는 따로(mains) — "바뀐 종목"에는 나머지(새로 배우는 바벨 종목은 그대로 여기)
-      changes: mine ? [] : E.programChanges(state.program, program).filter(function (change) {
+      // 메인을 짝으로 바꾼 자리는 따로(mains) — "바뀐 종목"에는 나머지(새로 배우는 바벨 종목은 그대로 여기).
+      // 지난 과정은 이 헬스장에서 실제로 한 모습으로 견준다(programAsDone)
+      changes: mine ? [] : E.programChanges(programAsDone(state.program), program).filter(function (change) {
         return !(change.main && mainSwaps.some(function (swap) { return swap.from === change.from && swap.to === change.to; }));
       }),
       mains: mainSwaps,
@@ -2000,6 +2001,50 @@
     state.dayOverride = null;
     state.liftOrder = null;
     state.supersets = [];
+  }
+
+  /**
+   * 지난 과정 프로그램을 이 헬스장에서 실제로 한 모습으로 — 없는 기구라 날마다 바꿔 하던 종목(홈짐의 바벨 벤치프레스 → 덤벨 플로어
+   * 프레스)은 바꾼 종목으로 적는다. 처음 설정은 기구를 묻지 않아(흔한 기구로 시작) 나중에 기구를 고친 사람은 프로그램에 없는 기구
+   * 종목이 남는다. 그대로 견주면 새 과정 카드가 "바뀐 메인 종목 · 바벨 벤치프레스 → 덤벨 플로어 프레스"처럼 한 번도 안 한 종목에서
+   * 늘 하던 종목으로 "바뀌었다"고 했다(보조 종목도 27개). 날마다 오늘 목록을 짜는 것(E.buildSession)과 같은 셈으로, 격주 두 모습 다.
+   * 계산이 안 되면 그대로 둔다.
+   */
+  function programAsDone(program) {
+    if (!program || !program.templates || !state.gym) return program;
+    var done = {};
+    try {
+      [false, true].forEach(function (alternateWeek) {
+        var templates = E.templatesForWeek(program.templates, alternateWeek, alternateGuard());
+        templates.forEach(function (template, day) {
+          // 무엇으로 바꿔 하는지만 본다 — 무게 · 세트는 상관없어 기록 없이, 과정을 넘어가는 이때는 아직 이번 주 계획이 없을 수 있어
+          // 쌓는 주 한 장으로
+          var built = E.buildSession({
+            template: template, date: state.todayDate, history: [], index: index, gym: state.gym,
+            plan: state.plan || { phase: 'accumulation', weekInBlock: 1, targetRir: 2, intensityMultiplier: 1 },
+            week: { templates: templates, day: day },
+          });
+          built.exercises.forEach(function (item) {
+            if (item.substitutedFrom && item.swapReason === 'unavailable' && !done[item.substitutedFrom.id]) done[item.substitutedFrom.id] = item.exercise.id;
+          });
+        });
+      });
+    } catch (err) {
+      return program;
+    }
+    if (!Object.keys(done).length) return program;
+    var as = function (id) { return done[id] || id; };
+    return Object.assign({}, program, {
+      templates: program.templates.map(function (template) {
+        return Object.assign({}, template, {
+          slots: template.slots.map(function (slot) {
+            var copy = Object.assign({}, slot, { exerciseId: as(slot.exerciseId) });
+            if (slot.alternate && slot.alternate.exerciseId) copy.alternate = Object.assign({}, slot.alternate, { exerciseId: as(slot.alternate.exerciseId) });
+            return copy;
+          }),
+        });
+      }),
+    });
   }
 
   /**
@@ -2173,7 +2218,7 @@
    *
    * 예전에는 볼륨을 지키려고 비슷한 종목을 대신 넣었다. 그런데 사람은 "뺐는데
    * 왜 다른 게 생기지?"로 읽었다 — 뺀 사람이 원한 건 하나 줄이는 것이다.
-   * 더 하고 싶으면 "종목 추가"로 직접 넣는다. 아픈 관절은 통증 판정이 따로
+   * 더 하고 싶으면 "＋ 운동 추가"로 직접 넣는다. 아픈 관절은 통증 판정이 따로
    * 무거운 종목을 바꾼다(그건 빼기가 아니라 안전이다).
    */
   function withExclusions(template) {
@@ -2304,6 +2349,8 @@
    * 무게가 올랐으면 목표 하한부터 — 올린 날 지난번 횟수를 기대하면 안 된다.
    * 기록이 없으면 범위 가운데 — 상한(10)을 넣어 두면 손대지 않고 "완료"를 눌러도
    * 10회로 적혀, 한 적 없는 횟수로 다음 무게가 오른다.
+   * 같은 무게로 횟수를 올리는 날(지난번 8회 → 오늘 9~10회, 오늘 화면의 "8회 → 9회 도전!")에는 목표 하한부터 — 지난번 횟수(8)를
+   * 넣어 두면 손대지 않고 "완료"를 누른 사람이 목표를 못 채운 것(남은 힘 0)으로 적혀 다음 세트 무게가 내려갔다(6 → 5 → 4kg).
    */
   function defaultReps(exercise, order, weightKg, range) {
     var last = null;
@@ -2319,7 +2366,7 @@
     var then = last.sets[Math.min(order, last.sets.length - 1)];
     if (weightKg > then.weightKg + 0.01) return range.min;
     if (weightKg < then.weightKg - 0.01) return range.max;
-    return Math.max(1, Math.min(range.max + 5, then.reps));
+    return Math.max(1, range.min, Math.min(range.max + 5, then.reps));
   }
 
   /**
@@ -2458,7 +2505,7 @@
 
     /*
      * 보충 운동(하루 두 번째로 다른 날 고르기) — 앞 운동에서 한 종목은 빼고 4종목까지 2세트씩(엔진 extraPartItems). 반복 목표 ·
-     * 무게는 처방 그대로. 지금 "운동 더 하기"로 붙인 종목은 줄이지 않는다. 시간 예산으로 늘리지도 않는다(가볍게 하는 운동이다).
+     * 무게는 처방 그대로. 지금 "운동 추가"로 붙인 종목은 줄이지 않는다. 시간 예산으로 늘리지도 않는다(가볍게 하는 운동이다).
      */
     var extraPart = Boolean(parts && parts.kind === 'strength' && parts.extra);
     if (extraPart) {
@@ -3262,8 +3309,10 @@
       /*
        * 쉬는 시간 배우기에 적을 것 — 같은 운동의 세트 사이 휴식만. 마지막 세트 뒤(다음 운동으로 옮기는 시간) · 슈퍼세트에서
        * 짝으로 옮기는 시간 · 직접 정한 휴식은 적지 않는다(restRx가 learn을 안 붙인다).
+       * 가볍게 하는 주에도 적지 않는다 — 무게를 90%로 · 세트를 절반으로 하는 주라 덜 쉬어도 되는 게 당연하다. 그걸 평소 휴식으로
+       * 배우면 다음 주 무거운 세트의 휴식이 줄어든다(줄인 뒤 횟수가 떨어져야 되돌리는데, 그때는 이미 한 주를 모자라게 쉰 뒤다).
        */
-      learn: !override && prescription.learn ? {
+      learn: !override && prescription.learn && !(state.plan && state.plan.phase === 'deload') ? {
         p: seconds, c: prescription.learn.computed, f: prescription.learn.floor, plus: 0, minus: 0,
         prevReps: lift.sets[setIndex].reps, prevKg: lift.sets[setIndex].weightKg,
       } : null,
@@ -3410,15 +3459,23 @@
     ]);
   }
 
-  /** 끝 카드 — 아직 안 보여 준 "쉬는 시간을 바꿨습니다" 한 줄들. 보여 준 날은 그날 카드에 그대로 둔다 */
+  /**
+   * 끝 카드 — 아직 안 보여 준 "쉬는 시간을 바꿨습니다" 한 줄들. 보여 준 날은 그날 카드에 그대로 둔다.
+   * 오늘 한 운동 것만 — 전에는 수요일(전신 ②) 끝 카드에 월요일 운동(케이블 레터럴 레이즈 · 스컬 크러셔 · 앱 휠 롤아웃)의 휴식
+   * 이야기가 세 줄 쌓였다. 오늘 안 한 운동은 그 운동을 하는 날 첫 휴식(또는 그날 끝 카드)에서 말한다.
+   */
   function restLearnDoneRows() {
     var learn = state.restLearn || {};
     var rows = [];
     var copied = false;
+    var doneToday = {};
+    var first = state.dayParts && state.dayParts.date === state.todayDate && state.dayParts.first ? state.dayParts.first.sets || [] : [];
+    state.todaySets.concat(first).forEach(function (set) { if (!set.warmup) doneToday[set.exerciseId] = true; });
     Object.keys(learn).forEach(function (id) {
       var entry = learn[id];
       var news = entry && !entry.off ? entry.news : null;
       if (!news || (news.seen && news.shownOn !== state.todayDate)) return;
+      if (!doneToday[id]) return;
       if (!news.seen) {
         if (!copied) { state.restLearn = Object.assign({}, learn); copied = true; }
         state.restLearn[id] = Object.assign({}, entry, { news: Object.assign({}, news, { seen: true, shownOn: state.todayDate }) });
@@ -3645,6 +3702,11 @@
     }
   });
 
+  /** 멈춘 PT의 휴식인가 — 시계도 멈춰 있다. 오늘 화면 아래 휴식 막대는 이때 두지 않는다 */
+  function pausedPtRest() {
+    return Boolean(ptOn() && state.ptRun && state.ptRun.paused && state.rest && state.rest.frozenLeft != null);
+  }
+
   function renderRest() {
     // +30초 · −30초로 휴식이 바뀌면 화면이 꺼질 때 틀 소리 파일도 다시 만든다
     if (state.ptRun) prepareLockTrack();
@@ -3658,6 +3720,12 @@
     // 혼자 운동 화면은 휴식을 그 화면 안에서 보여 준다(renderSoloStage) — 아래 막대는 다른 화면에 갔을 때만
     if (soloStageShown()) { host.hidden = true; return; }
     if (!state.rest) return;
+    /*
+     * PT를 멈추고 오늘 화면에 나왔으면 휴식도 멈춰 있다 — 아래 막대(남은 시간 · −30초 · +30초 · 바로 시작)를 두지 않는다. 전에는
+     * "PT를 멈췄습니다" 안내 아래에 멈춘 휴식 막대가 같이 떠서 "바로 시작"으로 멈춘 PT를 건드릴 수 있었고, 다시 열면 사라졌다.
+     * 이어서 하는 길은 "이어서 하기" 하나다(누르면 PT와 휴식이 같이 다시 간다).
+     */
+    if (pausedPtRest()) { host.hidden = true; return; }
 
     if (state.undo && Date.now() < state.undo.until) {
       host.appendChild(el('div', { class: 'undo-strip', role: 'status' }, [
@@ -4115,12 +4183,12 @@
       render();
       return;
     }
-    if (pt && !pt.cooled) {
-      pausePt(null);
-      ptToast('PT를 멈췄습니다', '이어서 하기', function () { beginToday(); });
-    }
+    var paused = Boolean(pt && !pt.cooled);
+    if (paused) pausePt(null);
     state.started = false;
     render();
+    // 안내는 오늘 화면을 그린 뒤에 — 그래야 아래에 붙은 "이어서 하기"를 피해 그 위에 뜬다(전에는 360폭에서 그 버튼을 덮었다)
+    if (paused) ptToast('PT를 멈췄습니다', '이어서 하기', function () { beginToday(); });
   }
 
   modal.addEventListener('close', function () {
@@ -6826,8 +6894,8 @@
 
   /**
    * 끝 카드의 "오늘 한 번 더 운동하기" — 지금 고를 수 있는 것만: 다음 운동 미리 하기(겹치면 겹친다는 한 줄 · 초보의 처음 4주는
-   * 흐린 줄) · 다른 날 고르기(보충 운동) · 서킷 · 유산소만 · 운동 더 하기(지금 운동에 몇 세트 더 — 예전 그대로).
-   * 서킷만 한 날(근력 날과 같은 끝 카드)은 근력 줄 이름이 "오늘 근력 운동도 하기"이고 서킷 · 유산소 · 운동 더 하기는 없다.
+   * 흐린 줄) · 다른 날 고르기(보충 운동) · 서킷 · 유산소만 · 운동 추가(지금 운동에 몇 세트 더 — 예전 그대로).
+   * 서킷만 한 날(근력 날과 같은 끝 카드)은 근력 줄 이름이 "오늘 근력 운동도 하기"이고 서킷 · 유산소 · 운동 추가는 없다.
    */
   function openSecondWorkout() {
     var offer = secondOffer();
@@ -6859,7 +6927,7 @@
       body.push(secondRow('second-cardio', '유산소만', '걷기 · 자전거 · 로잉 — 한 만큼 적기', function () { startSecondPart('cardio'); }));
     }
     // 서킷만 한 날 — 지금 운동에 세트를 붙일 근력 운동이 없다(근력은 위의 "오늘 근력 운동도 하기")
-    if (!circuitFirst) body.push(secondRow('second-more', '운동 더 하기', '지금 몇 세트만 더 — 방금 운동에 붙입니다', function () { openAddLift(); }));
+    if (!circuitFirst) body.push(secondRow('second-more', '운동 추가', '지금 몇 세트만 더 — 방금 운동에 붙입니다', function () { openAddLift(); }));
     var run = circuitFirst && state.circuitRun && state.circuitRun.date === state.todayDate ? state.circuitRun : null;
     var first = circuitFirst
       ? { kind: 'circuit', name: null, startedAt: run && run.startedAt, endedAt: run && run.endedAt }
@@ -7087,20 +7155,31 @@
   function warningNotices(warnings) {
     var swaps = warnings.filter(function (warning) { return warning.kind === 'equipment' && warning.swap; });
     var home = isHomeGym(currentGymEntry());
+    var equipText = function (warning) {
+      return warning.kind === 'equipment' && home ? warning.text.replace('이 헬스장에 없는', '집에 없는') : warning.text;
+    };
+    /*
+     * 기구 알림은 한 칸 — 바꾼 종목(둘 이상이면 한 줄로 묶는다)과 대체할 것이 없어 오늘 건너뛰는 종목("라잉 레그컬 — … 오늘은
+     * 건너뜁니다")을 같은 칸에 줄로. 전에는 같은 "기구" 칸이 두 장 쌓였다.
+     */
+    var equip = warnings.filter(function (warning) { return warning.kind === 'equipment'; });
+    var mergeEquip = equip.length >= 2;
     var merged = false;
     var out = [];
     warnings.forEach(function (warning) {
-      if (swaps.length >= 2 && warning.kind === 'equipment' && warning.swap) {
+      if (mergeEquip && warning.kind === 'equipment') {
         if (merged) return;
         merged = true;
-        out.push(el('div', { class: 'notice equip-swaps' }, [
-          el('div', { class: 'label', text: WARNING_LABELS.equipment }),
-          el('div', { text: (home ? '집에' : '이 헬스장에') + ' 없는 기구라 ' + swaps.length + '개 종목을 비슷한 것으로 바꿨습니다 · ' +
-            swaps[0].swap.from + ' → ' + swaps[0].swap.to + ' 외 ' + (swaps.length - 1) + '개' }),
-        ]));
+        var lines = swaps.length >= 2
+          ? [(home ? '집에' : '이 헬스장에') + ' 없는 기구라 ' + swaps.length + '개 종목을 비슷한 것으로 바꿨습니다 · ' +
+            swaps[0].swap.from + ' → ' + swaps[0].swap.to + ' 외 ' + (swaps.length - 1) + '개']
+          : swaps.map(equipText);
+        equip.filter(function (one) { return !one.swap; }).forEach(function (one) { lines.push(equipText(one)); });
+        out.push(el('div', { class: 'notice equip-swaps' }, [el('div', { class: 'label', text: WARNING_LABELS.equipment })]
+          .concat(lines.map(function (line) { return el('div', { class: 'equip-line', text: line }); }))));
         return;
       }
-      var text = warning.kind === 'equipment' && home ? warning.text.replace('이 헬스장에 없는', '집에 없는') : warning.text;
+      var text = equipText(warning);
       out.push(el('div', { class: 'notice' + (warning.medical ? ' stop' : '') }, [
         el('div', { class: 'label', text: WARNING_LABELS[warning.kind] || '알림' }),
         el('div', { text: text }),
@@ -8387,6 +8466,43 @@
   }
 
   /**
+   * 오늘 화면 고를 카드 — 오늘 있는 것을 모아 엔진 규칙(E.pickTodayCard: 시작 버튼 위에는 한 장)으로 나눈다.
+   * { always: 늘 위에 둘 것(운동을 멈추라는 알림), above: 시작 버튼 위 한 장(칸 목록 — 기구 알림은 한 칸, 없으면 빈 목록),
+   *   detail: 자세히 안에 둘 것 }.
+   * 기다리는 카드(질문 · 확인 · 돌아보기)는 그리지 않는다 — 돌아보기 줄은 그려야 본 것으로 적히니, 자리를 받을 때만 만든다.
+   */
+  function todayCardsNow(restDay, restLine) {
+    var warnings = (state.session && state.session.warnings) || [];
+    var always = warningNotices(warnings.filter(function (warning) { return warning.medical; }));
+    var make = {};
+    var group = function (kind, list) { if (list.length) make[kind] = function () { return warningNotices(list); }; };
+    var soft = warnings.filter(function (warning) { return !warning.medical; });
+    group('painChange', soft.filter(function (warning) { return warning.kind === 'pain'; }));
+    group('planNote', soft.filter(function (warning) { return warning.kind !== 'pain' && warning.kind !== 'equipment'; }));
+    group('equipment', soft.filter(function (warning) { return warning.kind === 'equipment'; }));
+    var news = blockNewsCard();
+    if (news) make.blockNews = function () { return [news]; };
+    // 복귀 — 묻는 카드(오늘 무게가 바뀐다)와 돌아오는 중인 카드(몇 주차 · 알림)는 차례가 다르다
+    var back = comebackCard();
+    if (back) make[activeComeback() ? 'comebackOn' : 'comebackAsk'] = function () { return [back]; };
+    // 지난번에 아프다고 했으면 시작 전에 그것 하나만 묻는다 — 오늘 할 운동이 바뀌는 질문이라서
+    var painAsk = painAskCard();
+    if (painAsk) make.painAsk = function () { return [painAsk]; };
+    // 이번 주가 밀렸으면 — 남은 날에 할 수 있는 만큼, 덜 한 부위부터(누르면 이번 주 남은 차례가 그 날들로)
+    var catchUp = restDay ? null : catchUpNow();
+    if (catchUp) make.catchUp = function () { return [catchUpCard(catchUp)]; };
+    // 쉬는 날 — 돌아보기가 나왔으면 조용한 한 줄(돌아보기마다 한 번). 운동하는 날 시작 전에는 띄우지 않는다
+    if ((restDay || restLine) && recapRowDue()) make.recap = function () { var row = recapTodayRow(); return row ? [row] : []; };
+    var pick = E.pickTodayCard(Object.keys(make));
+    var above = pick.above ? make[pick.above]() : [];
+    var detail = [];
+    pick.detail.forEach(function (kind) { detail = detail.concat(make[kind]()); });
+    // 시험 · 화면 읽기용으로 어느 카드인지 적어 둔다(모양은 그대로 — 감싸지 않는다)
+    if (above[0]) above[0].setAttribute('data-today-card', pick.above);
+    return { always: always, above: above, detail: detail };
+  }
+
+  /**
    * 오늘 — 위에서 아래로, 하는 순서대로:
    *   1. 제목 한 줄 "오늘은 하체 · 5개", 그 아래 "약 50분 · 혼자 · 바꾸기 ›"(오늘 조정 — 몸 상태 · 아픈 데 · 시간 · 혼자/PT)
    *   2. 첫 운동 큰 카드(그림 · 이름 · 도전 한 줄 "45kg 첫 도전!" — 없으면 세트 · 횟수 · 무게)
@@ -8422,13 +8538,14 @@
       el('p', { class: 'meta today-sub', text: '이번 주 ' + weekTargetNow() + '번을 다 했습니다. 더 하셔도 됩니다' }),
     ] : restLine ? [
       el('h2', { class: 'today-title', text: restLine === 'kept' ? '이번 주 약속을 다 지켰습니다' : '오늘은 쉬는 요일입니다' }),
-      el('p', { class: 'meta today-sub rest-day-next', text: '하고 싶으면 ' + todayDayName(state.session.name) + ' · ' + state.lifts.length + '개 · 약 ' + estimate.totalMinutes + '분' }),
+      el('p', { class: 'meta today-sub rest-day-next', text: '하고 싶으면 ' + todayDayName(state.session.name) + ' · ' + liftCount() + '개 · 약 ' + estimate.totalMinutes + '분' }),
     ] : [
       // 보충 운동(다른 날 고르기)이면 — 가볍게 · 차례는 그대로
       second ? el('p', { class: 'second-kicker', text: '오늘 두 번째 운동' + (second.extra ? ' · 보충 · ' + E.EXTRA_DAY_LINE_KO : '') }) : null,
       el('h2', { class: 'today-title' }, [
         el('span', { class: 'today-day', text: '오늘은 ' + todayDayName(state.session.name) }),
-        el('span', { class: 'today-sub', text: ' · ' + state.lifts.length + '개' }),
+        // 몇 개 — 운동 중에 바꾼 운동은 원래 운동과 한 개(운동 화면의 "1 / 6"과 같은 수 · liftSlot)
+        el('span', { class: 'today-sub', text: ' · ' + liftCount() + '개' }),
       ]),
       // 몇 분 · 누구랑 — 시작 전에는 누르면 오늘 조정(몸 상태 · 아픈 데 · 시간 · 혼자/PT). 시작한 뒤에는 보기만
       todayPlanLine(estimate.totalMinutes, beforeStart),
@@ -8444,31 +8561,14 @@
       // 계획상 쉬는 요일 · 약속을 채운 날 — 목록은 그대로 두고(해도 된다) 걷기 · 스트레칭 두 칸
       screen.appendChild(restDayLine(null));
     }
-    // 쉬는 날 — 돌아보기가 나왔으면 조용한 한 줄(돌아보기마다 한 번). 운동하는 날 시작 전에는 띄우지 않는다
-    if (restDay || restLine) {
-      var recapRow = recapTodayRow();
-      if (recapRow) screen.appendChild(recapRow);
-    }
-
-    renderWarnings();
-
-    var news = blockNewsCard();
-    if (news) screen.appendChild(news);
-
     /*
-     * 복귀가 제일 위다. 오늘 세션의 무게를 통째로 바꾸는 이야기라,
-     * 종목 목록을 보기 전에 정해져 있어야 한다.
+     * 시작 버튼 위 고를 카드는 한 장(엔진 todayCards.ts의 차례) — 지난번 통증 질문 · 쉬다 온 날 질문 · 이번 주 따라잡기 · 새 과정 ·
+     * 아픈 곳 때문에 바꾼 것 · 이번 주 안내 · 돌아오는 중 · 없는 기구 · 돌아보기(쉬는 날). 전에는 많은 날에 이것들이 한꺼번에 쌓여
+     * 오늘 운동이 화면 밖으로 밀렸다. 질문 · 확인 카드는 앞 카드를 처리하면 같은 날 그 자리에 뜨고, 알려 주기만 하는 것은
+     * 아래 "자세히 보기" 안에 있다. 운동을 멈추라는 알림(medical)은 고를 카드가 아니라 늘 위에 둔다.
      */
-    var back = comebackCard();
-    if (back) screen.appendChild(back);
-
-    // 지난번에 아프다고 했으면 시작 전에 그것 하나만 묻는다 — 오늘 할 운동이 바뀌는 질문이라서
-    var painAsk = painAskCard();
-    if (painAsk) screen.appendChild(painAsk);
-
-    // 이번 주가 밀렸으면 — 남은 날에 할 수 있는 만큼, 덜 한 부위부터(누르면 이번 주 남은 차례가 그 날들로)
-    var catchUp = restDay ? null : catchUpNow();
-    if (catchUp) screen.appendChild(catchUpCard(catchUp));
+    var cards = todayCardsNow(restDay, restLine);
+    cards.always.concat(cards.above).forEach(function (node) { screen.appendChild(node); });
 
     if (!detail) {
       if (nextLift) screen.appendChild(simplePlanRow(nextLift, doneSets > 0 ? '다음 운동' : '첫 운동', firstChallenge));
@@ -8478,6 +8578,8 @@
           return simplePlanRow(lift, null);
         })));
       }
+      // 오늘 목록 맨 아래 — 조용한 한 줄 "＋ 운동 추가"(전에는 자세히 보기 › 편집 › 종목 추가, 세 번 눌러야 있었다)
+      screen.appendChild(addLiftRow());
       // 지금 종목이 언제까지인지 한 줄 — 시작 전에만(조용히, 목록 바로 아래). 운동하는 날에만(varietyLine이 거른다)
       var variety = beforeStart ? varietyLine() : null;
       if (variety) screen.appendChild(variety);
@@ -8528,7 +8630,7 @@
       el('span', { text: detail ? '간단히 보기' : '자세히 보기' }),
       el('span', { class: 'more-toggle-go', 'aria-hidden': 'true', text: detail ? '‹' : '›' }),
     ]));
-    if (detail) renderPlanDetail(reordering);
+    if (detail) renderPlanDetail(reordering, cards.detail);
 
     // 시간이 없어 중간에 끝내야 하는 날도 있다. 길은 열어 두되 조용히 둔다(아래에 붙은 시작 버튼 위에).
     // 세트를 다 했으면 채운 버튼은 아래 고정 버튼 하나("오늘 운동 완료 · 요약 보기")뿐이다.
@@ -8690,7 +8792,9 @@
   }
 
   /** 자세히 — 세트 · 무게 · 줄마다 ⋯ · 순서 바꾸기 · 편집, 그리고 오늘 화면의 나머지 안내들. */
-  function renderPlanDetail(reordering) {
+  function renderPlanDetail(reordering, deferred) {
+    // 시작 버튼 위 한 자리를 못 받은 알림(이번 주 안내 · 없는 기구 · 돌아오는 중 · 아픈 곳 때문에 바꾼 것) — 자세히 맨 위에
+    (deferred || []).forEach(function (node) { screen.appendChild(node); });
     /*
      * 짧은 날 — 운동 시간을 25분 밑으로 정하면 그날만 큰 복합 운동만 남긴다.
      * 따로 "시간이 없는 날" 카드를 두지 않는다. 오늘 화면은 단순해야 한다.
@@ -8837,9 +8941,9 @@
       el('div', { class: 'sheet-head stacked' }, [
         el('div', { class: 'head-title' }, [
           el('h3', { text: '오늘 할 것' }),
-          el('span', { class: 'meta', text: '총 ' + state.lifts.length + '개' }),
+          el('span', { class: 'meta', text: '총 ' + liftCount() + '개' }),
           /*
-           * 종목 추가 · 세어주기 · 휴식 · 순서 · 묶기는 "편집" 하나로 접는다.
+           * 세어주기 · 휴식 · 순서 · 묶기는 "편집" 하나로 접는다.
            * 매일 쓰는 버튼이 아니다 — 늘 펼쳐 두면 목록보다 버튼이 먼저 읽힌다.
            */
           state.lifts.length > 1 ? el('button', {
@@ -8853,13 +8957,8 @@
             onclick: function () { state.listToolsOpen = !state.listToolsOpen; state.reorderMode = false; render(); },
           }),
         ]),
+        // 운동 추가는 목록 맨 아래 "＋ 운동 추가" 한 줄 — 편집 안에 같은 버튼을 또 두지 않는다
         !state.listToolsOpen ? null : el('span', { class: 'head-actions' }, [
-          // "다른 운동"이라고 하면 지금 종목을 바꾸는 줄 안다 — 실제로는 하나 더 끼운다
-          el('button', {
-            type: 'button', class: 'demo-open', text: '종목 추가',
-            title: '프로그램에 없는 종목을 오늘만 끼워 넣습니다',
-            onclick: openAddLift,
-          }),
           el('button', {
             type: 'button', class: 'demo-open', text: '휴식',
             title: '세트 간 휴식 시간을 정합니다',
@@ -8882,6 +8981,8 @@
         ]);
       }))),
       el('div', { class: 'sheet-body tight' }, [el('div', { class: 'summary-list' }, rows)]),
+      // 오늘 목록 맨 아래 — 간단히 보기와 같은 한 줄(순서를 바꾸는 중에는 없다)
+      reordering ? null : el('div', { class: 'sheet-body tight add-lift-wrap' }, [addLiftRow()]),
       varietyNote ? el('div', { class: 'sheet-body variety-wrap' }, [varietyNote]) : null,
       firstHint ? el('div', { class: 'sheet-body first-hint-wrap' }, [firstHint]) : null,
       !reordering ? null : el('div', { class: 'sheet-body order-done' }, [
@@ -9023,18 +9124,39 @@
     var vh = window.innerHeight || document.documentElement.clientHeight;
     var gap = 10;
     var left = Math.max(12, Math.min(vw - w - 12, r.left + r.width / 2 - w / 2));
-    var covers = function (top) {
-      var names = document.querySelectorAll('#solo-stage .stage-name, #focus:not([hidden]) .focus-name');
-      for (var i = 0; i < names.length; i += 1) {
-        var n = names[i].getBoundingClientRect();
-        if (n.height > 0 && top < n.bottom && top + h > n.top && left < n.right && left + w > n.left) return true;
+    /*
+     * 덮지 않을 것 — 종목 이름 · ‹ 이전 · 세트 띠(한 칸씩 무게 × 횟수) · 아래 큰 버튼. 세트 띠는 무게 칸 바로 위라, 전에는 첫날
+     * "숫자를 누르면 …" · "쉬는 동안 …"이 세트 띠를 통째로 덮었다. 그것을 덮는 첫 자리(위)이면 그 아래(자리가 있으면), 아래도
+     * 덮으면 위로 덮는 것 위까지 올린다(그림 위에 뜬다 — 아무 곳이나 누르면 닫힌다).
+     */
+    var keep = document.querySelectorAll('#solo-stage .stage-name, #solo-stage .stage-prev, #solo-stage .set-chips, #solo-stage .stage-dock, ' +
+      '#focus:not([hidden]) .focus-name, #focus:not([hidden]) .focus-prev, #focus:not([hidden]) .set-chips, #focus:not([hidden]) .focus-dock');
+    var covered = function (top) {
+      for (var i = 0; i < keep.length; i += 1) {
+        if (keep[i] === target || keep[i].contains(target) || target.contains(keep[i])) continue;
+        var n = keep[i].getBoundingClientRect();
+        if (n.height > 0 && top < n.bottom && top + h > n.top && left < n.right && left + w > n.left) return n;
       }
-      return false;
+      return null;
     };
-    var above = r.top - h - gap >= 8;
-    var belowFits = r.bottom + gap + h <= vh - 8;
-    if (above && covers(r.top - h - gap) && belowFits && !covers(r.bottom + gap)) above = false;
-    var top = above ? r.top - h - gap : r.bottom + gap;
+    var fits = function (top) { return top >= 8 && top + h <= vh - 8; };
+    var aboveTop = r.top - h - gap;
+    var belowTop = r.bottom + gap;
+    var above = true;
+    var top = aboveTop;
+    if (fits(aboveTop) && !covered(aboveTop)) top = aboveTop;
+    else if (fits(belowTop) && !covered(belowTop)) { top = belowTop; above = false; }
+    else {
+      // 둘 다 덮으면 위로 — 덮는 것 위까지 올린다(화면 안에서). 그래도 안 되면 예전처럼(위가 되면 위, 아니면 아래)
+      var slide = aboveTop;
+      for (var guard = 0; guard < 6 && fits(slide); guard += 1) {
+        var hit = covered(slide);
+        if (!hit) break;
+        slide = hit.top - h - gap;
+      }
+      if (fits(slide) && !covered(slide)) top = slide;
+      else if (!fits(aboveTop)) { top = belowTop; above = false; }
+    }
     box.style.top = Math.round(top) + 'px';
     box.style.left = Math.round(left) + 'px';
     box.setAttribute('data-side', above ? 'above' : 'below');
@@ -9055,7 +9177,11 @@
 
   document.addEventListener('pointerdown', dismissFirstHint, true);
   document.addEventListener('keydown', dismissFirstHint, true);
-  window.addEventListener('resize', placeFirstHint);
+  // 폭이 바뀌면(폰을 돌리면) 화면이 다시 그려지고 스크롤이 처음으로 돌아가 가리키는 것이 움직인다 — 다음 장면에서 한 번 더 맞춘다
+  window.addEventListener('resize', function () {
+    placeFirstHint();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(placeFirstHint);
+  });
   document.addEventListener('scroll', placeFirstHint, true);
 
   /**
@@ -10025,7 +10151,7 @@
       'aria-label': '종목 찾기',
       oninput: function (event) { state.addLiftQuery = event.target.value; draw(); },
     });
-    openModal('종목 추가', state.extraLifts.length > 0 ? state.extraLifts.length + '개 추가됨' : '오늘만', [
+    openModal('운동 추가', state.extraLifts.length > 0 ? state.extraLifts.length + '개 추가됨' : '오늘만', [
       el('p', { class: 'asset-note', text:
         '프로그램에 없는 종목을 오늘만 끼워 넣습니다. 여기서 한 세트도 이번 주 기록에 똑같이 들어갑니다 — ' +
         '앱 밖에서 하면 그 세트는 어디에도 안 남습니다.' }),
@@ -10056,7 +10182,19 @@
   }
 
   /**
-   * 종목 고르는 목록 — 부위 칩과 부위별 묶음. 오늘 종목 추가와 내 루틴 편집이 같이 쓴다. 운동 직접 추가의
+   * "＋ 운동 추가" 한 줄 — 오늘 목록(간단히 · 자세히) 맨 아래와 운동 중 목록 창 맨 아래에 같은 모양으로. 누르면 운동 추가 창(찾기 ·
+   * 부위 칩 · 직접 추가하기). 넣은 운동은 오늘 운동 맨 뒤에 붙고, 운동 중이면 하던 자리 그대로 둔다(목록에서 골라 간다).
+   */
+  function addLiftRow() {
+    return el('button', {
+      type: 'button', class: 'link-btn add-lift-open',
+      'aria-label': '운동 추가 — 프로그램에 없는 운동을 오늘만 넣습니다',
+      onclick: openAddLift,
+    }, [el('span', { class: 'add-lift-plus', 'aria-hidden': 'true', text: '＋' }), el('span', { text: ' 운동 추가' })]);
+  }
+
+  /**
+   * 종목 고르는 목록 — 부위 칩과 부위별 묶음. 오늘 운동 추가와 내 루틴 편집이 같이 쓴다. 운동 직접 추가의
    * "가장 비슷한 운동"도 같은 목록이다(pool로 카탈로그만).
    *
    * opts: query(이름) · region(고른 부위 칩) · onRegion(region) · skip({ 종목id: true } — 이미
@@ -10195,7 +10333,7 @@
     state.extraLifts = state.extraLifts.concat([{ exerciseId: exercise.id, sets: 3 }]);
     state.addLiftQuery = '';
     rebuildSession();
-    pushLog('종목 추가', '<b>' + exercise.name + '</b>' +
+    pushLog('운동 추가', '<b>' + exercise.name + '</b>' +
       particleOf(exercise.name, '을/를') + ' 오늘 목록에 넣었습니다.');
     modal.close();
     render();
@@ -10206,7 +10344,7 @@
      "운동 명도 직접 입력하는 건 어때?" — 헬스장에는 카탈로그에 없는 기계가 있고, 같은 운동을 다르게 부르기도 한다.
      한 것을 적을 데가 없으면 기록에 구멍이 나고, 구멍 난 기록은 안 쓰게 된다.
 
-     찾기가 먼저다 — 종목 추가 · 바꾸기 창의 검색칸에 글자가 있으면 맨 아래에 "‘입력’ 직접 추가하기 ›"가 늘 있다.
+     찾기가 먼저다 — 운동 추가 · 바꾸기 창의 검색칸에 글자가 있으면 맨 아래에 "‘입력’ 직접 추가하기 ›"가 늘 있다.
      누르면 두 단계: 이름 → 가장 비슷한 운동 하나(모르면 부위 · 기구만). 해부학은 묻지 않는다. 친 이름이 있는 운동과
      아주 가까우면 먼저 "혹시 이 운동인가요?"를 묻는다 — 같은 운동을 이름만 다르게 또 만들지 않게.
 
@@ -10226,7 +10364,7 @@
     list.forEach(function (exercise) { index.set(exercise.id, exercise); });
   }
 
-  /** 고르는 목록(종목 추가 · 바꾸기 · 내 루틴)에 보일 직접 만든 운동 — 지운 것은 뺀다 */
+  /** 고르는 목록(운동 추가 · 바꾸기 · 내 루틴)에 보일 직접 만든 운동 — 지운 것은 뺀다 */
   function customChoices() {
     return E.visibleCustomExercises(state.customExercises);
   }
@@ -10377,7 +10515,7 @@
       setTimeout(function () { try { input.focus(); } catch (err) { void err; } }, 0);
     };
 
-    // 2. 가장 비슷한 운동 하나 — 종목 추가와 같은 부위 칩 · 묶음 목록. 모르면 "잘 모르겠습니다"로 부위 · 기구만
+    // 2. 가장 비슷한 운동 하나 — 운동 추가와 같은 부위 칩 · 묶음 목록. 모르면 "잘 모르겠습니다"로 부위 · 기구만
     var askBase = function () {
       var results = el('div', { class: 'add-lift-results' }, []);
       var search = el('input', {
@@ -10596,7 +10734,7 @@
     }
     openModal('지우기', exercise.name, [
       el('p', { class: 'asset-note custom-delete-note', text: records
-        ? '기록은 남기고 목록에서만 뺍니다. 지난 기록은 이 이름 그대로 보이고, 종목 추가 · 바꾸기에는 나오지 않습니다.'
+        ? '기록은 남기고 목록에서만 뺍니다. 지난 기록은 이 이름 그대로 보이고, 운동 추가 · 바꾸기에는 나오지 않습니다.'
         : '아직 기록이 없어 그대로 지웁니다.' }),
       inRoutine ? el('p', { class: 'hint-line', text: '내 루틴에서도 뺍니다.' }) : null,
       el('div', { class: 'chip-row' }, [
@@ -10972,7 +11110,7 @@
     var body = [];
     body.push(el('div', { class: 'notice' }, [
       el('div', { class: 'label', text: '빈자리는 비워 둡니다' }),
-      el('div', { text: '다른 종목을 대신 넣지 않습니다. 더 하고 싶으면 "편집 › 종목 추가"로 직접 넣으세요.' }),
+      el('div', { text: '다른 종목을 대신 넣지 않습니다. 더 하고 싶으면 오늘 목록 맨 아래 "＋ 운동 추가"로 직접 넣으세요.' }),
     ]));
 
     var days = E.DEFAULT_EXCLUDE_DAYS;
@@ -11241,16 +11379,19 @@
    * "…로 바꿨습니다 · 되돌리기"가 5초 동안 "바로 다음 세트"를 덮었다.
    */
   function liftToastOverDock(box) {
-    var docks = document.querySelectorAll('#solo-stage .stage-dock, #focus:not([hidden]) .focus-dock');
+    // 오늘 화면 아래에 붙은 시작 버튼(.start-dock)도 — PT를 멈추고 나오면 "PT를 멈췄습니다" 안내가 360폭에서 "이어서 하기"를 덮었다
+    var docks = document.querySelectorAll('#solo-stage .stage-dock, #focus:not([hidden]) .focus-dock, #screen:not([hidden]) > .start-dock');
     var top = Infinity;
+    var bottom = -Infinity;
     for (var i = 0; i < docks.length; i += 1) {
       var rect = docks[i].getBoundingClientRect();
-      if (rect.height > 0 && rect.top < top) top = rect.top;
+      if (rect.height > 0 && rect.top < top) { top = rect.top; bottom = rect.bottom; }
     }
     var view = window.innerHeight || document.documentElement.clientHeight;
     if (top === Infinity || top >= view) return;
     var boxRect = box.getBoundingClientRect();
-    if (boxRect.bottom <= top - 4) return;
+    // 겹칠 때만 — 오늘 목록이 짧아 시작 버튼이 화면 가운데 있으면 안내는 그 아래 제자리에 둔다
+    if (boxRect.bottom <= top - 4 || boxRect.top >= bottom) return;
     box.style.bottom = Math.round(view - top + 8) + 'px';
   }
 
@@ -13336,6 +13477,11 @@
     return { at: Math.max(0, at), total: Math.max(1, slot + 1) };
   }
 
+  /** 오늘 운동 몇 개 — 운동 중에 바꾼 운동은 원래 운동과 한 개로(운동 화면 "1 / 6"의 6과 같은 수) */
+  function liftCount() {
+    return state.lifts.length ? liftSlot(0).total : 0;
+  }
+
   /** 바로 앞 운동을 하다가 바꿔 넣은 운동인가 — 앞 운동이 바꾸기 전 그 운동(끝낸 세트만 남은 것)이다 */
   function swappedFromPrevious(i) {
     var lift = state.lifts[i];
@@ -13373,7 +13519,13 @@
         type: 'button', class: 'demo-open stage-back', text: '‹ 목록',
         'aria-label': '오늘 할 것 목록으로', onclick: leaveToList,
       }),
-      el('span', { class: 'stage-progress' }, [
+      // 몇 번째 운동 — 누르면 운동 안의 목록 창(PT와 같다): 남은 운동으로 가기 · ＋ 운동 추가 · 오늘 화면으로 나가기
+      el('button', {
+        type: 'button', class: 'stage-progress focus-progress solo-progress',
+        'aria-label': (slot.at + 1) + ' / ' + slot.total + '번째 운동 — 오늘 운동 목록 보기',
+        title: '오늘 운동 목록 — 다른 운동으로 가거나 운동을 추가합니다',
+        onclick: function () { openFocusList(liftIndex); },
+      }, [
         el('span', { class: 'progress-count' }, [
           el('b', { text: String(slot.at + 1) }),
           el('span', { text: ' / ' + slot.total }),
@@ -13767,7 +13919,7 @@
     if (last && !finished && state.todaySets.length > 0) renderFinish(true);
 
     /*
-     * 다 했는데 더 하고 싶은 날 — "다른 운동 더 하기"와 유산소 · 컨디셔닝 목록은 "더 하고 싶습니다 ›" 한 줄 뒤에 접어 둔다.
+     * 다 했는데 더 하고 싶은 날 — "운동 추가"와 유산소 · 컨디셔닝 목록은 "더 하고 싶습니다 ›" 한 줄 뒤에 접어 둔다.
      * 전에는 완료 버튼 위아래로 버튼과 열 줄짜리 유산소 목록이 펼쳐져 있어 끝내는 버튼이 그 사이에 묻혔다.
      * 이미 유산소 · 컨디셔닝을 고르는 중이면 펼친 채로.
      */
@@ -13802,7 +13954,7 @@
       }
       if (finished) {
         screen.appendChild(el('button', {
-          type: 'button', class: 'finish quiet', text: '다른 운동 더 하기',
+          type: 'button', class: 'finish quiet', text: '운동 추가',
           onclick: openAddLift,
         }));
       }
@@ -15335,7 +15487,8 @@
     } else if (was) {
       tabbar.hidden = Boolean(state.onboarding.active || state.authOpen);
       var host = document.getElementById('rest-host');
-      if (host) host.hidden = !state.rest;
+      // 멈춘 PT의 휴식은 오늘 화면 아래에 띄우지 않는다(renderRest와 같은 규칙)
+      if (host) host.hidden = !state.rest || pausedPtRest();
     }
     focusHost.textContent = '';
     // 집중 화면이 없으면 도는 동작은 보통 화면(마무리 스트레칭) 몫 — render()가 정리한다
@@ -15657,7 +15810,7 @@
         el('span', { id: 'session-elapsed', text: elapsedText() }),
       ]);
       // 더 하고 싶은 날 — 유산소 · 숨찬 운동은 "‹ 목록"(오늘 화면)에 있다
-      view.more.push(el('button', { type: 'button', class: 'focus-demo focus-add-lift', text: '다른 운동 더 하기', onclick: openAddLift }));
+      view.more.push(el('button', { type: 'button', class: 'focus-demo focus-add-lift', text: '운동 추가', onclick: openAddLift }));
       menu.title = '오늘 운동';
       menu.cooled = Boolean(pt && pt.cooled);
       view.go = {
@@ -16362,7 +16515,17 @@
     render();
   }
 
-  /** "1 / 7"을 누르면 — 오늘 운동 목록(완료 · 지금 · 남음). 남은 운동을 누르면 그 운동으로 간다. */
+  /** 혼자 운동 — 목록 창에서 남은 운동을 고르면 그 운동 화면으로(쉬던 중이면 휴식은 아래 막대에서 그대로 간다) */
+  function soloJumpTo(liftIndex) {
+    var lift = state.lifts[liftIndex];
+    if (!lift || !liftOpen(lift)) return;
+    state.liftCursor = liftIndex;
+    persist();
+    render();
+    screen.scrollTop = 0;
+  }
+
+  /** "1 / 7"을 누르면 — 오늘 운동 목록(완료 · 지금 · 남음). 남은 운동을 누르면 그 운동으로 간다. 혼자 · PT 같은 창 */
   function openFocusList(current) {
     var rows = state.lifts.map(function (lift, i) {
       var done = lift.sets.filter(function (one) { return one.done; }).length;
@@ -16372,7 +16535,7 @@
       return el('button', {
         type: 'button', class: 'menu-row focus-list-row' + (i === current ? ' now' : !open ? ' done' : ''),
         disabled: canGo ? null : '', 'aria-label': (i + 1) + '. ' + lift.exercise.name + ' — ' + status + (canGo ? ', 누르면 이 운동으로 갑니다' : ''),
-        onclick: canGo ? function () { modal.close(); ptJumpTo(i); } : null,
+        onclick: canGo ? function () { modal.close(); if (ptOn()) ptJumpTo(i); else soloJumpTo(i); } : null,
       }, [
         el('span', { class: 'focus-list-no', text: String(i + 1) }),
         el('span', { class: 'plan-main' }, [
@@ -16384,6 +16547,8 @@
     });
     openModal('오늘 운동', '남은 운동을 누르면 그 운동으로 갑니다', [
       el('div', { class: 'summary-list focus-menu-list focus-list' }, rows),
+      // 운동 중에도 하나 더 — 오늘 목록과 같은 한 줄. 넣은 운동은 맨 뒤에 붙고 지금 하던 자리는 그대로
+      el('div', { class: 'add-lift-wrap focus-list-add' }, [addLiftRow()]),
       // 운동 화면을 떠나는 길은 여기 하나 — PT는 멈춰 두고, 오늘 화면의 "이어서 하기"로 돌아온다
       el('button', {
         type: 'button', class: 'link-btn focus-list-leave', text: '오늘 화면으로 나가기',
@@ -17588,7 +17753,7 @@
     var coolMovesNow = !ptOn() && state.todaySets.length > 0 && !soloCoolActive() && !soloCoolDone() ? coolMoves() : [];
     /*
      * 하루 두 번 운동(엔진 dayParts.ts) — 첫 운동을 닫았으면 조용한 글자 링크 하나("오늘 한 번 더 운동하기"). 두 번째를
-     * 닫은 날은 세 번째가 없고 두 운동을 한 줄로. 두 번째가 유산소만이면 요약 · 운동 더 하기 대신 유산소 한 줄과 이어서 하기.
+     * 닫은 날은 세 번째가 없고 두 운동을 한 줄로. 두 번째가 유산소만이면 요약 · 운동 추가 대신 유산소 한 줄과 이어서 하기.
      */
     var parts = secondPart();
     var cardioPart = Boolean(parts && parts.kind === 'cardio' && state.todaySets.length === 0);
@@ -17614,9 +17779,12 @@
         // 다음 도전 — 실제로 오르는 것이 있을 때만
         teaser ? el('p', { class: 'challenge-line done-challenge', text: teaser }) : null,
         restLearnRows.length ? el('div', { class: 'done-rest-learn' }, restLearnRows) : null,
-        // 한 시간 — 오늘을 닫은 시각에서 멈춘다(나중에 봐도 같은 분)
-        state.sessionStartedAt && !cardioPart ? el('p', { class: 'hint-line done-time', text:
-          Math.max(1, Math.round(elapsedSeconds() / 60)) + '분 동안 ' + state.todaySets.length + '세트를 했습니다.' }) : null,
+        // 한 시간 — 오늘을 닫은 시각에서 멈춘다(나중에 봐도 같은 분). 두 번 운동한 날은 분은 위 줄에 운동마다 있으니 세트만
+        // 두 운동을 합쳐서 — 전에는 두 번째 운동 것만("1분 동안 2세트")이라 오늘 한 세트 수와 달랐다
+        state.sessionStartedAt && !cardioPart ? el('p', { class: 'hint-line done-time', text: partsLine
+          ? '오늘 모두 ' + (((parts.first && parts.first.sets) || []).length + ((parts.first && parts.first.circuitSets) || []).length +
+            state.todaySets.length) + '세트를 했습니다.'
+          : Math.max(1, Math.round(elapsedSeconds() / 60)) + '분 동안 ' + state.todaySets.length + '세트를 했습니다.' }) : null,
         // 하루를 닫은 뒤에도 마무리 스트레칭은 고를 수 있다 — 혼자 한 날, 아직 안 했으면
         coolMovesNow.length ? el('button', {
           type: 'button', class: 'finish quiet cool-offer',
@@ -17637,11 +17805,11 @@
           /*
            * "이어서 하기"만 있으면 오늘 계획한 것을 다 한 사람은 갈 곳이
            * 없다. 더 하고 싶은 날이 있고, 그걸 못 하게 막으면 앱 밖에서
-           * 해서 그 세트가 어디에도 안 남는다. "오늘 한 번 더 운동하기"를 열 수 있으면 그 창에 같은 줄("운동 더 하기")이
+           * 해서 그 세트가 어디에도 안 남는다. "오늘 한 번 더 운동하기"를 열 수 있으면 그 창에 같은 줄("운동 추가")이
            * 있으니 카드에는 두지 않는다 — 두 번째 운동까지 한 날(더 열 수 없다)에만 카드에 둔다.
            */
           cardioPart || offer ? null : el('button', {
-            type: 'button', class: 'link-btn closed-link', text: '운동 더 하기',
+            type: 'button', class: 'link-btn closed-link', text: '운동 추가',
             onclick: openAddLift,
           }),
           el('button', {
@@ -25216,6 +25384,14 @@
    * 오늘 화면의 조용한 한 줄 — "2026년 돌아보기가 나왔습니다 ›". 돌아보기마다 한 번: 처음 띄운 날에만 보이고, 누르거나
    * (기록 탭에서라도) 열어 보면 없어진다. 운동을 마친 뒤나 쉬는 날에만 부른다 — 운동하는 날 시작 단추 위에는 두지 않는다.
    */
+  /** 오늘 화면에 돌아보기 줄을 띄울 수 있는가 — 띄우면(recapTodayRow) 본 것으로 적히니 그 전에 묻는다 */
+  function recapRowDue() {
+    var recap = recapNow();
+    if (!recap) return false;
+    var seen = (state.recapSeen || {})[recap.key];
+    return !(seen === 'seen' || (seen && seen !== state.todayDate));
+  }
+
   function recapTodayRow() {
     var recap = recapNow();
     if (!recap) return null;
@@ -25864,7 +26040,8 @@
       var sets = work(session).filter(function (set) { return !set.circuit; });
       var circuitLifts = work(session).length - sets.length;
       var names = sessionNames(sets);
-      var lifted = sets.reduce(function (sum, set) { return sum + (set.weightKg || 0) * (set.reps || 0); }, 0);
+      // 든 무게 합 — 도움 받는 기계(어시스트 풀업 · 딥스)의 "도움 45kg"은 든 무게가 아니다(요약 · 주간 리포트와 같은 셈)
+      var lifted = sets.reduce(function (sum, set) { return sum + (E.isAssisted(set.exerciseId) ? 0 : (set.weightKg || 0) * (set.reps || 0)); }, 0);
       // 서킷을 한 날 — "서킷" 딱지와 결과 한 줄(세트가 같이 있으면 세트 수도)
       var circuits = circuitsOf(session);
       var lastCircuit = circuits[circuits.length - 1];
@@ -27812,11 +27989,16 @@
     (state.lifts || []).forEach(function (lift) {
       if (lift.substitutedFrom && lift.swapReason === 'unavailable') gymSwaps[lift.substitutedFrom.name] = lift.exercise.name;
     });
+    /*
+     * 오늘 목록에 있는 이름만 — 없는 기구인데 대체할 종목도 없어 오늘 건너뛰는 종목(홈짐의 라잉 레그컬)을 "… 라잉 레그컬은 그대로"라고
+     * 하면, 바로 위 알림("라잉 레그컬 — … 오늘은 건너뜁니다")과 서로 다른 말이 된다.
+     */
+    var todayNames = (state.lifts || []).map(function (lift) { return lift.exercise.name; });
     var asDone = function (names) {
       var out = [];
       (names || []).forEach(function (name) {
         var now = gymSwaps[name] || name;
-        if (out.indexOf(now) < 0) out.push(now);
+        if (out.indexOf(now) < 0 && todayNames.indexOf(now) >= 0) out.push(now);
       });
       return out;
     };
@@ -28420,7 +28602,8 @@
         options.push({ title: '지난번 내 루틴 불러오기', hint: state.lastRoutine.days.map(function (day) { return day.name; }).join(' · '),
           make: function () { return cloneRoutine(state.lastRoutine); } });
       }
-      options.push({ title: '지금 프로그램에서 고쳐 쓰기', hint: state.program.templates.map(function (t) { return t.name; }).join(' · ') + ' — 종목을 빼고 넣어서',
+      // 날 이름은 오늘 화면 · 기록과 같은 쉬운 이름(상체 ① · 하체 ①) — 전에는 여기만 프로그램 속 이름(상체 A · 하체 A)이었다
+      options.push({ title: '지금 프로그램에서 고쳐 쓰기', hint: state.program.templates.map(function (t) { return E.dayShortName(t.name); }).join(' · ') + ' — 종목을 빼고 넣어서',
         make: function () { return E.routineFromProgram(state.program); } });
       options.push({ title: '빈 칸에서 짜기', hint: '주 ' + days + '회 — 날마다 종목을 직접 넣습니다',
         make: function () { return emptyRoutine(days); } });

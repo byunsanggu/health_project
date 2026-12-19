@@ -4,6 +4,7 @@ import { withParticle } from './korean.ts';
 import { volumeReport } from './volume.ts';
 import type { MuscleVolumeStatus, VolumeOptions } from './volume.ts';
 import { weeklyLoad } from './cardio.ts';
+import { workoutCountsByDate } from './streak.ts';
 import type { CardioLog } from './cardio.ts';
 import type { Exercise, LandmarksByMuscle, SessionLog } from './types.ts';
 
@@ -315,14 +316,21 @@ export function buildWeeklyReport(input: WeeklyReportInput): WeeklyReport {
   const gains = findGains({ ...input, sessions });
   const target = input.targetSessions ?? 4;
   const days = [...new Set(sessions.map((session) => session.date))].sort();
+  /*
+   * 몇 번 했는가 — 운동한 날 수에, 하루 두 번 운동한 날의 두 번째 프로그램 날(다음 운동 미리 하기)을 하나 더(streak.ts workoutCount).
+   * 한 주 약속 칸과 같은 셈이다. 전에는 월요일에 두 번 한 주에 약속 칸은 "4번 중 4번 · 지켰습니다"인데 바로 아래 리포트는
+   * "3번 했습니다 · 계획은 4번이었습니다"라고 했다.
+   */
+  const twice = [...workoutCountsByDate(sessions).values()].reduce((sum, count) => sum + Math.max(0, count - 1), 0);
+  const sessionCount = days.length + twice;
   const remaining = (input.remainingDays ?? []).filter((date) => date >= input.from && date <= input.to);
-  const inProgress = days.length < target && remaining.length > 0;
+  const inProgress = sessionCount < target && remaining.length > 0;
 
   return {
     weekLabel: weekLabelOf(input.to),
     from: input.from,
     to: input.to,
-    sessionCount: days.length,
+    sessionCount,
     setCount: sets.length,
     effectiveSets: round(muscles.reduce((sum, row) => sum + row.sets, 0)),
     tonnage: Math.round(tonnage),
@@ -333,8 +341,8 @@ export function buildWeeklyReport(input: WeeklyReportInput): WeeklyReport {
     },
     muscles,
     gains,
-    headline: headlineOf(days.length, target, muscles, gains, remaining),
-    advice: adviceOf(days.length, target, muscles, remaining),
+    headline: headlineOf(sessionCount, target, muscles, gains, remaining),
+    advice: adviceOf(sessionCount, target, muscles, remaining),
     days,
     inProgress,
   };

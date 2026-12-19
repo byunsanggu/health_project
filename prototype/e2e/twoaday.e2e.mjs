@@ -85,8 +85,8 @@ export default async function ({ page, url, shot }) {
   await strengthDay(page);
   const open = page.locator('.done-card .second-open');
   check(await open.count() === 1 && (await open.textContent()).trim() === '오늘 한 번 더 운동하기', '끝 카드에 "오늘 한 번 더 운동하기"가 없습니다');
-  // "운동 더 하기"는 창 안에 줄이 있으니 카드에는 없다 — 이어서 하기는 그대로
-  check(await page.locator('.done-card .done-links .closed-link', { hasText: '운동 더 하기' }).count() === 0, '창에 있는 운동 더 하기가 카드에도 있습니다');
+  // "운동 추가"는 창 안에 줄이 있으니 카드에는 없다 — 이어서 하기는 그대로
+  check(await page.locator('.done-card .done-links .closed-link', { hasText: '운동 추가' }).count() === 0, '창에 있는 운동 추가가 카드에도 있습니다');
   check(await page.locator('.done-card .closed-resume').count() === 1, '이어서 하기가 없습니다');
   // 큰 버튼을 늘리지 않는다 — 끝 카드의 채운 버튼은 없다
   check(await page.locator('.done-card .finish:not(.quiet)').count() === 0, '끝 카드에 큰 버튼이 생겼습니다');
@@ -145,9 +145,9 @@ export default async function ({ page, url, shot }) {
   await closeDialogs(page);
   await page.locator('.done-card').waitFor();
 
-  // 세 번째는 없다(창을 열 수 없다) — 카드에 운동 더 하기 · 이어서 하기
+  // 세 번째는 없다(창을 열 수 없다) — 카드에 운동 추가 · 이어서 하기
   check(await page.locator('.second-open').count() === 0, '두 번 했는데 또 한 번 더가 뜹니다');
-  check(await page.locator('.done-card .done-links .closed-link', { hasText: '운동 더 하기' }).count() === 1, '두 번째 뒤 운동 더 하기가 없습니다');
+  check(await page.locator('.done-card .done-links .closed-link', { hasText: '운동 추가' }).count() === 1, '두 번째 뒤 운동 추가가 없습니다');
   const parts = (await page.locator('.done-card .done-parts').textContent()).trim();
   check(parts.includes('아침 · 상체 ①') && parts.includes('저녁 · 하체 ①'), '끝 카드 두 운동 줄: ' + parts);
   const next = (await page.locator('.done-card .done-next').textContent()).trim();
@@ -265,19 +265,19 @@ export default async function ({ page, url, shot }) {
   await page.clock.setSystemTime(new Date('2026-11-02T18:30:00+09:00'));
   await page.reload();
   await page.waitForSelector('.tabbar [role="tab"]');
-  // 근력 날과 같은 끝 카드 — 서킷 한 줄 · 조용한 "오늘 한 번 더 운동하기". 카드에 운동 더 하기 · 이어서 하기는 없다
+  // 근력 날과 같은 끝 카드 — 서킷 한 줄 · 조용한 "오늘 한 번 더 운동하기". 카드에 운동 추가 · 이어서 하기는 없다
   await page.locator('.done-card .second-open').waitFor();
   check((await page.locator('.done-card .done-title').textContent()).trim() === '오늘 운동을 마쳤습니다.', '서킷 뒤 끝 카드 제목이 다릅니다');
   check(await page.locator('.done-card .circuit-done-line').count() === 1, '서킷 뒤 끝 카드에 서킷 한 줄이 없습니다');
-  check(await page.locator('.done-card .closed-link', { hasText: '운동 더 하기' }).count() === 0, '서킷 뒤 끝 카드에 운동 더 하기가 있습니다');
+  check(await page.locator('.done-card .closed-link', { hasText: '운동 추가' }).count() === 0, '서킷 뒤 끝 카드에 운동 추가가 있습니다');
   await both(page, shot, '8-circuit-done-card');
   await page.locator('.done-card .second-open').click();
-  // 창의 근력 줄 이름은 "오늘 근력 운동도 하기" — 서킷 · 유산소 · 운동 더 하기 줄은 없다
+  // 창의 근력 줄 이름은 "오늘 근력 운동도 하기" — 서킷 · 유산소 · 운동 추가 줄은 없다
   const strength = page.locator('dialog[open] .second-strength');
   await strength.waitFor();
   const strengthText = (await strength.textContent()).replace(/\s+/g, ' ');
   check(strengthText.includes('오늘 근력 운동도 하기') && /하체 ① · \d+개 · 약 \d+분/.test(strengthText), '서킷 뒤 근력 줄: ' + strengthText);
-  check(await page.locator('dialog[open] .second-circuit, dialog[open] .second-cardio, dialog[open] .second-more').count() === 0, '서킷 뒤 창에 서킷 · 유산소 · 운동 더 하기 줄이 있습니다');
+  check(await page.locator('dialog[open] .second-circuit, dialog[open] .second-cardio, dialog[open] .second-more').count() === 0, '서킷 뒤 창에 서킷 · 유산소 · 운동 추가 줄이 있습니다');
   // 서킷 먼저인 날도 다른 날 고르기(보충)가 있다
   check(await page.locator('dialog[open] .second-other').count() === 1, '서킷 뒤에 다른 날 고르기가 없습니다');
   check((await page.locator('dialog[open] .second-first').textContent()).includes('서킷'), '앞 운동 줄에 서킷이 없습니다: ' + await page.locator('dialog[open] .second-first').textContent());

@@ -565,17 +565,14 @@ export async function leaveFocus(page) {
 
 /* ── 운동 직접 추가하기 ─────────────────────────── */
 
-/** 오늘 › 자세히 › 편집 › 종목 추가 창을 연다(편집이 이미 펼쳐져 있으면 그대로). */
+/** 오늘 목록 맨 아래 "＋ 운동 추가"로 운동 추가 창을 연다(간단히 · 자세히 둘 다 목록 맨 아래에 있다). */
 export async function openAddLift(page) {
-  await todayDetail(page);
-  const add = page.locator('.head-actions .demo-open', { hasText: '종목 추가' });
-  if (!await add.count()) await page.locator('.list-edit').click();
-  await add.click();
+  await page.locator('#screen .add-lift-open').first().click();
   await page.locator('dialog[open] input[type=search]').waitFor();
 }
 
 /**
- * 종목 추가에서 운동을 직접 만들어 오늘 목록에 넣는다 — 이름으로 찾기 → "‘이름’ 직접 추가하기" → (혹시 이 운동인가요? → 아니요)
+ * 운동 추가에서 운동을 직접 만들어 오늘 목록에 넣는다 — 이름으로 찾기 → "‘이름’ 직접 추가하기" → (혹시 이 운동인가요? → 아니요)
  * → 1/2 이름 → 2/2 비슷한 운동(base 이름으로 찾아 고른다) → 확인(처음 무게를 물으면 startKg) → 오늘 운동에 넣기.
  */
 export async function addCustomLift(page, { name, base, startKg } = {}) {

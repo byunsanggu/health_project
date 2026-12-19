@@ -64,7 +64,7 @@ export default async function ({ page, url, shot }) {
   // 1) 오늘은 서킷으로 — 카드에 설명 한 줄과 길이 세 칸
   await page.locator('.circuit-swap-link').click();
   await page.locator('.circuit-card').waitFor();
-  check((await text(page, '.circuit-card .circuit-explain')).includes('(크로스핏 수업과 비슷한 방식)'), '설명 한 줄이 없습니다');
+  check((await text(page, '.circuit-card .circuit-explain')).includes('근력 · 유산소 동작을 이어서 하는 운동입니다'), '설명 한 줄이 없습니다');
   check((await text(page, '.circuit-card h3')) !== '' && !(await text(page, '.circuit-card h3')).includes('크로스핏'), '이름에 크로스핏이 들어갔습니다');
   const lengths = page.locator('.circuit-length button');
   await openCircuitChoices(page);

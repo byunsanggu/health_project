@@ -23,7 +23,7 @@ export interface CustomExercise extends Exercise {
   baseId: string;
   /** "잘 모르겠습니다"로 부위 · 기구만 골랐다 — 비슷한 동작 그림은 보여 주지 않는다(모르는 동작이다) */
   generic?: boolean;
-  /** 지웠지만 기록이 있어 남겨 둔 것 — 고르는 목록(종목 추가 · 바꾸기 · 내 루틴)에서 뺀다. 기록은 이 이름으로 보인다 */
+  /** 지웠지만 기록이 있어 남겨 둔 것 — 고르는 목록(운동 추가 · 바꾸기 · 내 루틴)에서 뺀다. 기록은 이 이름으로 보인다 */
   hidden?: boolean;
   /** 자기 기록도 비슷한 운동 기록도 없을 때 한 번 물어 정한 처음 무게(kg) */
   startKg?: number;

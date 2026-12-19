@@ -839,7 +839,8 @@ describe('서킷 — 길이(30 · 45 · 60분) · 근력 파트 · 유산소', (
   });
 
   it('설명 한 줄 — "크로스핏"은 괄호 안의 견줌으로만, 이름으로 쓰지 않는다', () => {
-    assert.match(CIRCUIT_EXPLAIN_KO, /^시계를 보며 근력 · 유산소 동작을 이어서 하는 운동입니다 \(크로스핏 수업과 비슷한 방식\)$/);
+    assert.match(CIRCUIT_EXPLAIN_KO, /^시계를 보며 근력 · 유산소 동작을 이어서 하는 운동입니다\.$/);
+    assert.doesNotMatch(CIRCUIT_EXPLAIN_KO, /크로스핏/);
     for (const session of [buildCircuit({ level: 'advanced', date: DATE, length: 60, longChipper: true, seed: 1 }), buildCircuit({ level: 'beginner', date: DATE, length: 30 })]) {
       assert.doesNotMatch(session.name + session.main.title + session.main.how + (session.extra?.title ?? '') + (session.strength?.how ?? ''), /크로스핏/);
     }

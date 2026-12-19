@@ -50,6 +50,24 @@ describe('주간 리포트', () => {
     assert.equal(report.sessionCount, 2);
   });
 
+  it('하루 두 번 운동한 날(두 번째가 다음 운동 미리 하기)은 두 번으로 센다 — 한 주 약속 칸과 같은 셈', () => {
+    // 월요일 아침 상체 · 저녁 하체(다음 날 미리) + 수 · 목 = 약속 칸은 "4번 중 4번". 리포트가 "3번 했습니다 · 계획은 4번"이면 안 된다
+    const two = (date: string, extra = false): SessionLog => ({
+      ...session(date, [set('barbell-bench-press', 100, 8), { ...set('back-squat', 120, 5), part: 2 } as SetLog]),
+      parts: [{ part: 1, kind: 'strength' }, { part: 2, kind: 'strength', ...(extra ? { extra: true } : {}) }],
+    }) as SessionLog;
+    const days = [two('2026-09-21'), session('2026-09-23', [set('lat-pulldown', 70, 10)]), session('2026-09-24', [set('back-squat', 140, 5)])];
+    const report = buildWeeklyReport({ ...base, sessions: days, history: days });
+    assert.equal(report.sessionCount, 4);
+    assert.deepEqual(report.days, ['2026-09-21', '2026-09-23', '2026-09-24']);
+    assert.doesNotMatch(report.headline, /계획은/);
+    // 보충 운동(다른 날 고르기)은 약속에 세지 않는다 — 리포트도 한 번
+    const extra = [two('2026-09-21', true), session('2026-09-23', [set('lat-pulldown', 70, 10)]), session('2026-09-24', [set('back-squat', 140, 5)])];
+    const short = buildWeeklyReport({ ...base, sessions: extra, history: extra });
+    assert.equal(short.sessionCount, 3);
+    assert.match(short.headline, /3번 했습니다 · 계획은 4번이었습니다/);
+  });
+
   it('워밍업은 세트로 세지 않는다', () => {
     const withWarmup = [
       session('2026-09-21', [
