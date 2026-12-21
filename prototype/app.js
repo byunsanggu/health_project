@@ -5134,7 +5134,7 @@
   }
 
   /** 이 운동 대신 할 만한 운동 — 셋까지, 먼저 고를 것부터(엔진 swapChoices). 이 헬스장 · 오늘 아픈 곳 · 뺀 종목 · 초보 규칙으로 거른다 */
-  function swapCandidates(lift) {
+  function swapCandidates(lift, skipId) {
     try {
       var available = E.availableExercises(circuitEquipmentIds());
       var reachable = {};
@@ -5143,7 +5143,8 @@
       customChoices().forEach(function (exercise) { if (reachable[exercise.baseId]) available.push(exercise); });
       return E.swapChoices({
         exercise: lift.exercise,
-        today: state.lifts.map(function (one) { return one.exercise.id; }),
+        // 오늘 목록에 있는 것 · 따로 보여 줄 것(바꾸기 창 맨 위 "원래 운동으로")은 빼고 셋
+        today: state.lifts.map(function (one) { return one.exercise.id; }).concat(skipId ? [skipId] : []),
         available: available,
         gym: state.gym,
         pain: activePain(),
@@ -5164,7 +5165,15 @@
    * 데운 부위만큼 워밍업을 줄인다 — 같은 부위를 하던 중에 바꿨으면 워밍업은 거의 없다).
    */
   function swapLiftFor(original, exercise, count, kept, at) {
-    var range = E.swapRepRange(original.exercise, exercise, original.repRange, state.repOverrides[exercise.id]);
+    /*
+     * 바꿔 넣고 아직 아무것도 안 한 운동(B)을 또 바꾸면(A → B → C) 원래 운동(A)에서 바꾼 것으로 — 반복 범위는 A의 것에서,
+     * "← A" 이름표 · 위 "1 / 6"의 한 자리(swappedFromPrevious)도 A. 다시 짜도(A → C 기록) 같은 줄이 나온다.
+     * "앞으로도"로 프로그램이 B를 짜게 된 바꾸기면 B가 원래 운동이다.
+     */
+    var prior = swapRecordFor(original);
+    var root = prior && !prior.forever ? original.substitutedFrom : original.exercise;
+    var rootRange = prior && !prior.forever ? original.rootRange || original.repRange : original.repRange;
+    var range = E.swapRepRange(root, exercise, rootRange, state.repOverrides[exercise.id]);
     var targetRir = original.targetRir;
     var loading = E.loadingFor(exercise, state.gym);
     var startingLoad = E.suggestStartingLoad({
@@ -5201,8 +5210,10 @@
     }
     return {
       exercise: exercise,
-      substitutedFrom: original.exercise,
+      substitutedFrom: root,
       swapReason: 'swap',
+      // 원래 운동의 반복 범위 — 또 바꿀 때 여기서 다시 맞춘다(B의 범위에서 맞추면 바꿀수록 흘러간다)
+      rootRange: rootRange,
       startingLoad: guessed && startingLoad.weightKg !== null ? startingLoad : undefined,
       loading: loading,
       warmup: E.planWarmup({
@@ -5329,12 +5340,22 @@
     state.coachSaid = said;
   }
 
-  /** 지금은 바꿀 수 없다 — PT가 세는 중 · 워밍업 중(세트 준비 · 쉬는 중 · 몸 풀기에만). 알리고 참 */
+  /** 지금은 바꿀 수 없다 — PT가 세는 중(본세트 · 워밍업 개수를 세는 동안. 받는 때는 ptSwapPhase). 알리고 참 */
   function swapBlocked() {
     var stage = ptStage();
     if (!stage || stage === 'paused' || ptSwapPhase()) return false;
     ptToast('세는 동안에는 바꾸지 않습니다 — 쉬는 동안 ⋯에서 바꾸세요');
     return true;
+  }
+
+  /**
+   * 운동 안의 목록 창에 "바꾸기"를 둘 때인가 — swapBlocked와 같은 규칙(알리지 않는다). 혼자 하던 버티기 시계 · 세는 중도 아니다
+   * (세는 동안에는 바꾸지 않는다 — 목록 자리가 밀리면 세던 자리가 바뀐다).
+   */
+  function swapOpenNow() {
+    var stage = ptStage();
+    if (stage && stage !== 'paused' && !ptSwapPhase()) return false;
+    return !(!ptOn() && state.counting);
   }
 
   /**
@@ -5353,12 +5374,18 @@
     return null;
   }
 
-  /** PT가 지금 바꾸기를 받을 수 있는 단계 — 쉬는 중 · 몸 풀기 · 세트 준비(세기 전). 세는 중 · 워밍업 중에는 아니다 */
+  /**
+   * PT가 지금 바꾸기를 받을 수 있는 단계 — 쉬는 중 · 몸 풀기 · 세트 준비(세기 전) · 워밍업 사이 · 워밍업 준비(세기 전).
+   * 세는 중(본세트 · 워밍업)에는 아니다. 워밍업도 받는다 — 바꾸면 PT가 새 운동의 워밍업부터 다시 거는데, 워밍업 중에 못 바꾸면
+   * 바꾼 운동을 또 바꿀 수가 없었다("운동 바꾸기 하면 또다시 운동 못 바꾸네").
+   */
   function ptSwapPhase() {
     var phase = ptStage();
     if (phase === 'rest' || phase === 'prep') return phase;
     var run = countRun();
     if (phase === 'count' && run && !(run.rep > 0)) return 'count';
+    var warm = warmRun();
+    if (phase === 'warm' && warm && (warm.phase === 'rest' || !(warm.rep > 0))) return 'warm';
     return null;
   }
 
@@ -5411,82 +5438,216 @@
   /**
    * 고른 운동으로 바꾼다 — 오늘만(forever면 프로그램 자리도). 남은 세트 수 그대로 새 운동으로, 끝낸 세트는 원래 운동에.
    * 혼자 할 때는 그 운동 화면이 새 운동으로, PT는 그 단계 그대로 잇는다 — 쉬는 중이면 남은 휴식을 옮겨 가는 시간으로 쓰고
-   * 다음 운동 안내를, 세트 준비 중이면 새 운동의 준비(워밍업이 필요하면 워밍업)부터. 새 운동에 아무것도 안 했으면 되돌릴 수 있다.
+   * 다음 운동 안내를, 세트 준비 · 워밍업 중이면 새 운동의 준비(워밍업이 필요하면 워밍업)부터. 새 운동에 아무것도 안 했으면 되돌릴 수 있다.
+   *
+   * 바꾼 운동을 또 바꿀 수 있다(몇 번이든 같은 창) — "운동 바꾸기 하면 또다시 운동 못 바꾸네". 바꿔 넣은 운동에 아직 아무것도 안
+   * 했으면(swapRecordFor) 새 바꾸기를 쌓지 않고 그 바꾸기를 고쳐 쓴다: A → B를 A → C로(B 자리에 그대로, 빈 B 줄 없이 · 개수도
+   * 그대로). 원래 운동(A)을 고르면 그 바꾸기를 지우고 오늘 것으로 다시 짠다(swapBackTo — 처방 · 끝낸 세트 그대로). 바꿔 넣은
+   * 운동에 세트를 했으면 처음 바꾸기와 같다 — 남은 세트만 새 운동으로.
    */
   function swapLift(liftIndex, exercise, forever) {
     var lift = state.lifts[liftIndex];
     modal.close();
-    if (!lift || !exercise || !liftOpen(lift) || liftAt(exercise.id) >= 0 || swapBlocked()) return;
+    var prior = swapRecordFor(lift);
+    var back = Boolean(prior && exercise && prior.from === exercise.id);
+    if (!lift || !exercise || !liftOpen(lift) || (liftAt(exercise.id) >= 0 && !back) || swapBlocked()) return;
     var pt = ptSwapPhase();
     var upcoming = upcomingLift(liftIndex);
+    // 워밍업 중이면 그 워밍업을 하는 운동을 바꿀 때만 PT를 다시 건다 — 다른 운동이면 하던 워밍업 그대로
+    var warming = pt === 'warm' && upcoming;
+    // 다른 운동을 고르는 동안 바꾸기 창이 멈춰 둔 워밍업 — 바꾼 뒤 그대로 잇는다
+    var resumeWarm = pt === 'warm' && !warming && Boolean(state.ptRun && state.ptRun.paused && state.ptRun.swapPause);
     var preparing = ptPreparing(pt);
+    var preparingId = preparing ? preparing.exercise.id : null;
+    var cursorLift = state.lifts[state.liftCursor];
+    var cursorId = cursorLift ? cursorLift.exercise.id : null;
     var oldIds = state.lifts.map(function (one) { return one.exercise.id; });
+    var refs = liftRefIds();
     var snap = {
       lifts: state.lifts.slice(), lift: lift, sets: lift.sets.slice(), extras: JSON.parse(JSON.stringify(todayExtras())),
       cursor: state.liftCursor, order: state.liftOrder ? state.liftOrder.slice() : null, program: state.program, upcoming: upcoming,
       said: Object.assign({}, state.coachSaid),
       rest: state.rest ? { next: state.rest.next, pre: state.rest.pre, preSaid: state.rest.preSaid, readySaid: state.rest.readySaid, guide: state.rest.guide } : null,
     };
-    // 몸 풀기는 그대로 둔다(첫 운동만 바뀐다). 다음에 할 운동을 바꾸면 쉬는 중의 말을 끊고, 세트 준비는 접는다(자리가 밀려도 다시 건다)
-    if (pt === 'count' || (pt === 'rest' && upcoming)) {
+    // 몸 풀기는 그대로 둔다(첫 운동만 바뀐다). 다음에 할 운동을 바꾸면 쉬는 중의 말을 끊고, 세트 준비 · 워밍업은 접는다(자리가 밀려도 다시 건다)
+    if (pt === 'count' || warming || (pt === 'rest' && upcoming)) {
       ptUnpauseQuiet();
       ptJump();
-      if (pt === 'count') ptHalt(true);
+      if (pt !== 'rest') ptHalt(true);
     }
     // 혼자 하던 버티기 — 적지 않고 멈춘다
     if (!ptOn() && state.counting && state.counting.liftIndex === liftIndex) stopCounting(false, true);
     var fromId = lift.exercise.id;
     var doneSets = lift.sets.filter(function (one) { return one.done; });
-    var record = { from: fromId, to: exercise.id, done: doneSets.length, sets: lift.sets.length - doneSets.length };
+    // 고쳐 쓰는 바꾸기 — "앞으로도"로 프로그램이 이미 B를 짜는 바꾸기는 고쳐 쓰지 않는다(다시 짜면 프로그램의 B에서 바꿔야 한다)
+    var reuse = prior && !prior.forever && !back ? prior : null;
+    var record = back ? prior : reuse || { from: fromId, to: exercise.id, done: doneSets.length, sets: lift.sets.length - doneSets.length };
     // 끝낸 세트를 앞으로 모은다(목록에서 뒤 세트부터 적었어도) — 원래 운동에는 끝낸 세트만 남는다
     lift.sets = doneSets.concat(lift.sets.filter(function (one) { return !one.done; }));
     // 원래 운동에 미리 더하거나 뺀 세트 · 미리 고친 무게는 이제 원래 운동 몫이 아니다 — 끝낸 세트 수가 정한다
     var extras = todayExtras();
     delete extras.sets[fromId];
-    extras.edits = extras.edits.filter(function (edit) { return edit.id !== fromId || edit.order < record.done; });
-    todaySwaps().push(record);
-    if (state.liftOrder && state.liftOrder.length) {
-      var order = state.liftOrder.filter(function (id) { return id !== exercise.id; });
-      var place = order.indexOf(fromId);
-      if (place < 0) order.push(exercise.id);
-      else if (record.done > 0) order.splice(place + 1, 0, exercise.id);
-      else order.splice(place, 1, exercise.id);
-      state.liftOrder = order;
+    extras.edits = extras.edits.filter(function (edit) { return edit.id !== fromId || edit.order < doneSets.length; });
+    var fresh = null;
+    var program = null;
+    if (back) {
+      fresh = swapBackTo(lift, prior);
+    } else if (reuse) {
+      // A → B를 A → C로 — B 자리에 그대로(세트 수는 B의 지금 세트 수), 다시 짜면 원래 운동에서 바로 C로.
+      // 새 줄은 기록을 고치기 전에 짠다 — swapLiftFor가 기록으로 원래 운동(A)을 찾아 그 반복 범위 · 이름표를 잇는다
+      fresh = swapLiftFor(lift, exercise, lift.sets.length, null, liftIndex);
+      reuse.to = exercise.id;
+      reuse.sets = lift.sets.length;
+      if (state.liftOrder && state.liftOrder.length) {
+        state.liftOrder = state.liftOrder.filter(function (id) { return id !== exercise.id; }).map(function (id) { return id === fromId ? exercise.id : id; });
+      }
+      state.lifts.splice(liftIndex, 1, fresh);
+    } else {
+      todaySwaps().push(record);
+      if (state.liftOrder && state.liftOrder.length) {
+        var order = state.liftOrder.filter(function (id) { return id !== exercise.id; });
+        var place = order.indexOf(fromId);
+        if (place < 0) order.push(exercise.id);
+        else if (record.done > 0) order.splice(place + 1, 0, exercise.id);
+        else order.splice(place, 1, exercise.id);
+        state.liftOrder = order;
+      }
+      fresh = applySwapRecord(record, null);
     }
-    var fresh = applySwapRecord(record, null);
     if (!fresh) {
       state.lifts = snap.lifts;
       lift.sets = snap.sets;
       state.todayExtras = snap.extras;
       state.liftOrder = snap.order;
+      state.program = snap.program;
       render();
       return;
     }
     var at = state.lifts.indexOf(fresh);
     followCoachSaid(oldIds);
+    followLiftRefs(refs, fromId);
     // 내가 만든 운동은 프로그램 자리에 넣지 않는다 — 프로그램은 저절로 바뀌지 않는다(오늘만 · 내 루틴에서만 쓴다)
-    var program = forever && !exercise.custom ? foreverProgram(lift, exercise) : null;
+    if (!back) program = forever && !exercise.custom ? foreverProgram(lift, exercise) : null;
     if (program) {
       state.program = program;
       state.nextMainCache = null;
       record.forever = true;
     }
     if (state.started) {
+      // 지금 운동은 그대로(자리가 밀렸으면 같은 운동을 따라간다). 바꾼 운동이 지금 할 운동이면 새 운동이 지금 운동
       if (upcoming) state.liftCursor = at;
-      else if (record.done > 0 && liftIndex < snap.cursor) state.liftCursor = snap.cursor + 1;
+      else if (cursorId && liftAt(cursorId) >= 0) state.liftCursor = liftAt(cursorId);
     }
     var name = exercise.name;
     if (upcoming && pt === 'rest') ptRestTowards(at, null);
-    else if (pt === 'count') ptStartSet(upcoming || !preparing ? at : Math.max(0, state.lifts.indexOf(preparing)), -1, []);
+    else if (pt === 'count') ptStartSet(upcoming || !preparingId || liftAt(preparingId) < 0 ? at : liftAt(preparingId), -1, []);
+    else if (warming) ptStartSet(at, -1, []);
     else if (upcoming && state.rest) state.rest.next = name;
-    pushLog('운동 바꿈', '<b>' + lift.exercise.name + '</b> 대신 <b>' + name + '</b>' + particleOf(name, '을/를') + ' 합니다' +
-      (record.done > 0 ? ' — 한 ' + record.done + '세트는 ' + withParticleJs(lift.exercise.name, '으로/로') + ' 적어 둡니다.' : '.') +
-      (program ? ' 앞으로도 이 자리는 ' + withParticleJs(name, '으로/로') + ' 합니다.' : ''));
+    if (resumeWarm) resumePt();
+    if (back) {
+      pushLog('원래 운동으로', '<b>' + lift.exercise.name + '</b> 대신 원래 운동 <b>' + name + '</b>' + particleOf(name, '을/를') + ' 합니다.');
+    } else {
+      pushLog('운동 바꿈', '<b>' + lift.exercise.name + '</b> 대신 <b>' + name + '</b>' + particleOf(name, '을/를') + ' 합니다' +
+        (record.done > 0 && !reuse ? ' — 한 ' + record.done + '세트는 ' + withParticleJs(lift.exercise.name, '으로/로') + ' 적어 둡니다.' : '.') +
+        (program ? ' 앞으로도 이 자리는 ' + withParticleJs(name, '으로/로') + ' 합니다.' : ''));
+    }
     persist();
     render();
-    ptToast(withParticleJs(name, '으로/로') + ' 바꿨습니다' + (program ? ' · 앞으로도' : ''), '되돌리기', function () {
-      undoSwap(snap, fresh);
-    }, 8000);
+    // 원래 운동으로 돌아간 것은 되돌리기가 없다 — 바꾸기 창에서 다시 고르면 된다(돌아간 운동에 끝낸 세트가 있을 수 있다)
+    if (back) ptToast('원래 운동인 ' + withParticleJs(name, '으로/로') + ' 돌아왔습니다');
+    else {
+      ptToast(withParticleJs(name, '으로/로') + ' 바꿨습니다' + (program ? ' · 앞으로도' : ''), '되돌리기', function () {
+        undoSwap(snap, fresh);
+      }, 8000);
+    }
+  }
+
+  /**
+   * 오늘 바꿔 넣은 이 운동의 바꾸기 기록 { from, to, done, sets, forever } — 아직 아무것도 안 했을 때만(했으면 그 세트는 이
+   * 운동 몫이라 다시 바꾸면 처음 바꾸기와 같다). 바꾸기 창의 "원래 운동으로" 줄 · 다시 바꾸기가 쓴다. 없으면 null.
+   */
+  function swapRecordFor(lift) {
+    if (!lift || lift.swapReason !== 'swap' || !lift.substitutedFrom || lift.sets.some(function (one) { return one.done; })) return null;
+    var list = todaySwaps();
+    for (var i = list.length - 1; i >= 0; i -= 1) {
+      var one = list[i];
+      if (one && one.to === lift.exercise.id && one.from === lift.substitutedFrom.id) return one;
+    }
+    return null;
+  }
+
+  /**
+   * 원래 운동으로 — 그 바꾸기를 지우고 오늘 것으로 다시 짠다(rebuildSession: 원래 처방 · 원래 운동에 끝낸 세트 그대로, 남은
+   * 세트도 원래대로). 직접 정한 순서에서는 바꾼 운동 자리를 원래 운동으로(끝낸 세트가 있었으면 원래 운동 줄 하나로 합친다).
+   * 그 바꾸기가 "앞으로도"였으면 프로그램 자리도 원래 운동으로 — 되돌리기와 같다. 돌아온 원래 운동 줄을 돌려준다(못 하면 null).
+   */
+  function swapBackTo(lift, record) {
+    var list = todaySwaps();
+    var place = list.indexOf(record);
+    var root = index.get(record.from);
+    if (place < 0 || !root) return null;
+    list.splice(place, 1);
+    var extras = todayExtras();
+    delete extras.sets[lift.exercise.id];
+    extras.edits = extras.edits.filter(function (edit) { return edit.id !== lift.exercise.id; });
+    if (state.liftOrder && state.liftOrder.length) {
+      var order = state.liftOrder.slice();
+      var at = order.indexOf(lift.exercise.id);
+      if (at >= 0 && order.indexOf(root.id) >= 0) order.splice(at, 1);
+      else if (at >= 0) order.splice(at, 1, root.id);
+      state.liftOrder = order;
+    }
+    if (record.forever) {
+      var program = foreverProgram(lift, root);
+      if (program) { state.program = program; state.nextMainCache = null; }
+    }
+    rebuildSession();
+    var back = liftAt(root.id);
+    return back >= 0 ? state.lifts[back] : null;
+  }
+
+  /**
+   * 자리 번호로 들고 있는 것(쉬는 동안 하는 법 · 세트 고치기 칸 · PT 워밍업)을 운동 id로 적어 둔다 — 목록이 바뀐 뒤(바꾸기 ·
+   * 원래 운동으로 · 되돌리기 · 나중에 하기) 같은 운동을 따라가게(followLiftRefs). 반쯤 한 운동을 바꾸면 새 운동이 바로 뒤에 끼어
+   * 뒤 운동 자리가 하나씩 밀린다 — 운동 안의 목록에서 지금 운동보다 앞의 남은 운동을 바꿀 때.
+   */
+  function liftRefIds() {
+    var idAt = function (i) {
+      var one = typeof i === 'number' ? state.lifts[i] : null;
+      return one ? one.exercise.id : null;
+    };
+    var pt = state.ptRun;
+    return {
+      guide: state.rest && state.rest.guide ? idAt(state.rest.guide.liftIndex) : null,
+      sets: state.ptSets ? idAt(state.ptSets.liftIndex) : null,
+      warm: pt && pt.warm ? idAt(pt.warm.liftIndex) : null,
+      pausedWarm: pt && pt.pausedWarm ? idAt(pt.pausedWarm.liftIndex) : null,
+      pausedCount: pt && pt.pausedCount ? idAt(pt.pausedCount.liftIndex) : null,
+      resume: pt && pt.resume ? idAt(pt.resume.liftIndex) : null,
+    };
+  }
+
+  /** liftRefIds로 적어 둔 운동의 지금 자리로 옮긴다. gone(빠진 운동)의 세트 고치기 칸은 닫는다 */
+  function followLiftRefs(ids, gone) {
+    var now = function (id) { return id && id !== gone ? liftAt(id) : -1; };
+    var guide = state.rest && state.rest.guide;
+    var g = now(ids.guide);
+    // 새 것으로 바꿔 끼운다 — 되돌리기가 들고 있는 바꾸기 전 휴식(snap.rest.guide)은 그대로 둔다
+    if (guide && g >= 0 && g !== guide.liftIndex) state.rest.guide = Object.assign({}, guide, { liftIndex: g });
+    if (state.ptSets && ids.sets) {
+      var s = now(ids.sets);
+      if (s < 0) state.ptSets = null;
+      else state.ptSets.liftIndex = s;
+    }
+    var pt = state.ptRun;
+    var w = now(ids.warm);
+    if (pt && pt.warm && w >= 0) pt.warm.liftIndex = w;
+    var p = now(ids.pausedWarm);
+    if (pt && pt.pausedWarm && p >= 0) pt.pausedWarm.liftIndex = p;
+    var c = now(ids.pausedCount);
+    if (pt && pt.pausedCount && c >= 0) pt.pausedCount.liftIndex = c;
+    var r = now(ids.resume);
+    if (pt && pt.resume && r >= 0) pt.resume.liftIndex = r;
   }
 
   /** 바꾸기 되돌리기 — 새 운동에 아직 아무것도 안 했을 때만(세는 중이어도 아니다). 바꾸기 전 그대로(프로그램 자리까지) */
@@ -5496,10 +5657,15 @@
     if (started || liftAt(fresh.exercise.id) < 0 || swapBlocked()) return;
     var pt = ptSwapPhase();
     var preparing = ptPreparing(pt);
-    if (pt === 'count' || (pt === 'rest' && snap.upcoming)) {
+    var preparingId = preparing && preparing !== fresh ? preparing.exercise.id : null;
+    // 바꿔 넣은 운동의 워밍업을 하던 중이면 접고 원래 운동부터 다시
+    var warm = warmRun();
+    var warming = pt === 'warm' && Boolean(warm && state.lifts[warm.liftIndex] === fresh);
+    var refs = liftRefIds();
+    if (pt === 'count' || warming || (pt === 'rest' && snap.upcoming)) {
       ptUnpauseQuiet();
       ptJump();
-      if (pt === 'count') ptHalt(true);
+      if (pt !== 'rest') ptHalt(true);
     }
     var intact = state.lifts.indexOf(fresh) >= 0 && snap.lifts.every(function (one) {
       return one === snap.lift || state.lifts.indexOf(one) >= 0;
@@ -5518,11 +5684,13 @@
       rebuildSession();
       state.liftCursor = Math.max(0, Math.min(state.lifts.length - 1, liftAt(snap.lift.exercise.id) >= 0 ? liftAt(snap.lift.exercise.id) : snap.cursor));
     }
+    // 끼워 넣은 새 운동이 빠졌다 — 들고 있던 자리 번호가 같은 운동을 따라가게(바꿔 넣은 운동의 세트 고치기 칸은 닫는다)
+    followLiftRefs(refs, fresh.exercise.id);
     var back = liftAt(snap.lift.exercise.id);
-    var other = preparing && preparing !== fresh ? state.lifts.indexOf(preparing) : -1;
+    var other = preparingId ? liftAt(preparingId) : -1;
     if (pt === 'count' && other >= 0) {
       ptStartSet(other, -1, []);
-    } else if (pt === 'count' && back >= 0) {
+    } else if ((pt === 'count' || warming) && back >= 0) {
       delete state.coachSaid[back + ':' + Math.max(0, state.lifts[back].sets.findIndex(function (one) { return !one.done; })) + ':before'];
       ptStartSet(back, -1, []);
     } else if (pt === 'rest' && snap.upcoming && back >= 0 && liftOpen(state.lifts[back])) {
@@ -5549,15 +5717,20 @@
     var preparing = ptPreparing(pt);
     var preparingId = preparing ? preparing.exercise.id : null;
     var cursorId = state.lifts[state.liftCursor] ? state.lifts[state.liftCursor].exercise.id : null;
-    if (pt === 'count' || (pt === 'rest' && current)) {
+    // 워밍업 중이면 그 워밍업을 하는 운동을 미룰 때만 접는다 — 다른 운동이면 하던 워밍업 그대로
+    var warming = pt === 'warm' && current;
+    var resumeWarm = pt === 'warm' && !warming && Boolean(state.ptRun && state.ptRun.paused && state.ptRun.swapPause);
+    var refs = liftRefIds();
+    if (pt === 'count' || warming || (pt === 'rest' && current)) {
       ptUnpauseQuiet();
       ptJump();
-      if (pt === 'count') ptHalt(true);
+      if (pt !== 'rest') ptHalt(true);
     }
     var name = lift.exercise.name;
     var oldIds = state.lifts.map(function (one) { return one.exercise.id; });
     moveLift(liftIndex, state.lifts.length - 1);
     followCoachSaid(oldIds);
+    followLiftRefs(refs, null);
     // 다른 운동을 미뤘으면 지금 운동에 그대로 있는다(moveLift는 옮긴 운동을 따라간다)
     if (state.started && !current && cursorId && liftAt(cursorId) >= 0) state.liftCursor = liftAt(cursorId);
     if (!current && pt === 'count' && preparingId && liftAt(preparingId) >= 0) ptStartSet(liftAt(preparingId), -1, []);
@@ -5569,9 +5742,10 @@
       if (next < 0) next = liftIndex;
       state.liftCursor = next;
       if (pt === 'rest') ptRestTowards(next, null);
-      else if (pt === 'count') ptStartSet(next, -1, []);
+      else if (pt === 'count' || warming) ptStartSet(next, -1, []);
       else if (state.rest) state.rest.next = state.lifts[next].exercise.name;
     }
+    if (resumeWarm) resumePt();
     pushLog('나중에 하기', '<b>' + name + '</b>' + particleOf(name, '은/는') + ' 맨 뒤로 옮겼습니다. 기구가 비면 마지막에 합니다.');
     persist();
     render();
@@ -5598,11 +5772,36 @@
     var lift = state.lifts[liftIndex];
     if (!lift) return;
     if (swapBlocked()) { modal.close(); return; }
-    // PT 세트 준비 중이면 멈춰 둔다 — 고르는 동안 준비 초가 다 가서 세기 시작하면 안 된다(닫으면 "▶ 계속")
-    if (ptSwapPhase() === 'count' && state.counting) { pausePt(null); render(); }
-    var choices = swapCandidates(lift);
+    // PT 세트 준비 · 워밍업 중이면 멈춰 둔다 — 고르는 동안 준비 초 · 워밍업 사이 휴식이 다 가서 세기 시작하면 안 된다(닫으면 "▶ 계속")
+    var swapPhase = ptSwapPhase();
+    if ((swapPhase === 'count' && state.counting) || (swapPhase === 'warm' && state.ptRun && state.ptRun.warm && !state.ptRun.paused)) {
+      pausePt(null);
+      // 바꾸기 창이 멈춘 것 — 하던 워밍업과 상관없는 운동을 바꾸면 그대로 이어 간다(swapLift · swapLater)
+      if (swapPhase === 'warm') state.ptRun.swapPause = true;
+      render();
+    }
+    // 바꿔 넣고 아직 아무것도 안 한 운동이면 맨 위에 "원래 운동으로" — 되돌리기 알림(8초)이 사라진 뒤에도 돌아갈 수 있게
+    var prior = swapRecordFor(lift);
+    var root = prior ? index.get(prior.from) : null;
+    var choices = swapCandidates(lift, root ? root.id : null);
     var forever = false;
     var body = [];
+    if (root) {
+      body.push(el('div', { class: 'summary-list swap-list swap-back-list' }, [
+        el('button', {
+          type: 'button', class: 'menu-row swap-row swap-back with-thumb', 'data-exercise': root.id,
+          'aria-label': '원래 운동인 ' + withParticleJs(root.name, '으로/로') + ' 돌아가기',
+          onclick: function () { swapLift(liftIndex, root, false); },
+        }, [
+          liftThumb(root, true),
+          el('span', { class: 'plan-main' }, [
+            el('span', { class: 'name', text: '원래 운동으로' }),
+            el('span', { class: 'plan-sets swap-back-name', text: root.name }),
+          ]),
+          el('span', { class: 'detail', text: '›' }),
+        ]),
+      ]));
+    }
     // 바꿀 운동 한 줄 — 비슷한 운동 셋(첫 줄이 추천)과 이름으로 찾은 운동이 같이 쓴다
     var swapRow = function (exercise, recommended) {
       var preview = swapPreview(lift, exercise);
@@ -13463,10 +13662,13 @@
   }
 
   /**
-   * 세트 띠의 끝낸 칸을 눌렀다 — 자세히를 열고 세트 표의 그 줄로 간다(그 줄의 숫자 칸에서 바로 고친다). 지금 세트는 그대로.
+   * 세트 띠의 칸을 눌렀다 — 자세히를 열고 세트 표의 그 줄로 간다(그 줄의 숫자 칸에서 바로 고친다 — 끝낸 줄은 한 숫자, 지금 · 남은
+   * 줄은 그 세트 계획). 지금 세트는 그대로. 한 세트 더 · 덜도 그 표 아래에(+ 세트 · − 세트).
    */
   function openStageSet(setIndex) {
     if (!stageDetailOpen()) setStageDetail(true);
+    var picked = document.querySelectorAll('#solo-stage .set-strip .set-box.picked');
+    for (var p = 0; p < picked.length; p += 1) picked[p].classList.remove('picked');
     var row = document.querySelector('#solo-stage .set-strip .set-box[data-set="' + setIndex + '"]');
     if (!row) return;
     // 숫자 칸에 손을 대지는 않는다(자판이 올라와 줄을 가린다) — 그 줄을 보이게 하고 테두리로 짚기만
@@ -13620,13 +13822,16 @@
     }
     /*
      * 세트 띠 — 이 운동의 세트 전부(끝낸 세트는 ✓와 한 숫자 · 지금 세트는 테두리 · 남은 세트). 예전의 점 ○○○ · "1세트 / 3세트"
-     * 자리다("1세트 / 3세트"는 화면 읽기용으로 남긴다). 끝낸 칸을 누르면 자세히의 세트 표가 열리고 그 줄로 간다(거기서 고친다).
+     * 자리다("1세트 / 3세트"는 화면 읽기용으로 남긴다). 칸(끝낸 · 지금 · 남은)을 누르면 자세히의 세트 표가 열리고 그 줄로 간다
+     * (거기서 고친다 — 끝낸 줄은 한 숫자, 남은 줄은 계획). 끝의 "＋"는 한 세트 더. 세는 중(버티기 시계)에는 칸만 보인다.
      */
+    var stripEditable = !live && !state.counting;
     stage.appendChild(el('div', { class: 'stage-sets' }, [
       setChipStrip({
         lift: lift, current: cursor,
         reps: function (one) { return one.reps; },
-        open: function (i) { openStageSet(i); },
+        open: stripEditable ? function (i) { openStageSet(i); } : null,
+        add: stripEditable ? function () { addSet(lift); } : null,
       }),
       el('span', { class: 'stage-set-label sr-only', text: set ? (cursor + 1) + '세트 / ' + sets.length + '세트' : sets.length + '세트 모두 끝' }),
     ].concat(tags.map(function (text) { return el('span', { class: 'top-tag', text: text }); }))));
@@ -15178,6 +15383,7 @@
   }
 
   function clearPausedView(pt) {
+    pt.swapPause = false;
     pt.pausedAt = null;
     pt.pausedPhase = null;
     pt.pausedCount = null;
@@ -15592,7 +15798,7 @@
       if (lastSessionLine(ref.lift)) view.more.push(el('p', { class: 'focus-next focus-last-all', text: lastSessionLine(ref.lift) }));
       view.more = view.more.concat(focusSetupBits(ref.lift));
       view.more.push(el('p', { class: 'focus-next', text: nextUpLine(ref.liftIndex, ref.setIndex) }));
-      view.more.push(focusSetsEdit(ref.liftIndex, ref.setIndex, rep === 0));
+      // 세트 고치기는 위 세트 띠에서(칸을 누르면 그 세트 · "＋"는 한 세트 더) — 자세히에 같은 단추를 또 두지 않는다
       menu.hurt = function () { ptHurt(ref.liftIndex, ref.setIndex); };
       // 다른 운동으로 바꾸기 — 세기 전(준비)에만. 세는 중에는 없다
       if (!(rep > 0)) menu.swap = function () { openSwapSheet(ref.liftIndex); };
@@ -15656,9 +15862,9 @@
       // 방금 적은 세트 — 몇 개로 적혔는지 보고, 틀렸으면 고친다
       var logged = justLoggedBox();
       if (logged) view.more.push(logged);
-      // 쉬고 나서 할 세트가 같은 운동이면 세트는 위 띠에 있다 — 여기는 세트 고치기 하나. 다음 운동으로 가는 휴식이면 방금 운동의 세트 칸
-      if (restLift >= 0 && ref && ref.liftIndex === restLift) view.more.push(focusSetsEdit(restLift, ref.setIndex, true));
-      else if (restLift >= 0) view.more.push(focusSetChips(restLift, true));
+      // 쉬고 나서 할 세트가 같은 운동이면 세트는 위 띠에 있다(칸을 누르면 고치기). 다음 운동으로 가는 휴식 · 남은 세트가 없는 휴식이면
+      // 위 띠는 다음 운동 것(또는 없다)이라 방금 운동의 세트 칸을 여기에 — 눌러서 그 세트 고치기(한 세트 더 · 덜도 그 안에)
+      if (restLift >= 0 && !(ref && ref.liftIndex === restLift)) view.more.push(focusSetChips(restLift, true));
       menu.title = nextLift ? nextLift.exercise.name : menu.title;
       menu.hurt = ref ? function () { hurtWhileResting(ref.liftIndex, ref.setIndex); } : null;
       // 쉬는 동안 — 쉬고 나서 할 운동을 바꾼다(남은 휴식은 옮겨 가는 시간으로)
@@ -15783,8 +15989,9 @@
       if (first >= 0) {
         view.more.push(el('p', { class: 'focus-next', text: '다음 · ' + setNo(lift, first) + '세트 ' + loadText(lift, lift.sets[first].weightKg) +
           ' × ' + repsText(lift.sets[first].targetReps, lift.exercise) }));
-        view.more.push(focusSetsEdit(warm.liftIndex, first, warmEditable));
       }
+      // 워밍업 사이 · 워밍업 준비 중에도 다른 운동으로 바꾼다(세는 중에는 아니다) — 바꾸면 새 운동의 워밍업부터
+      menu.swap = warmEditable ? function () { openSwapSheet(warm.liftIndex); } : null;
       menu.dropWarm = warmEditable ? function () { ptDropWarmups(warm.liftIndex); } : null;
       menu.skipWarm = function () { ptUnpauseQuiet(); stopSpeech(); skipWarmup(warm.liftIndex); };
       menu.hurt = function () { ptHurt(warm.liftIndex, Math.max(0, first)); };
@@ -15818,7 +16025,6 @@
       var readyMachines = machineRow(ref.lift, ref.liftIndex);
       if (readyMachines) view.more.push(readyMachines);
       view.more.push(el('p', { class: 'focus-next', text: nextUpLine(ref.liftIndex, ref.setIndex) }));
-      view.more.push(focusSetsEdit(ref.liftIndex, ref.setIndex, true));
       menu.hurt = function () { ptHurt(ref.liftIndex, ref.setIndex); };
       menu.swap = function () { openSwapSheet(ref.liftIndex); };
       view.go = {
@@ -16018,9 +16224,9 @@
 
   /**
    * PT 화면의 ⋯ — 세트 하는 동안 늘 보일 필요는 없는 것 전부. 창 제목 아래에 운동한 시간.
-   * o.swap(쉬는 중 · 몸 풀기 · 세트 준비) · o.dropWarm · o.skipWarm · o.skipPrep · o.hurt · o.finish는 그 단계에서만.
+   * o.swap(쉬는 중 · 몸 풀기 · 세트 준비 · 워밍업 사이) · o.dropWarm · o.skipWarm · o.skipPrep · o.hurt · o.finish는 그 단계에서만.
    * 휴식 줄이기 · 늘리기는 여기 없다 — 휴식 숫자 옆 −30초 · +30초, 바로 끝내기는 화면의 채운 버튼(다음 세트 시작).
-   * 세트 고치기는 여기 없다 — 화면의 "1세트 / 3세트"(워밍업 중에는 "워밍업 1/2")를 누르면 열린다(focusSetsHead).
+   * 세트 고치기는 여기 없다 — 화면의 세트 띠(칸을 누르면 그 세트 · 끝의 "＋"는 한 세트 더, 워밍업 중에는 "워밍업 1/2"도)에서 연다.
    * 메인 화면에서 고치면 다 고쳐지는데 같은 것을 ⋯에 또 둘 까닭이 없다.
    */
   function openFocusMenu(o) {
@@ -16081,19 +16287,6 @@
     openModal('PT 설정', o.lift ? o.lift.exercise.name : null, body);
   }
 
-
-  /**
-   * 자세히의 "세트 고치기" — 한 세트 더 · 덜, 남은 세트 무게 · 횟수(세트 고치기 칸을 지금 세트가 골라진 채로 연다).
-   * 세트마다의 칸은 이름 아래 세트 띠에 있다(같은 것을 자세히에 또 두지 않는다). 세는 중에는 없다.
-   */
-  function focusSetsEdit(liftIndex, pick, canEdit) {
-    if (!canEdit || !state.lifts[liftIndex]) return null;
-    return el('button', {
-      type: 'button', class: 'focus-demo focus-sets-open', text: '세트 고치기 · 한 세트 더 · 덜',
-      'aria-label': '세트 고치기 — 한 세트 더 · 덜, 무게 · 개수',
-      onclick: function () { openPtSets(liftIndex, pick); },
-    });
-  }
 
   /** 자세히 안의 세트 칸 — "1세트 ✓ 60kg × 8회"(다음 운동으로 가는 휴식에서 방금 운동의 세트). 고칠 수 있는 때 누르면 그 세트가 골라진 채로 세트 고치기. */
   function focusSetChips(liftIndex, canEdit) {
@@ -16564,24 +16757,43 @@
     screen.scrollTop = 0;
   }
 
-  /** "1 / 7"을 누르면 — 오늘 운동 목록(완료 · 지금 · 남음). 남은 운동을 누르면 그 운동으로 간다. 혼자 · PT 같은 창 */
+  /**
+   * "1 / 7"을 누르면 — 오늘 운동 목록(완료 · 지금 · 남음). 남은 운동을 누르면 그 운동으로 간다. 혼자 · PT 같은 창.
+   * 지금 · 남은 운동 줄에는 이름과 상태 사이에 조용한 "바꾸기" — ⋯의 "다른 운동으로 바꾸기"와 같은 창(openSwapSheet)을 그 운동으로
+   * 연다(반쯤 한 운동은 남은 세트만 바뀐다). 줄을 누르는 것(그 운동으로 가기)과 따로인 단추다 — 줄 안에 넣지 않고 옆에 겹쳐 둔다.
+   * 세는 동안(PT가 세는 중 · 워밍업 중, 혼자 버티기 시계)에는 바꾸지 않으므로 "바꾸기"가 없다(swapBlocked와 같은 규칙).
+   * 번호는 위 "1 / 6"과 같은 자리 번호(liftSlot) — 하던 중에 바꾼 운동은 원래 운동과 같은 번호다.
+   */
   function openFocusList(current) {
+    var swapOk = swapOpenNow();
     var rows = state.lifts.map(function (lift, i) {
       var done = lift.sets.filter(function (one) { return one.done; }).length;
       var open = liftOpen(lift);
       var status = i === current ? '지금' : open ? '남음' : '완료';
       var canGo = status === '남음';
-      return el('button', {
-        type: 'button', class: 'menu-row focus-list-row' + (i === current ? ' now' : !open ? ' done' : ''),
-        disabled: canGo ? null : '', 'aria-label': (i + 1) + '. ' + lift.exercise.name + ' — ' + status + (canGo ? ', 누르면 이 운동으로 갑니다' : ''),
+      var canSwap = swapOk && open && status !== '완료';
+      var no = liftSlot(i).at + 1;
+      var row = el('button', {
+        type: 'button', class: 'menu-row focus-list-row' + (i === current ? ' now' : !open ? ' done' : '') + (canSwap ? ' has-swap' : ''),
+        disabled: canGo ? null : '', 'aria-label': no + '. ' + lift.exercise.name + ' — ' + status + (canGo ? ', 누르면 이 운동으로 갑니다' : ''),
         onclick: canGo ? function () { modal.close(); if (ptOn()) ptJumpTo(i); else soloJumpTo(i); } : null,
       }, [
-        el('span', { class: 'focus-list-no', text: String(i + 1) }),
+        el('span', { class: 'focus-list-no', text: String(no) }),
         el('span', { class: 'plan-main' }, [
           el('span', { class: 'name', text: lift.exercise.name }),
           el('span', { class: 'plan-sets', text: done + ' / ' + lift.sets.length + '세트' }),
         ]),
+        // "바꾸기" 자리 — 단추는 줄 밖(아래)에 있고 이 빈칸 위에 겹친다
+        canSwap ? el('span', { class: 'focus-list-swap-room', 'aria-hidden': 'true' }) : null,
         el('span', { class: 'focus-list-state ' + (status === '지금' ? 'now' : status === '남음' ? 'left' : 'done'), text: status }),
+      ]);
+      return el('div', { class: 'focus-list-item' }, [
+        row,
+        canSwap ? el('button', {
+          type: 'button', class: 'focus-list-swap', text: '바꾸기',
+          'aria-label': lift.exercise.name + ' 다른 운동으로 바꾸기' + (done > 0 ? ' — 남은 세트만' : ''),
+          onclick: function (event) { event.stopPropagation(); openSwapSheet(i); },
+        }) : null,
       ]);
     });
     openModal('오늘 운동', '남은 운동을 누르면 그 운동으로 갑니다', [
@@ -16675,11 +16887,13 @@
    * 세트 띠 — 운동 화면(PT · 혼자 · 서킷 근력 파트)에 이 운동의 본세트 전부를 작은 칸 하나씩. "한 화면에 세트 다 보이는 건
    * 어때? 자세히 보기보다는" — 몇 세트 중 몇 번째인지, 앞 세트를 몇으로 했는지를 자세히를 열지 않고 본다.
    *   끝낸 세트: 흐리게, ✓와 실제로 한 숫자 · 지금 세트: 테두리 · 건너뛴 세트: 흐리게 줄 긋기 · 남은 세트: 그대로
-   * 숫자는 "50×6"(버티기 "30초" · 맨몸 "6회"). 끝낸 칸을 누르면 그 세트 고치기(o.open) — 지금 칸 · 남은 칸은 눌러도
-   * 아무 일이 없다(다른 세트로 건너뛰지 않는다). 워밍업은 띠에 없다(자세히에). 여섯 칸까지 360px 한 줄에 들어가고,
-   * 넘으면 옆으로 밀린다 — 지금 칸이 보이게 둔다(keepChipInView).
-   *   o: { lift, current(지금 세트 자리 · 없으면 -1), reps(set) → 보여 줄 횟수, open(i) 끝낸 칸을 눌렀을 때(없으면 못 누른다),
-   *        cells(직접 만든 칸들 — 서킷 근력 파트), label(띠 이름) }
+   * 숫자는 "50×6"(버티기 "30초" · 맨몸 "6회"). 띠가 곧 세트 고치는 곳이다 — 고칠 수 있는 때(세는 중이 아닐 때) 칸을 누르면
+   * 그 세트가 골라진 채로 세트 고치기(o.open): 끝낸 칸은 한 숫자를, 지금 · 남은 칸은 그 세트 계획(무게 · 목표 개수)을 고친다.
+   * 누를 수 있는 칸은 테두리가 점선(세트 고치기 칸과 같은 모양) — 설명 글은 없다. 건너뛴 칸은 누를 수 없다(세트 고치기에 없다).
+   * 띠 끝의 작은 "＋"는 한 세트 더(o.add). 한 세트 덜은 세트 고치기 안에(남은 세트만). 워밍업은 띠에 없다(자세히에).
+   * 여섯 칸 + "＋"까지 360px 한 줄에 들어가고, 넘거나 숫자가 잘리면 옆으로 밀린다 — 지금 칸이 보이게 둔다(fitChipStrip).
+   *   o: { lift, current(지금 세트 자리 · 없으면 -1), reps(set) → 보여 줄 횟수, open(i) 칸을 눌렀을 때(없으면 못 누른다),
+   *        add() "＋"를 눌렀을 때(없으면 "＋"가 없다), cells(직접 만든 칸들 — 서킷 근력 파트), label(띠 이름) }
    */
   function setChipStrip(o) {
     var lift = o.lift;
@@ -16719,29 +16933,49 @@
         : [el('b', { text: String(kgShown(lift, cell.kg)) }), el('span', { class: 'set-chip-x', text: '×' }), el('b', { text: String(cell.reps) })];
       var full = cell.no + '세트 ' + (timed ? cell.reps + '초' : loadText(lift, cell.kg) + ' × ' + cell.reps + countUnit(lift.exercise));
       var done = cell.state === 'done';
-      var canOpen = done && typeof o.open === 'function';
+      var canOpen = typeof o.open === 'function';
+      var said = done ? ' — 했음' : cell.state === 'now' ? ' — 지금' : '';
       // 끝낸 칸의 ✓는 CSS(.set-chip.done::after) — 칸 폭을 쓰지 않게 모서리에
       var kids = parts;
       var chip = canOpen ? el('button', {
-        type: 'button', class: 'set-chip done', 'data-set': String(cell.index),
-        'aria-label': full + ' — 했음, 눌러서 고치기',
+        type: 'button', class: 'set-chip ' + cell.state, 'data-set': String(cell.index),
+        'aria-label': full + said + ', 눌러서 고치기',
+        'aria-current': cell.state === 'now' ? 'step' : null,
         onclick: function () { o.open(cell.index); },
       }, kids) : el('span', {
         class: 'set-chip ' + cell.state, 'data-set': String(cell.index),
-        'aria-label': full + (done ? ' — 했음' : cell.state === 'now' ? ' — 지금' : ''),
+        'aria-label': full + said,
         'aria-current': cell.state === 'now' ? 'step' : null,
       }, kids);
       if (cell.state === 'now') nowChip = chip;
       return chip;
     }));
-    if (nowChip && cells.length > 6) keepChipInView(row, nowChip);
+    // 한 세트 더 — 띠 끝의 작은 "＋"(칸과 같이 밀린다)
+    if (typeof o.add === 'function') {
+      row.appendChild(el('button', {
+        type: 'button', class: 'set-chip-add', text: '＋',
+        'aria-label': (o.label || lift.exercise.name) + ' 한 세트 더', title: '한 세트 더',
+        onclick: function () { o.add(); },
+      }));
+    }
+    fitChipStrip(row, nowChip);
     return row;
   }
 
-  /** 띠가 옆으로 밀리면(일곱 칸부터) 지금 칸이 보이게 — 화면에 붙은 뒤에 맞춘다(세로로는 움직이지 않는다) */
-  function keepChipInView(row, chip) {
+  /**
+   * 띠를 화면에 붙인 뒤에 맞춘다 — 칸 숫자가 잘리면(여섯 칸 + "＋"에 "62.5×10"처럼 긴 숫자) 옆으로 미는 띠로 바꾸고,
+   * 옆으로 밀리면(일곱 칸부터) 지금 칸이 보이게 가운데로(세로로는 움직이지 않는다).
+   */
+  function fitChipStrip(row, chip) {
     setTimeout(function () {
       if (!row.isConnected) return;
+      if (!row.classList.contains('many')) {
+        var clipped = Array.prototype.some.call(row.querySelectorAll('.set-chip'), function (one) {
+          return one.scrollWidth > one.clientWidth + 1;
+        });
+        if (clipped) row.classList.add('many');
+      }
+      if (!chip || row.scrollWidth <= row.clientWidth + 1) return;
       var left = chip.offsetLeft - row.offsetLeft;
       var want = left - (row.clientWidth - chip.offsetWidth) / 2;
       row.scrollLeft = Math.max(0, want);
@@ -16767,7 +17001,7 @@
   /**
    * 세트 한 줄 — 위에 이 운동의 세트 띠(setChipStrip: 끝낸 · 지금 · 건너뛴 · 남은 세트), 아래에 지금 세트의 큰 숫자
    * "50 kg × 6 회"(준비 중 · 쉬는 동안에는 눌러서 친다). 예전의 "2세트 / 5세트 ·"는 띠가 보여 준다 — 화면 읽기용으로만 남긴다.
-   * 끝낸 칸을 누르면 그 세트 고치기(고칠 수 있는 때만 — 쉬는 중 · 준비 중 · 워밍업 사이).
+   * 띠의 칸을 누르면 그 세트 고치기, "＋"는 한 세트 더(고칠 수 있는 때만 — 쉬는 중 · 준비 중 · 워밍업 사이).
    */
   function focusSetLine(liftIndex, setIndex, editable) {
     var lift = state.lifts[liftIndex];
@@ -16802,13 +17036,17 @@
     ])]);
   }
 
-  /** PT 세트 띠 — 끝낸 칸을 누르면 그 세트 고치기(그 세트가 골라진 채로). 고칠 수 없는 때(세는 중)는 칸만 보인다 */
+  /**
+   * PT 세트 띠 — 칸(끝낸 · 지금 · 남은)을 누르면 그 세트가 골라진 채로 세트 고치기(openPtSets: 무게 · 개수, − 세트),
+   * 끝의 "＋"는 한 세트 더(ptAddSet). 고칠 수 없는 때(세는 중)는 칸만 보인다 — "＋"도 없다.
+   */
   function ptSetChips(liftIndex, current, editable) {
     var lift = state.lifts[liftIndex];
     return setChipStrip({
       lift: lift, current: current,
       reps: function (one) { return one.targetReps ? one.targetReps.max : one.reps; },
       open: editable ? function (i) { openPtSets(liftIndex, i); } : null,
+      add: editable ? function () { ptAddSet(liftIndex); } : null,
     });
   }
 

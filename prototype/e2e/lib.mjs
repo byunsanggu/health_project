@@ -414,7 +414,7 @@ export async function stageMenu(page, label) {
 /*
  * PT 집중 화면 — 혼자 운동 화면과 같은 틀: 아래에 채운 버튼 하나(.focus-go)와 일시정지 Ⅱ,
  * 나머지(다른 운동으로 바꾸기 · PT 설정(빠르기 · 화면 켜 두기) · 주머니 모드 · PT 끄기 · 워밍업 빼기 · 건너뛰기 · 아픈 데 · 운동 끝내기)는 ⋯에.
- * 세트 고치기는 화면의 "1세트 / 3세트"(워밍업 중에는 "워밍업 1/2")를 누른다 — 준비 중 · 쉬는 동안 · 워밍업 사이에만.
+ * 세트 고치기는 이름 아래 세트 띠의 칸을 누른다(끝의 "＋"는 한 세트 더, 워밍업 중에는 "워밍업 1/2"도) — 준비 중 · 쉬는 동안 · 워밍업 사이에만.
  */
 
 /** PT 화면의 ⋯에서 하나 고른다. */
@@ -465,10 +465,16 @@ export async function setChips(page, root = '#focus') {
   }, root);
 }
 
-/** PT 화면 자세히의 "세트 고치기"(한 세트 더 · 덜 · 무게 · 개수) — 자세히를 열고 누른다 */
+/**
+ * PT 화면의 세트 고치기(무게 · 개수 · − 세트 · + 세트)를 연다 — 세트 띠가 곧 고치는 곳이다: 지금 칸(없으면 첫 남은 칸 · 끝낸 칸)을
+ * 누르면 그 세트가 골라진 채로 열린다. 자세히에는 "세트 고치기" 단추가 따로 없다.
+ */
 export async function ptSetsEdit(page) {
-  await ptDetail(page);
-  await page.locator('#focus .focus-detail .focus-sets-open').click();
+  for (const sel of ['#focus .set-chips button.set-chip.now', '#focus .set-chips button.set-chip.next', '#focus .set-chips button.set-chip.done']) {
+    const chip = page.locator(sel).first();
+    if (await chip.count()) { await chip.click(); await page.locator('#focus .pt-sets').waitFor(); return; }
+  }
+  throw new Error('누를 세트 칸이 없습니다(세는 중이거나 띠가 없습니다)');
 }
 
 /** PT 화면에서 글자 하나 — 없으면 ''(기다리지 않는다). 예: focusText(page, '.focus-pos') → "다음 운동" */

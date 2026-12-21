@@ -1,4 +1,5 @@
-// PT 화면에서도 세트를 고친다 — 이름 아래 세트 띠(세트마다 칸 · 끝낸 칸을 누르면 그 세트)나 자세히의 "세트 고치기"로
+// PT 화면에서도 세트를 고친다 — 이름 아래 세트 띠가 곧 고치는 곳(끝낸 · 지금 · 남은 칸을 누르면 그 세트, 끝의 "＋"는 한 세트 더).
+//   자세히에는 "세트 고치기" 단추가 따로 없다(같은 일을 두 곳에 두지 않는다).
 //   세트 고치기를 열면(준비 중 · 쉬는 동안. ⋯에는 세트 고치기가 없다 — 메인 화면에서 고치면 다 고쳐진다)
 //   · + 세트 / − 세트 (세는 세트는 안 빠지고, 쉬는 중에는 다음 세트도 뺄 수 있다 → "이번 종목은 여기까지")
 //   · 앞에 적은 세트를 골라 무게 · 개수 고치기
@@ -42,16 +43,14 @@ export default async function ({ page, url, shot }) {
   await page.locator('#focus .focus-menu').click();
   check(await page.locator('dialog .menu-row', { hasText: '세트 고치기' }).count() === 0, '⋯에 "세트 고치기"가 남아 있습니다');
   await page.locator('dialog .modal-close').click();
-  // 준비 중 — 이름 아래 세트 띠에 세 칸(1세트가 지금). 지금 칸은 눌러도 아무 일이 없다.
-  // 자세히의 "세트 고치기"를 누르면 세트 고치기 — 열어서 + 세트 · − 세트, 준비 숫자는 그대로 보인다
+  // 준비 중 — 이름 아래 세트 띠에 세 칸(1세트가 지금) + 끝의 "＋". 자세히에는 "세트 고치기" 단추가 없다.
+  // 지금 칸을 누르면 세트 고치기(1세트가 골라진 채로) — 열어서 + 세트 · − 세트, 준비 숫자는 그대로 보인다
   const strip = await setChips(page);
   check(strip && strip.states === 'now next next' && strip.label === '1세트 / 3세트', '준비 중 세트 띠: ' + JSON.stringify(strip));
-  await page.locator('#focus .set-chip.now').click();
-  check(await page.locator('#focus .pt-sets').count() === 0, '지금 칸을 눌렀는데 세트 고치기가 열립니다');
+  check(await page.locator('#focus .set-chips .set-chip-add').count() === 1, '준비 중 세트 띠 끝에 "＋"가 없습니다');
   await ptDetail(page);
-  const head = page.locator('#focus .focus-detail .focus-sets-open');
-  check(await head.count() === 1 && /세트 고치기/.test(await head.getAttribute('aria-label')), '자세히에 "세트 고치기"가 없습니다');
-  await head.click();
+  check(await page.locator('#focus .focus-detail .focus-sets-open').count() === 0, '자세히에 "세트 고치기" 단추가 남아 있습니다');
+  await page.locator('#focus .set-chip.now').click();
   check(await chips(page).count() === 3, '준비 중 세트 고치기에 세트가 3개가 아닙니다');
   check(await page.locator('#focus .pt-sets .pt-set-chip.picked', { hasText: '1세트' }).count() === 1, '지금 세트(1세트)가 골라진 채로 열리지 않습니다');
   check(await page.locator('#focus #focus-num').count() === 1, '세트 고치기를 열었더니 준비 숫자가 사라졌습니다');
@@ -90,7 +89,7 @@ export default async function ({ page, url, shot }) {
   await page.locator('#focus button.set-chip.done').click();
   check(await page.locator('#focus .pt-sets .pt-set-chip.picked', { hasText: '1세트' }).count() === 1, '끝낸 칸을 눌렀는데 1세트 고치기가 아닙니다');
   await page.locator('#focus .focus-fix', { hasText: '확인' }).click();
-  // 자세히의 "세트 고치기"는 쉬고 나서 할 세트(2세트)가 골라진 채로
+  // 지금 칸(쉬고 나서 할 2세트)을 누르면 그 세트가 골라진 채로
   await ptSetsEdit(page);
   check(await page.locator('#focus .pt-sets .pt-set-chip.picked', { hasText: '2세트' }).count() === 1, '쉬는 동안 세트 고치기가 2세트로 열리지 않습니다');
   await page.locator('#focus .focus-fix', { hasText: '확인' }).click();

@@ -1738,6 +1738,9 @@ button.set-unit { padding: 2px 2px; border: 0; background: none; color: inherit;
 /* ── 다른 운동으로 바꾸기 — 그림 · 이름(첫 줄에 추천) · 오늘 처방 · 처음이면 한 줄, 아래에 "앞으로도 이걸로" · 조용한 글자 둘 ── */
 .swap-row { grid-template-columns: auto minmax(0, 1fr) auto; min-height: 64px; }
 .swap-row .plan-sets { font-size: 12.5px; overflow-wrap: anywhere; }
+/* 바꿔 넣고 아직 안 한 운동 — 맨 위 "원래 운동으로"(이름은 둘째 줄) */
+.swap-back .name { color: var(--accent); }
+.swap-row .plan-sets.swap-back-name { font-size: 13.5px; color: var(--ink); }
 .swap-pick { font-size: 11.5px; font-weight: 700; color: var(--accent); border: 1px solid currentColor; border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
 .swap-guess { font-size: 12.5px; color: var(--muted); }
 .swap-forever { margin-top: 10px; border: 1px solid var(--line); border-radius: 11px; min-height: 56px; }
@@ -3083,6 +3086,18 @@ button.focus-progress:active { background: var(--surface-2); }
 .focus-list-state.left { border: 1px solid var(--accent); color: var(--accent); }
 .focus-list-state.done { color: var(--muted); background: var(--surface-2); }
 .focus-list .menu-row.now:disabled { opacity: 1; }
+/*
+ * 지금 · 남은 운동 줄의 "바꾸기" — 줄(누르면 그 운동으로 가기)과 따로인 단추라 줄 안에 넣지 않고, 이름과 상태 사이의 빈칸
+ * (.focus-list-swap-room) 위에 겹친다. 조용하게(옅은 바탕 · 글자), 손가락 40px. 오른쪽 자리 = 줄 오른쪽 여백 13 + 상태 44 + 사이 8
+ */
+.focus-list-item { position: relative; }
+.focus-list-item + .focus-list-item > .menu-row { border-top: 1px solid var(--line-soft); }
+.focus-list .menu-row.has-swap { grid-template-columns: 24px minmax(0, 1fr) 52px 44px; gap: 8px; }
+.focus-list .has-swap .focus-list-state { width: 44px; min-width: 0; padding: 2px 0; }
+.focus-list-swap-room { width: 52px; height: 40px; }
+.focus-list-swap { position: absolute; top: 50%; right: 65px; width: 52px; min-height: 40px; margin: 0; padding: 0; transform: translateY(-50%); border: 1px solid var(--line-soft); border-radius: 10px; background: var(--surface-2); color: var(--accent); font-family: var(--sans); font-size: 13.5px; font-weight: 700; line-height: 1; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.focus-list-swap:hover, .focus-list-swap:active { background: var(--accent-soft); }
+.focus-list-swap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* 목록 창 맨 아래 — 운동 화면을 떠나는 조용한 글자 링크 */
 /* "＋ 운동 추가" — 오늘 목록(간단히 · 자세히) 맨 아래 · 운동 중 목록 창 맨 아래에 같은 모양으로. 조용한 점선 한 줄 */
 .link-btn.add-lift-open { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 44px; margin: 0; padding: 0 12px; border: 1px dashed var(--line); border-radius: 12px; background: none; color: var(--accent); font-family: var(--sans); font-size: 15px; font-weight: 600; text-decoration: none; cursor: pointer; }
@@ -4061,8 +4076,8 @@ button.stage-line { text-decoration: underline dotted var(--line); text-underlin
 .done-rest-learn .rest-learn-line { margin: 0; color: var(--ink); }
 /*
  * 세트 띠 — 운동 화면(PT · 혼자 · 서킷 근력 파트) 이름 아래 이 운동의 본세트 전부. 숫자는 고정폭(mono), 한글(회 · 초 · 건너뜀)은 sans.
- * 끝낸 칸 흐리게 + ✓(누르면 그 세트 고치기) · 지금 칸 테두리 · 건너뛴 칸 흐리게 줄 긋기 · 남은 칸 그대로.
- * 여섯 칸까지 360px 한 줄에 나눠 들어가고(칸마다 84px까지), 일곱 칸부터는 옆으로 민다(지금 칸이 보이게 앱이 맞춘다).
+ * 끝낸 칸 흐리게 + ✓ · 지금 칸 테두리 · 건너뛴 칸 흐리게 줄 긋기 · 남은 칸 그대로. 고칠 수 있는 때는 칸을 누르면 그 세트 고치기(점선 테두리) · 끝에 "＋".
+ * 여섯 칸 + "＋"까지 360px 한 줄에 나눠 들어가고(칸마다 84px까지), 일곱 칸부터 · 숫자가 잘리면 옆으로 민다(지금 칸이 보이게 앱이 맞춘다).
  */
 .set-chips { display: flex; gap: 4px; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 2px 1px; }
 .set-chips::-webkit-scrollbar { display: none; }
@@ -4074,12 +4089,19 @@ button.stage-line { text-decoration: underline dotted var(--line); text-underlin
 .set-chip.done b { font-weight: 600; }
 .set-chip.done::after { content: '✓'; position: absolute; top: 1px; right: 3px; font-family: var(--sans); font-size: 10px; font-weight: 700; line-height: 1; color: var(--zone-ok, var(--accent)); }
 .set-chip.now { border: 2px solid var(--accent); background: var(--accent-soft); color: var(--ink); }
-.set-chip.skipped { border-style: dashed; color: var(--muted); opacity: .6; text-decoration: line-through; }
+.set-chip.skipped { border-color: var(--line-soft); color: var(--muted); opacity: .6; text-decoration: line-through; }
 .set-chips.many .set-chip { flex: 0 0 auto; min-width: 52px; max-width: none; padding: 0 6px; }
 .set-chips.dense .set-chip { padding: 0 1px; font-size: 12px; letter-spacing: -.06em; }
 button.set-chip { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button.set-chip:active { background: var(--line-soft); }
 button.set-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 누를 수 있는 칸(세트 고치기를 여는 때) — 테두리를 점선으로(세트 고치기 칸 .pt-set-chip · "＋ 운동 추가"와 같은 모양). 지금 칸은 굵은 테두리 그대로 */
+button.set-chip:not(.now) { border-style: dashed; }
+button.set-chip.done { border-color: var(--line); }
+/* 한 세트 더 — 띠 끝의 작은 "＋"(글자는 sans) */
+.set-chip-add { flex: 0 0 34px; display: inline-flex; align-items: center; justify-content: center; height: 34px; margin: 0; padding: 0; border: 1px dashed var(--accent); border-radius: 9px; background: var(--surface); color: var(--accent); font-family: var(--sans); font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.set-chip-add:active { background: var(--accent-soft); }
+.set-chip-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .focus-set-block { display: grid; gap: 6px; min-width: 0; }
 .stage-sets .set-chips { flex: 1 1 100%; }
 /* 키 작은 폰(360×640 등) — 세트 띠가 들어간 만큼 혼자 운동 화면의 그림을 조금 줄인다(아래 버튼은 늘 붙어 있다) */

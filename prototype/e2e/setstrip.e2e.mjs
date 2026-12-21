@@ -36,8 +36,9 @@ export default async function ({ page, url, shot }) {
   const chips = await setChips(page, '#solo-stage');
   check(chips && chips.total === total && chips.states === ['done', 'done', 'now'].concat(Array(total - 3).fill('next')).join(' '), '세트 띠: ' + JSON.stringify(chips));
   check(/^\d+(\.\d+)?×\d+$/.test(chips.texts[0]), '끝낸 칸 숫자: ' + chips.texts[0]);
-  check(await page.locator('#solo-stage .set-chips button.set-chip.done').count() === 2 && await page.locator('#solo-stage .set-chips button.set-chip:not(.done)').count() === 0,
-    '끝낸 칸만 누를 수 있어야 합니다');
+  // 칸은 모두 누를 수 있다(끝낸 칸은 한 숫자, 지금 · 남은 칸은 계획을 고친다) — 끝에 "＋"(한 세트 더)
+  check(await page.locator('#solo-stage .set-chips button.set-chip').count() === total && await page.locator('#solo-stage .set-chips .set-chip-add').count() === 1,
+    '세트 띠의 칸을 다 누를 수 있고 끝에 "＋"가 있어야 합니다');
   // 끝낸 칸을 누르면 자세히의 세트 표 그 줄로 — 지금 세트는 그대로
   await page.locator('#solo-stage button.set-chip.done').nth(1).click();
   check(await page.locator('#solo-stage .set-strip .set-box.picked[data-set="1"]').count() === 1, '끝낸 칸을 눌렀는데 그 세트 줄로 가지 않았습니다');

@@ -5,8 +5,8 @@
 //   · 방금 건너뛴 세트가 있으면 그것이 먼저. 지금 운동에 끝낸 세트가 없으면 앞 운동으로(전과 같다).
 //   · 새 버튼은 없다 — "‹ 이전"은 이름 왼쪽 그 자리, 아래 버튼 줄은 셋 그대로.
 //   · PT 쉬는 화면의 휴식 숫자에 −30초 · +30초. −30초는 30초 안쪽이 남았으면 휴식을 끝낸다.
-//   · 세트 띠 — 이름 아래 이 운동의 세트 전부(끝낸 · 지금 · 남은). 세트를 끝내면 칸이 바뀌고, 끝낸 칸을 누르면 그 세트 고치기
-//     (PT는 세트 고치기 칸, 혼자는 자세히의 세트 표 그 줄), 지금 칸은 눌러도 아무 일이 없다. "‹ 이전"도 띠를 바꾼다.
+//   · 세트 띠 — 이름 아래 이 운동의 세트 전부(끝낸 · 지금 · 남은). 세트를 끝내면 칸이 바뀌고, 칸을 누르면 그 세트 고치기
+//     (PT는 세트 고치기 칸, 혼자는 자세히의 세트 표 그 줄 — 끝낸 칸 · 지금 칸 모두). "‹ 이전"도 띠를 바꾼다.
 import { begin, check, choosePt, doneSet, focusPhase, freshStorage, onboard, ptGo, restGuideOff, runUntil, setChips, skipPrep, skipRest, skipWarm, startWorkout } from './lib.mjs';
 
 const settings = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem('volume-coach.proto.state') || '{}').settings || {}));
@@ -89,9 +89,10 @@ async function pt(page, shot) {
   const strip1 = await setChips(page);
   check(strip1.states === ['done', 'now'].concat(Array(strip1.total - 2).fill('next')).join(' ') && strip1.texts[0] === kg + '×' + one[0].reps,
     '1세트 뒤 세트 띠: ' + JSON.stringify(strip1));
-  // 지금 칸은 눌러도 아무 일이 없다 · 끝낸 칸을 누르면 그 세트 고치기(1세트가 골라진 채로)
+  // 지금 칸을 누르면 그 세트(2세트) 고치기 · 끝낸 칸을 누르면 1세트가 골라진다
   await page.locator('#focus .set-chip.now').click();
-  check(await page.locator('#focus .pt-sets').count() === 0, '지금 칸을 눌렀는데 세트 고치기가 열립니다');
+  await page.locator('#focus .pt-sets').waitFor();
+  check(await page.locator('#focus .pt-sets .pt-set-chip.picked', { hasText: '2세트' }).count() === 1, '지금 칸을 눌렀는데 2세트 고치기가 아닙니다');
   await page.locator('#focus button.set-chip.done').first().click();
   await page.locator('#focus .pt-sets').waitFor();
   check(await page.locator('#focus .pt-sets .pt-set-chip.picked', { hasText: '1세트' }).count() === 1, '끝낸 칸을 눌렀는데 1세트 고치기가 아닙니다');
@@ -231,8 +232,10 @@ async function solo(page, shot) {
   await doneSet(page);
   check((await saved(page)).length === 2, '2세트 기록이 없습니다');
   check((await setChips(page, '#solo-stage')).states.startsWith('done done now'), '두 세트 뒤 세트 띠: ' + (await setChips(page, '#solo-stage')).states);
+  // 지금 칸을 누르면 자세히의 세트 표 그 줄(3세트) — 끝낸 칸을 누르면 1세트 줄로
   await page.locator('#solo-stage .set-chip.now').click();
-  check(await page.locator('#solo-stage .detail-toggle').getAttribute('aria-expanded') === 'false', '지금 칸을 눌렀는데 자세히가 열립니다');
+  check(await page.locator('#solo-stage .detail-toggle').getAttribute('aria-expanded') === 'true', '지금 칸을 눌렀는데 세트 표가 안 열립니다');
+  check(await page.locator('#solo-stage .set-strip .set-box.picked[data-set="2"]').count() === 1, '지금 칸을 눌렀는데 3세트 줄로 가지 않았습니다');
   await page.locator('#solo-stage button.set-chip.done').first().click();
   check(await page.locator('#solo-stage .detail-toggle').getAttribute('aria-expanded') === 'true', '끝낸 칸을 눌렀는데 세트 표가 안 열립니다');
   check(await page.locator('#solo-stage .set-strip .set-box.picked[data-set="0"]').count() === 1, '끝낸 칸을 눌렀는데 1세트 줄로 가지 않았습니다');
