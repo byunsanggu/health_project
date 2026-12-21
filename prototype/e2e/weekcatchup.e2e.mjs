@@ -185,7 +185,7 @@ export default async function ({ page, url, shot }) {
   const cardio = page.locator('#cardio-sheet');
   check(await cardio.count() === 1, '유산소 기록이 열리지 않았습니다');
   check((await cardio.locator('.cardio-head b').textContent()).includes('걷기'), '걷기가 골라져 있지 않습니다');
-  check((await cardio.locator('.pick[aria-pressed="true"]').first().textContent()).trim() === '10분', '10분이 골라져 있지 않습니다');
+  check((await cardio.locator('.cardio-minutes input').inputValue()) === '10', '10분이 골라져 있지 않습니다');
   await shot('3b-walk');
   await cardio.locator('button.finish', { hasText: '기록하기' }).click();
   check(await streakCount(page) === '3번 중 3번', '걷기를 운동한 날로 셌습니다');

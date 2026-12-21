@@ -18439,8 +18439,14 @@
     draw();
   }
 
-  /** 숫자 한 칸. 직접 치고 ±로 미세 조정한다 — 중량 입력과 같은 방식이다. */
-  function numberBox(value, unit, min, max, onChange) {
+  /**
+   * 숫자 한 칸. 직접 치고 ±로 미세 조정한다 — 중량 입력과 같은 방식이다.
+   * step(기본 1)이 있으면 ±는 그 간격의 눈금으로 간다(17분에서 −면 15분, +면 20분). 직접 치는 숫자는 아무 값이나.
+   */
+  function numberBox(value, unit, min, max, onChange, step) {
+    var by = step > 1 ? step : 1;
+    var down = by > 1 ? Math.ceil(value / by) * by - by : value - 1;
+    var up = by > 1 ? Math.floor(value / by) * by + by : value + 1;
     var input = el('input', {
       type: 'number', min: String(min), max: String(max), step: '1', inputmode: 'numeric',
       class: 'big-input', value: String(value), 'aria-label': unit,
@@ -18452,11 +18458,11 @@
     });
     return el('div', { class: 'big-field small' }, [
       el('button', { type: 'button', class: 'nudge', text: '−', 'aria-label': unit + ' 줄이기',
-        onclick: function () { onChange(clamp(value - 1, min, max)); } }),
+        onclick: function () { onChange(clamp(down, min, max)); } }),
       input,
       el('span', { class: 'big-unit', text: unit }),
       el('button', { type: 'button', class: 'nudge', text: '+', 'aria-label': unit + ' 늘리기',
-        onclick: function () { onChange(clamp(value + 1, min, max)); } }),
+        onclick: function () { onChange(clamp(up, min, max)); } }),
     ]);
   }
 
@@ -21913,14 +21919,14 @@
         ]));
       }
 
+      /*
+       * 얼마나 — 정해 둔 칸(10 · 20 · 30 · 45 · 60분)만 있으면 15분 · 25분은 적을 수가 없었다("난 15분 하고 싶은데").
+       * 숫자 한 칸: ±는 5분 눈금, 숫자를 누르면 아무 분이나(1~240분) 친다.
+       */
       body.appendChild(el('div', { class: 'list-label', text: '얼마나' }));
-      body.appendChild(el('div', { class: 'chip-row' }, [10, 20, 30, 45, 60].map(function (minutes) {
-        return el('button', {
-          type: 'button', class: 'pick', 'aria-pressed': String(draft.minutes === minutes),
-          text: minutes + '분',
-          onclick: function () { draft.minutes = minutes; saveLive(); render(); },
-        });
-      })));
+      body.appendChild(el('div', { class: 'cardio-minutes' }, [
+        numberBox(draft.minutes, '분', 1, 240, function (value) { draft.minutes = value; saveLive(); render(); }, 5),
+      ]));
 
       body.appendChild(el('div', { class: 'list-label', text: '강도 — 숨이 어떤지로 정합니다' }));
       body.appendChild(el('div', { class: 'chip-row' }, E.ZONES.map(function (zone) {

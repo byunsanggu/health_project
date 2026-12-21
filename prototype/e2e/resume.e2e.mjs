@@ -54,6 +54,7 @@ const stage = (page) => page.evaluate(() => ({
 }));
 const cardio = (page) => page.evaluate(() => ({
   name: document.querySelector('.cardio-head b')?.textContent || null,
+  minutes: document.querySelector('.cardio-minutes input')?.value ?? null,
   picked: [...document.querySelectorAll('.cardio-head ~ .chip-row .pick[aria-pressed="true"]')].map((b) => b.textContent),
 }));
 const focus = (page) => page.evaluate(() => {
@@ -88,10 +89,20 @@ export default async function ({ page, url, shot }) {
   await todayDetail(page);
   await page.locator('.extras-toggle').click();
   await page.locator('.cardio-row:not(.blocked)').first().click();
-  await page.locator('.cardio-head ~ .chip-row').first().locator('.pick', { hasText: '45분' }).click();
-  await page.locator('.cardio-head ~ .chip-row').nth(1).locator('.pick').last().click();
+  // 얼마나 — 숫자 한 칸(±는 5분 눈금): 처음 20분에서 − 한 번이면 15분("난 15분 하고 싶은데")
+  check((await cardio(page)).minutes === '20', '유산소 처음 시간이 20분이 아닙니다: ' + JSON.stringify(await cardio(page)));
+  await page.locator('.cardio-minutes .nudge', { hasText: '−' }).click();
+  await page.locator('.cardio-head ~ .chip-row').first().locator('.pick').last().click();
   const cardioBefore = await cardio(page);
-  check(cardioBefore.name && cardioBefore.picked.length === 2 && cardioBefore.picked[0] === '45분', '유산소를 고르지 못했습니다: ' + JSON.stringify(cardioBefore));
+  check(cardioBefore.name && cardioBefore.minutes === '15' && cardioBefore.picked.length === 1, '유산소를 고르지 못했습니다: ' + JSON.stringify(cardioBefore));
+  // 숫자를 직접 치면 아무 분이나 — 17분, 그다음 +는 5분 눈금(20분), −는 15분
+  await page.locator('.cardio-minutes input').fill('17');
+  await page.locator('.cardio-minutes input').evaluate((input) => input.blur());
+  check((await cardio(page)).minutes === '17', '직접 친 17분이 안 남았습니다: ' + JSON.stringify(await cardio(page)));
+  await page.locator('.cardio-minutes .nudge', { hasText: '+' }).click();
+  check((await cardio(page)).minutes === '20', '17분에서 +가 20분이 아닙니다: ' + JSON.stringify(await cardio(page)));
+  await page.locator('.cardio-minutes .nudge', { hasText: '−' }).click();
+  check((await cardio(page)).minutes === '15', '20분에서 −가 15분이 아닙니다: ' + JSON.stringify(await cardio(page)));
   await away(page, 5000);
   check(same(await cardio(page), cardioBefore), '(A) 적던 유산소가 바뀌었습니다: ' + JSON.stringify(await cardio(page)));
   await killed(page, 5000);
