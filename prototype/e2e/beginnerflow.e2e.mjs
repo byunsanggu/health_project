@@ -151,7 +151,9 @@ export default async function ({ page, url, shot }) {
   await expectTip(page, 'rest', '쉬는 동안 다음 동작을 보여 드려요', '#solo-stage .stage-rest');
   await shot('4-tip-rest-360');
   await page.setViewportSize(BIG);
-  await page.clock.runFor(200);
+  // 그림 크기 전환(CSS)은 진짜 시간으로 돈다 — 가짜 시계만 돌리면 전환이 끝나기 전 자리를 잰다. 진짜로 잠깐 기다린 뒤 시계도 돌린다
+  await page.waitForTimeout(500);
+  await page.clock.runFor(500);
   const bigTip = await tip(page);
   check(bigTip && !overlap(bigTip.box, await page.locator('#solo-stage .stage-rest').boundingBox()), '390에서 쉬는 안내가 시계를 가립니다');
   await shot('4-tip-rest-390');

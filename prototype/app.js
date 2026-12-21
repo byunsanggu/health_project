@@ -9404,8 +9404,13 @@
   window.addEventListener('resize', function () {
     placeFirstHint();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(placeFirstHint);
+    // 키 높이에 따라 그림 크기가 바뀌는 화면(혼자 · 쉬는 시계)은 한 장면 뒤에도 자리가 움직인다 — 조금 뒤에 두 번 더 맞춘다
+    setTimeout(placeFirstHint, 120);
+    setTimeout(placeFirstHint, 400);
   });
   document.addEventListener('scroll', placeFirstHint, true);
+  // 폭 · 높이가 바뀌면 그림 크기가 천천히(전환) 바뀐다 — 가리키는 것이 다 움직인 뒤에 한 번 더 맞춘다
+  document.addEventListener('transitionend', function () { if (firstHintNow) placeFirstHint(); }, true);
 
   /**
    * 헬스장 주소 등록 안내 — 첫 운동을 마친 날의 "오늘 운동을 마쳤습니다" 화면에서 한 번만.
