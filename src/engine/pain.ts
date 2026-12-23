@@ -205,6 +205,26 @@ export function findSubstitutes(
     .map((entry) => entry.candidate);
 }
 
+/** 바에 실어 드는 기구 — 바벨과 스미스는 같은 자세로 같은 동작을 한다(레일만 다르다). */
+const BAR_RIGS: ReadonlySet<string> = new Set(['barbell', 'smith']);
+
+/** 같은 날 둘 다 하면 사실상 같은 운동을 두 번 하는 셈인 짝으로 보는 근육 유사도 */
+export const NEAR_DUPLICATE_SIMILARITY = 0.9;
+
+/**
+ * 사실상 같은 운동인가 — 같은 동작(pattern) · 같은 기구 갈래(바벨과 스미스는 하나) · 근육이 거의 같다.
+ *
+ * "하체인데 백스쿼트하고 스미스 스쿼트도 해?" — 헬스장에 레그프레스가 없어 대신 넣은 운동이 스미스 스쿼트였고, 그날 첫 운동이
+ * 백스쿼트였다. 레그프레스(머신)는 백스쿼트와 같은 무릎 동작이라도 다른 운동이지만, 스미스 스쿼트는 바를 등에 진 같은 스쿼트다.
+ * 대체를 고를 때 그날 이미 있는 운동과 이렇게 겹치는 것은 뒤로 미룬다(다른 후보가 없을 때만 쓴다).
+ */
+export function nearDuplicate(a: Exercise, b: Exercise): boolean {
+  if (a.id === b.id) return true;
+  if (a.pattern !== b.pattern) return false;
+  const sameRig = a.equipment === b.equipment || (BAR_RIGS.has(a.equipment) && BAR_RIGS.has(b.equipment));
+  return sameRig && similarity(a, b) >= NEAR_DUPLICATE_SIMILARITY;
+}
+
 /** 두 종목의 근육 기여도 벡터 코사인 유사도. */
 export function similarity(a: Exercise, b: Exercise): number {
   let dot = 0;

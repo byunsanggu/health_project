@@ -1,5 +1,5 @@
 import { prescribeLoad, roundToIncrement, type LoadRule, type RepRange } from './load.ts';
-import { JOINT_LABELS_KO, findSubstitutes, screenExercise, type PainRuling } from './pain.ts';
+import { JOINT_LABELS_KO, findSubstitutes, nearDuplicate, screenExercise, type PainRuling } from './pain.ts';
 import { planWeekSets } from './weekSets.ts';
 import { HEAVY_PULLS, HEAVY_PULL_MIN_RIR, isAssisted, isTimed } from './exercises.ts';
 import { holdRange, holdRangeFrom } from './hold.ts';
@@ -220,8 +220,18 @@ export function buildSession(input: BuildSessionInput): PlannedSession {
    */
   const planned = new Set(input.template.slots.map((slot) => slot.exerciseId));
   const bonus = new Map<string, number>();
-  const pickReplacement = (candidates: readonly Exercise[]) =>
-    candidates.find((candidate) => !taken.has(candidate.id) && !planned.has(candidate.id));
+  /**
+   * 대체 고르기 — 오늘 목록에 이미 있는(이미 짰거나 뒤에 있는) 종목은 빼고, 그날 다른 운동과 사실상 같은 운동(nearDuplicate:
+   * 백스쿼트가 있는 날의 스미스 스쿼트)은 다른 후보가 없을 때만. from은 바꾸는 원래 종목(그것과 겹치는 것은 괜찮다 — 대체니까).
+   */
+  const pickReplacement = (candidates: readonly Exercise[], from: Exercise) => {
+    const free = candidates.filter((candidate) => !taken.has(candidate.id) && !planned.has(candidate.id));
+    const others = [...new Set([...planned, ...taken])]
+      .filter((id) => id !== from.id)
+      .map((id) => input.index.get(id))
+      .filter((item): item is Exercise => Boolean(item));
+    return free.find((candidate) => !others.some((other) => nearDuplicate(candidate, other))) ?? free[0];
+  };
   /** 대체가 오늘 목록에 이미 있다 — 그 종목에 세트를 얹는다(이미 짰으면 바로, 뒤면 그때). 얹었으면 그 종목 */
   const mergeInto = (candidates: readonly Exercise[], from: Exercise, extra: number): Exercise | undefined => {
     const into = candidates.find((candidate) => candidate.id !== from.id && planned.has(candidate.id));
@@ -249,7 +259,7 @@ export function buildSession(input: BuildSessionInput): PlannedSession {
     // 1) 그 헬스장에 기구가 있는가
     if (gym && !isAvailableAt(original, gym)) {
       const candidates = findSubstitutes(original, [], { pool, availableEquipment, substituteLimit: pool.length });
-      const replacement = pickReplacement(candidates);
+      const replacement = pickReplacement(candidates, original);
       if (!replacement) {
         const into = mergeInto(candidates, original, slotSets(slot));
         warnings.push({
@@ -293,7 +303,7 @@ export function buildSession(input: BuildSessionInput): PlannedSession {
     const ruling = screenExercise(exercise, pain, { pool, availableEquipment });
 
     if (ruling.action === 'substitute' || ruling.action === 'stop') {
-      const replacement = pickReplacement(ruling.substitutes);
+      const replacement = pickReplacement(ruling.substitutes, exercise);
       const medical = ruling.action === 'stop';
       const joint = ruling.joint ? `${JOINT_LABELS_KO[ruling.joint]} 통증 ${ruling.painScore}점 — ` : '';
       if (!replacement) {

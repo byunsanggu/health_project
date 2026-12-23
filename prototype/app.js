@@ -8757,7 +8757,15 @@
       el('p', { class: 'meta today-sub', text: '이번 주 ' + weekTargetNow() + '번을 다 했습니다. 더 하셔도 됩니다' }),
     ] : restLine ? [
       el('h2', { class: 'today-title', text: restLine === 'kept' ? '이번 주 약속을 다 지켰습니다' : '오늘은 쉬는 요일입니다' }),
-      el('p', { class: 'meta today-sub rest-day-next', text: '하고 싶으면 ' + todayDayName(state.session.name) + ' · ' + liftCount() + '개 · 약 ' + estimate.totalMinutes + '분' }),
+      // 하고 싶으면 — 누르면 오늘 할 날 고르기("여기서 운동 바꾸면 좋겠어" — 다른 날로 바꾸는 길이 자세히 맨 아래에만 있었다)
+      el('button', {
+        type: 'button', class: 'today-plan rest-day-next',
+        'aria-label': '오늘 할 운동 바꾸기 — 지금은 ' + E.dayPlainName(state.session.name),
+        onclick: openDayPicker,
+      }, [
+        el('span', { class: 'today-plan-now', text: '하고 싶으면 ' + todayDayName(state.session.name) + ' · ' + liftCount() + '개 · 약 ' + estimate.totalMinutes + '분' }),
+        el('span', { class: 'today-plan-go', text: '바꾸기 ›' }),
+      ]),
     ] : [
       // 보충 운동(다른 날 고르기)이면 — 가볍게 · 차례는 그대로
       second ? el('p', { class: 'second-kicker', text: '오늘 두 번째 운동' + (second.extra ? ' · 보충 · ' + E.EXTRA_DAY_LINE_KO : '') }) : null,

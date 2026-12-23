@@ -1,9 +1,9 @@
-import { CONDITIONING_ONLY, EXERCISES, isTimed, isUnloaded } from './exercises.ts';
+import { CONDITIONING_ONLY, EXERCISES, exerciseById, isTimed, isUnloaded } from './exercises.ts';
 import { EXERCISE_REQUIREMENTS } from './equipment.ts';
 import { isAvailableAt, type GymProfile } from './gym.ts';
 import type { RepRange } from './load.ts';
 import { BEGINNER_EXCLUDED, BODYWEIGHT_REPS, HARD_BODYWEIGHT, TECHNICAL_LIFTS, heavyPullRange, isStrengthLift } from './onboarding.ts';
-import { screenExercise, similarity } from './pain.ts';
+import { nearDuplicate, screenExercise, similarity } from './pain.ts';
 import { cleanRange } from './repRules.ts';
 import { primaryMuscle, type SessionSlot, type SessionTemplate } from './session.ts';
 import type { Exercise, PainReport, TrainingLevel } from './types.ts';
@@ -73,6 +73,8 @@ export const SWAP_LIMIT = 3;
 
 /** 대체로 인정할 최소 근육 겹침. 이보다 낮으면 다른 운동이지 대체가 아니다. */
 const MIN_OVERLAP = 0.5;
+/** 그날 다른 운동과 사실상 같은 운동(nearDuplicate)은 이만큼 뒤로 — 다른 기구 · 다른 동작 후보가 먼저 */
+const DUPLICATE_PENALTY = 0.4;
 
 /** 여러 개 있거나 어디서나 되는 것 — 자리로 세지 않는다(덤벨 랙 · 매트 · 벤치 · 밴드). */
 const SHARED_GEAR: ReadonlySet<string> = new Set([
@@ -151,6 +153,11 @@ export function swapChoices(input: SwapInput): SwapChoice[] {
   const pain = input.pain ?? [];
   const busy = new Set(stations(from));
   const timed = isTimed(from);
+  // 그날 다른 운동 — 그것과 사실상 같은 운동(백스쿼트가 있는 날의 스미스 스쿼트)은 뒤로(nearDuplicate)
+  const others = input.today
+    .filter((id) => id !== from.id)
+    .map((id) => exerciseById(id))
+    .filter((item): item is Exercise => Boolean(item));
 
   return (input.available ?? EXERCISES)
     .filter((candidate) => {
@@ -172,7 +179,8 @@ export function swapChoices(input: SwapInput): SwapChoice[] {
         (known.has(candidate.id) ? 0.04 : 0) -
         lighterPenalty(from, candidate) -
         // 체중이 곧 무게인 맨몸 종목(풀업 · 딥스)은 해 본 사람에게만 앞으로 — 랫 풀다운 대신 풀업 8~12회를 권하면 못 한다
-        (HARD_BODYWEIGHT.has(candidate.id) && !known.has(candidate.id) ? 0.15 : 0);
+        (HARD_BODYWEIGHT.has(candidate.id) && !known.has(candidate.id) ? 0.15 : 0) -
+        (others.some((other) => nearDuplicate(candidate, other)) ? DUPLICATE_PENALTY : 0);
       return { candidate, overlap, otherStation, samePattern, score };
     })
     .filter((entry) => entry.overlap >= MIN_OVERLAP)

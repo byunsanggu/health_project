@@ -210,6 +210,18 @@ export default async function ({ page, url, shot }) {
   check(await wed.count() === 1, '계획상 쉬는 수요일에 걷기 · 스트레칭 줄이 없습니다');
   check((await page.locator('.today-title').textContent()).trim() === '오늘은 쉬는 요일입니다', '쉬는 요일 제목: ' + await page.locator('.today-title').textContent());
   check((await page.locator('.rest-day-next').textContent()).startsWith('하고 싶으면 '), '쉬는 요일에도 오늘 할 수 있는 운동은 보여야 합니다');
+  // 누르면 오늘 할 날 고르기 — 고른 날로 오늘 목록이 바뀐다
+  await page.locator('.rest-day-next').click();
+  await page.locator('dialog[open] .day-row').first().waitFor();
+  const dayRows = page.locator('dialog[open] .day-row');
+  check(await dayRows.count() >= 2, '쉬는 요일에서 고를 날이 없습니다');
+  const pickedBefore = (await page.locator('.rest-day-next .today-plan-now').textContent()).trim();
+  const other = page.locator('dialog[open] .day-row[aria-pressed="false"]').first();
+  const otherName = (await other.locator('.name > span').first().textContent()).trim();
+  await other.click();
+  if (await page.locator('dialog[open]').count()) await page.locator('dialog[open] .modal-close').first().click().catch(() => {});
+  const pickedAfter = (await page.locator('.rest-day-next .today-plan-now').textContent()).trim();
+  check(pickedAfter !== pickedBefore && pickedAfter.includes(otherName), '고른 날로 바뀌지 않았습니다: ' + JSON.stringify({ pickedBefore, otherName, pickedAfter }));
   check(await page.locator('.start-cta').count() === 1, '쉬는 요일에도 운동 시작은 그대로여야 합니다');
   await shotBoth(page, shot, wed, '5-rest-wednesday');
 
